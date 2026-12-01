@@ -4,7 +4,7 @@
 use crate::fields::{Gf8B, Gf16};
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::Polynomial;
+use poly_ring::poly::Polynomial;
 use proptest::prelude::*;
 
 fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
@@ -99,8 +99,8 @@ proptest! {
     fn chien_and_equal_degree_root_sets_agree_gf8(a in coefficients_strategy(10)) {
         let a = poly_from_bytes::<Gf8B>(&a, 1);
         proptest::prop_assume!(!a.is_zero());
-        let chien = poly_ring::chien_roots(&a).unwrap();
-        let split = poly_ring::base_field_roots(&a).unwrap();
+        let chien = poly_ring::roots::chien_roots(&a).unwrap();
+        let split = poly_ring::roots::base_field_roots(&a).unwrap();
         prop_assert_eq!(chien, split);
     }
 
@@ -111,8 +111,8 @@ proptest! {
             .map(|exponent| Elem::<Gf16>::GENERATOR.pow((exponent + (points_seed % 7)) as u128))
             .collect();
         let values = noise::<Gf16>(9, points_seed).coefficients().take(9).collect::<Vec<_>>();
-        let newton = poly_ring::interpolate_newton::<Gf16>(&points, &values).unwrap();
-        let lagrange = poly_ring::interpolate_lagrange::<Gf16>(&points, &values).unwrap();
+        let newton = poly_ring::eval::interpolate_newton::<Gf16>(&points, &values).unwrap();
+        let lagrange = poly_ring::eval::interpolate_lagrange::<Gf16>(&points, &values).unwrap();
         prop_assert_eq!(&newton, &lagrange);
         for (point, value) in points.iter().zip(&values) {
             prop_assert_eq!(newton.evaluate(*point), *value);

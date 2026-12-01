@@ -6,7 +6,7 @@
 
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::{Elem, FieldElem};
-use poly_ring::{HermiteError, HermitePlan, Polynomial, interpolate_lagrange};
+use poly_ring::{HermiteError, eval::HermitePlan, eval::interpolate_lagrange, poly::Polynomial};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -35,7 +35,7 @@ fn m31_weighted_fixture_reconstructs_the_expanded_polynomial() {
                 if degree >= order {
                     value = value.add(
                         coefficient
-                            .mul(poly_ring::binomial::<Mersenne31>(degree, order))
+                            .mul(poly_ring::poly::binomial::<Mersenne31>(degree, order))
                             .mul(point.pow((degree - order) as u128)),
                     );
                 }
@@ -131,7 +131,7 @@ fn degenerate_requests_hold_their_contracts() {
 /// data at every point, with degree strictly below the positive weight.
 #[test]
 fn simple_and_weighted_reconstruction_agree_with_the_definition() {
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>() {
         // Distinct points 1..9 embedded through the generator.
         let points: Vec<Elem<F>> = (1..9)
             .map(|index| Elem::<F>::GENERATOR.pow(index as u128))
@@ -157,7 +157,7 @@ fn simple_and_weighted_reconstruction_agree_with_the_definition() {
                     if degree >= order {
                         value = value.add(
                             coefficient
-                                .mul(poly_ring::binomial::<F>(degree, order))
+                                .mul(poly_ring::poly::binomial::<F>(degree, order))
                                 .mul(point.pow((degree - order) as u128)),
                         );
                     }

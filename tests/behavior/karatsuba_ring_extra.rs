@@ -13,8 +13,8 @@ use crate::fields::{Gf8B, Gf16, Mersenne31};
 use fgf::Elem;
 use fgf::Field;
 use fgf::FieldBuffer;
-use poly_ring::Polynomial;
 use poly_ring::internals::karatsuba_multiply;
+use poly_ring::poly::Polynomial;
 
 use crate::oracles;
 use oracles::{naive_multiply, noise, noise_poly};

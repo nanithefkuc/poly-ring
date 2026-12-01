@@ -15,8 +15,8 @@ use crate::fields::{
 use crate::oracles;
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::{
-    BaseFieldRoots, Polynomial, base_field_roots, evaluate_multipoint, interpolate_lagrange,
-    linearized_roots,
+    eval::evaluate_multipoint, eval::interpolate_lagrange, poly::Polynomial, roots::BaseFieldRoots,
+    roots::base_field_roots, roots::linearized_roots,
 };
 
 // ---------------------------------------------------------------------------

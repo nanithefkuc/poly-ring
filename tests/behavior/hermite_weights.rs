@@ -3,7 +3,7 @@
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{HermitePlan, Polynomial};
+use poly_ring::{eval::HermitePlan, poly::Polynomial};
 
 use crate::oracles;
 use oracles::noise;
@@ -29,7 +29,7 @@ fn taylor_jets<F: FieldBuffer>(
                 if degree >= order {
                     value = value.add(
                         coefficient
-                            .mul(poly_ring::binomial::<F>(degree, order))
+                            .mul(poly_ring::poly::binomial::<F>(degree, order))
                             .mul(point.pow((degree - order) as u128)),
                     );
                 }
@@ -40,7 +40,7 @@ fn taylor_jets<F: FieldBuffer>(
     jets
 }
 
-fn check_round_trip<F: poly_ring::PolynomialField + fgf::HasGenerator>(
+fn check_round_trip<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>(
     seed: u64,
     npoints: usize,
     max_weight: usize,

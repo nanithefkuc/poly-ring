@@ -12,7 +12,7 @@ use fgf::Field;
 use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
 use fgf::FieldElem;
-use poly_ring::{BivariatePolynomial, ConfigError, Polynomial, PolynomialError};
+use poly_ring::{ConfigError, PolynomialError, poly::BivariatePolynomial, poly::Polynomial};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -148,7 +148,7 @@ fn affine_substitution_drops_overflowing_products() {
 fn fast_substitution_drops_overflowing_products() {
     use crate::fields::Gf16;
     use fgf::binary::BinaryField;
-    use poly_ring::PolynomialProductScratch;
+    use poly_ring::poly::PolynomialProductScratch;
 
     fn check<F>()
     where
@@ -291,7 +291,7 @@ fn scaled_shifted_add_widens_and_shifts_rows() {
 fn fast_substitution_matches_scalar_over_binary_fields() {
     use crate::fields::Gf16;
     use fgf::binary::BinaryField;
-    use poly_ring::PolynomialProductScratch;
+    use poly_ring::poly::PolynomialProductScratch;
 
     fn check<F>()
     where
@@ -337,7 +337,7 @@ fn fast_substitution_matches_scalar_over_binary_fields() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_substitution_degenerates_to_zero() {
-    use poly_ring::PolynomialProductScratch;
+    use poly_ring::poly::PolynomialProductScratch;
 
     let mut scratch = PolynomialProductScratch::<Gf8B>::new();
     let prefix = Polynomial::<Gf8B>::from_coefficients(&[b(1)]).expect("prefix");

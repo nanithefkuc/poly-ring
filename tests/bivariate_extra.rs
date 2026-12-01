@@ -13,7 +13,7 @@ mod fields;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf16, Mersenne31};
-use poly_ring::{BivariatePolynomial, ConfigError, Polynomial, PolynomialError};
+use poly_ring::{ConfigError, PolynomialError, poly::BivariatePolynomial, poly::Polynomial};
 
 mod oracles;
 use oracles::{noise, noise_poly};
@@ -148,7 +148,7 @@ fn linear_substitution_matches_hand_expansion() {
     let mut oracle = vec![Polynomial::zero(), Polynomial::zero(), Polynomial::zero()];
     for (source_y, coefficient) in rows.iter().enumerate() {
         for target_y in 0..=source_y {
-            let factor = poly_ring::binomial::<Gf8B>(source_y, target_y);
+            let factor = poly_ring::poly::binomial::<Gf8B>(source_y, target_y);
             if factor.is_zero() {
                 continue;
             }
@@ -245,7 +245,7 @@ fn affine_truncated_matches_slow_path_and_skips_overflow_shifts() {
     let mut oracle = vec![Polynomial::zero(), Polynomial::zero(), Polynomial::zero()];
     for (source_y, coefficient) in polynomial.y_coefficients().iter().enumerate() {
         for target_y in 0..=source_y {
-            let factor = poly_ring::binomial::<Gf8B>(source_y, target_y);
+            let factor = poly_ring::poly::binomial::<Gf8B>(source_y, target_y);
             if factor.is_zero() {
                 continue;
             }
@@ -275,7 +275,7 @@ fn affine_truncated_matches_slow_path_and_skips_overflow_shifts() {
         .expect("shift overflow");
     let mut row0 = Polynomial::<Gf8B>::zero();
     for (source_y, coefficient) in polynomial.y_coefficients().iter().enumerate() {
-        let factor = poly_ring::binomial::<Gf8B>(source_y, 0);
+        let factor = poly_ring::poly::binomial::<Gf8B>(source_y, 0);
         if factor.is_zero() {
             continue;
         }
@@ -347,7 +347,7 @@ fn affine_truncated_reports_allocation_failures() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_affine_reports_row_allocation_failure() {
-    use poly_ring::PolynomialProductScratch;
+    use poly_ring::poly::PolynomialProductScratch;
 
     let polynomial = BivariatePolynomial::<Gf8B>::from_y_coefficients(vec![
         Polynomial::<Gf8B>::from_coefficients(&[b(1), b(2)]).expect("row"),
@@ -555,7 +555,7 @@ fn prime_field_linear_substitution_matches_hand_expansion() {
     let mut oracle = vec![Polynomial::zero(), Polynomial::zero(), Polynomial::zero()];
     for (source_y, coefficient) in rows.iter().enumerate() {
         for target_y in 0..=source_y {
-            let factor = poly_ring::binomial::<Mersenne31>(source_y, target_y);
+            let factor = poly_ring::poly::binomial::<Mersenne31>(source_y, target_y);
             if factor.is_zero() {
                 continue;
             }

@@ -7,7 +7,7 @@
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{ConfigError, ConvolutionScratch, ProductError, multiply_rows_into};
+use poly_ring::{ConfigError, ProductError, poly::ConvolutionScratch, poly::multiply_rows_into};
 
 use crate::oracles;
 
@@ -30,7 +30,7 @@ fn scalar_product<F: FieldBuffer>(left: &[Elem<F>], right: &[Elem<F>]) -> Vec<El
     product
 }
 
-fn check_product<F: poly_ring::PolynomialField>() {
+fn check_product<F: poly_ring::poly::PolynomialField>() {
     // Grown scratch: prepare small, then run a larger geometry inside a
     // bigger scratch built by growing through repeated exact runs.
     let left = oracles::noise::<F>(65, 0xE501);

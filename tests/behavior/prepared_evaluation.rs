@@ -4,8 +4,8 @@ use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    ConfigError, DomainError, EvalError, EvaluationDomain, HasseError, HermiteError, HermitePlan,
-    MultiplicityPlan, NewtonBasis, Polynomial,
+    ConfigError, DomainError, EvalError, HasseError, HermiteError, eval::EvaluationDomain,
+    eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis, poly::Polynomial,
 };
 
 use crate::oracles;
@@ -75,14 +75,14 @@ fn interpolation_rejects_duplicate_supports() {
     points[3] = points[1];
     let values = noise::<Gf8B>(4, 0xC205);
     assert_eq!(
-        poly_ring::interpolate_newton::<Gf8B>(&points, &values).map(|_| ()),
+        poly_ring::eval::interpolate_newton::<Gf8B>(&points, &values).map(|_| ()),
         Err(EvalError::Domain(DomainError::DuplicatePoint {
             first: 1,
             second: 3
         }))
     );
     assert_eq!(
-        poly_ring::interpolate_lagrange::<Gf8B>(&points, &values).map(|_| ()),
+        poly_ring::eval::interpolate_lagrange::<Gf8B>(&points, &values).map(|_| ()),
         Err(EvalError::Domain(DomainError::DuplicatePoint {
             first: 1,
             second: 3
@@ -92,7 +92,7 @@ fn interpolation_rejects_duplicate_supports() {
     let short = noise::<Gf8B>(2, 0xC206);
     let good = distinct_points::<Gf8B>(4, 0xC207);
     assert_eq!(
-        poly_ring::interpolate_newton::<Gf8B>(&good, &short).map(|_| ()),
+        poly_ring::eval::interpolate_newton::<Gf8B>(&good, &short).map(|_| ()),
         Err(EvalError::Domain(DomainError::LengthMismatch {
             expected: 4,
             found: 2
@@ -104,7 +104,9 @@ fn interpolation_rejects_duplicate_supports() {
 /// and the scratch form agrees with the one-shot.
 #[test]
 fn large_multipoint_matches_horner() {
-    use poly_ring::{MultipointScratch, evaluate_multipoint, evaluate_multipoint_into};
+    use poly_ring::{
+        eval::MultipointScratch, eval::evaluate_multipoint, eval::evaluate_multipoint_into,
+    };
 
     fn check<F: FieldBuffer>() {
         let polynomial = noise_poly::<F>(23, 0xC208);
@@ -127,13 +129,13 @@ fn large_multipoint_matches_horner() {
 /// interpolates exactly through its points.
 #[test]
 fn large_arbitrary_domain_interpolates_through_tree() {
-    use poly_ring::DomainScratch;
+    use poly_ring::eval::DomainScratch;
 
     let points = distinct_points::<Gf16>(24, 0xC210);
     let domain = EvaluationDomain::<Gf16>::arbitrary(points.clone()).expect("domain");
     assert_eq!(
-        domain.backend(),
-        poly_ring::EvaluationBackend::SubproductTree
+        poly_ring::internals::evaluation_backend(&domain),
+        poly_ring::internals::EvaluationBackend::SubproductTree
     );
     assert_eq!(domain.points(), points.as_slice());
     let values = noise::<Gf16>(24, 0xC211);
@@ -171,7 +173,7 @@ fn arbitrary_domains_validate_before_building() {
 /// DivisionByZero; an empty modulus list builds and evaluates to nothing.
 #[test]
 fn remainder_tree_accessors_and_empty_geometry() {
-    use poly_ring::RemainderTree;
+    use poly_ring::eval::RemainderTree;
 
     let moduli = [
         Polynomial::<Gf8B>::from_coefficients(&[b(1), b(2)]).expect("linear"),
@@ -202,7 +204,7 @@ fn remainder_tree_accessors_and_empty_geometry() {
 /// lane capacity, and output length each name their violation.
 #[test]
 fn remainder_validation_names_each_violation() {
-    use poly_ring::{ProductError, RemainderTree};
+    use poly_ring::{ProductError, eval::RemainderTree};
 
     let moduli = [Polynomial::<Gf8B>::from_coefficients(&[b(1), b(1)]).expect("linear")];
     let tree = RemainderTree::new(&moduli, 6).expect("tree");
@@ -314,7 +316,7 @@ fn hermite_round_trip_recovers_the_polynomial() {
                 if degree >= order {
                     value = value.add(
                         coefficient
-                            .mul(poly_ring::binomial::<Mersenne31>(degree, order))
+                            .mul(poly_ring::poly::binomial::<Mersenne31>(degree, order))
                             .mul(point.pow((degree - order) as u128)),
                     );
                 }
@@ -329,7 +331,7 @@ fn hermite_round_trip_recovers_the_polynomial() {
 /// Jet accessors and the multiplicity-zero/empty-coefficient fast paths.
 #[test]
 fn jet_accessors_and_degenerate_translations() {
-    use poly_ring::JetPlan;
+    use poly_ring::jet::JetPlan;
 
     let plan = JetPlan::<Gf8B>::new(b(4), 0, 8).expect("plan");
     assert_eq!(plan.point(), b(4));
@@ -369,7 +371,7 @@ fn jet_accessors_and_degenerate_translations() {
 /// and output length each name their violation without mutation.
 #[test]
 fn jet_batch_validation_names_each_violation() {
-    use poly_ring::JetPlan;
+    use poly_ring::jet::JetPlan;
 
     let plan = JetPlan::<Gf8B>::new(b(2), 3, 6).expect("plan");
     let mut scratch = plan.scratch(1).expect("scratch");
@@ -455,7 +457,7 @@ fn multiplicity_accessors_and_scalar_errors() {
 /// Horner-jet oracle lane by lane.
 #[test]
 fn weighted_evaluation_matches_oracle_on_prime_fields() {
-    use poly_ring::PolynomialField;
+    use poly_ring::poly::PolynomialField;
 
     fn horner_jet<F: FieldBuffer>(
         coefficients: &[Elem<F>],
@@ -501,7 +503,9 @@ fn weighted_evaluation_matches_oracle_on_prime_fields() {
 #[cfg(feature = "fft")]
 fn long_subspace_evaluation_reduces_first() {
     use butterfly_fft::transform::TransformPlan;
-    use poly_ring::{TransformScratch, evaluate_subspace, evaluate_subspace_into};
+    use poly_ring::{
+        eval::TransformScratch, eval::evaluate_subspace, eval::evaluate_subspace_into,
+    };
 
     let plan = TransformPlan::<Gf16>::new(16);
     let mut scratch = TransformScratch::new();
@@ -518,7 +522,7 @@ fn long_subspace_evaluation_reduces_first() {
 
     // Coset evaluation of the same long polynomial matches Horner too.
     let mut coset_values = Vec::new();
-    poly_ring::evaluate_coset_into(&mut coset_values, &polynomial, &plan, &mut scratch)
+    poly_ring::eval::evaluate_coset_into(&mut coset_values, &polynomial, &plan, &mut scratch)
         .expect("coset");
     assert_eq!(coset_values.len(), 16);
     for (index, value) in coset_values.iter().enumerate() {
@@ -530,7 +534,7 @@ fn long_subspace_evaluation_reduces_first() {
 /// suite never takes the staging-copy path.
 #[test]
 fn odd_characteristic_batch_jets_match_scalar() {
-    use poly_ring::JetPlan;
+    use poly_ring::jet::JetPlan;
 
     let plan = JetPlan::<Mersenne31>::new(m31(5), 4, 10).expect("plan");
     let mut scratch = plan.scratch(2).expect("scratch");

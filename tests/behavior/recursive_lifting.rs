@@ -8,8 +8,9 @@ use fgf::Elem;
 use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
 use poly_ring::{
-    AlekhnovichLimits, AlekhnovichScratch, Polynomial, RootError, RothRuckensteinLimits,
-    alekhnovich_roots, alekhnovich_roots_into, roth_ruckenstein_roots,
+    RootError, poly::Polynomial, roots::AlekhnovichLimits, roots::AlekhnovichScratch,
+    roots::RothRuckensteinLimits, roots::alekhnovich_roots, roots::alekhnovich_roots_into,
+    roots::roth_ruckenstein_roots,
 };
 
 #[cfg(feature = "fft")]
@@ -202,15 +203,12 @@ fn zero_family_budget_fails_the_first_insert() {
 #[test]
 fn crossover_accessor_and_default_routing() {
     let limits = AlekhnovichLimits::new(100, 200, 1 << 20, 1 << 24, 64);
-    assert_eq!(
-        limits.roth_ruckenstein_crossover(),
-        poly_ring::DEFAULT_ROTH_RUCKENSTEIN_CROSSOVER
-    );
+    assert_eq!(limits.roth_ruckenstein_crossover(), None);
     assert_eq!(
         limits
             .with_roth_ruckenstein_crossover(7)
             .roth_ruckenstein_crossover(),
-        7
+        Some(7)
     );
     // Small input under the default crossover: both entries agree.
     let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE708)]);

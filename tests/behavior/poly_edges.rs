@@ -10,7 +10,7 @@ use crate::fields::{Gf8B, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
-use poly_ring::{Polynomial, PolynomialError};
+use poly_ring::{PolynomialError, poly::Polynomial};
 
 use crate::oracles;
 use oracles::{naive_evaluate, naive_multiply, naive_series_inverse, noise, noise_poly};
@@ -206,7 +206,7 @@ fn extended_gcd_of_zero_with_zero_is_the_zero_relation() {
 /// `[4,0]` even though lexicographic storage order prefers `[4,0]`.
 #[test]
 fn graded_lex_ranks_total_degree_before_storage_order() {
-    use poly_ring::{MonomialOrder, MultiIndex, SparsePolynomial, Term};
+    use poly_ring::{poly::MonomialOrder, poly::MultiIndex, poly::SparsePolynomial, poly::Term};
 
     let polynomial: SparsePolynomial<Mersenne31, 2> = SparsePolynomial::from_terms(vec![
         Term {

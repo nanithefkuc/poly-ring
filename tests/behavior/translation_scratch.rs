@@ -2,7 +2,7 @@
 
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
-use poly_ring::{HasseError, JetPlan};
+use poly_ring::{HasseError, jet::JetPlan};
 
 use crate::oracles;
 use oracles::noise;
@@ -19,7 +19,7 @@ fn m31(value: u32) -> Elem<Mersenne31> {
 /// both characteristics.
 #[test]
 fn deep_translations_match_the_horner_oracle() {
-    fn horner_jet<F: poly_ring::PolynomialField>(
+    fn horner_jet<F: poly_ring::poly::PolynomialField>(
         coefficients: &[Elem<F>],
         point: Elem<F>,
         multiplicity: usize,

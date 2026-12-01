@@ -3,7 +3,7 @@
 use crate::fields::{Gf8B, Gf16};
 use fgf::Elem;
 use fgf::FieldElem;
-use poly_ring::{Polynomial, linearized_roots};
+use poly_ring::{poly::Polynomial, roots::linearized_roots};
 
 use crate::oracles;
 use oracles::noise;
@@ -45,7 +45,7 @@ fn rank_deficient_map_enumerates_its_kernel() {
     let roots = linearized_roots(&linearized, Elem::<Gf16>::ZERO).expect("roots");
     assert_eq!(roots.len(), 4);
     let ordinary = linearized.clone();
-    let chien = poly_ring::chien_roots(&ordinary)
+    let chien = poly_ring::roots::chien_roots(&ordinary)
         .expect("chien")
         .into_finite()
         .expect("finite");
@@ -68,7 +68,7 @@ fn inconsistent_shift_returns_empty_matching_chien() {
         let roots = linearized_roots(&linearized, affine).expect("roots");
         let mut shifted = linearized.clone();
         shifted.set_coefficient(0, affine).expect("shift");
-        let chien = poly_ring::chien_roots(&shifted)
+        let chien = poly_ring::roots::chien_roots(&shifted)
             .expect("chien")
             .into_finite()
             .expect("finite");
@@ -108,7 +108,7 @@ fn higher_degree_monomials_match_chien() {
         let roots = linearized_roots(&linearized, affine).expect("roots");
         let mut shifted = linearized.clone();
         shifted.set_coefficient(0, affine).expect("shift");
-        let chien = poly_ring::chien_roots(&shifted)
+        let chien = poly_ring::roots::chien_roots(&shifted)
             .expect("chien")
             .into_finite()
             .expect("finite");

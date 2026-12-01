@@ -17,6 +17,31 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **Breaking:** Every stable item has exactly one public path. The
+  crate-root re-exports are removed except the shared error types; each item
+  lives at its module path, and the measured crossovers, backend classes, and
+  pure strategy selectors live only in the feature-gated `internals` facade.
+
+  | Old path | New path |
+  | --- | --- |
+  | `poly_ring::{Polynomial, BivariatePolynomial, SparsePolynomial, Term, MultiIndex, MonomialOrder, WeightedTerm, BezoutRelation, TruncatedEea, DistinctDegreeFactor, IrreducibleFactor, SquareFreeFactor, ModulusPlan, ModulusScratch, ConvolutionScratch, PolynomialField, PolynomialProductScratch, ProductStrategy}` and `poly_ring::{binomial, series_divide, truncated_eea, multiply_rows_into, multiply_batch_truncated_into}` | `poly_ring::poly::…` |
+  | `poly_ring::{DomainScratch, EvaluationDomain, HermitePlan, MultiplicityPlan, MultiplicityScratch, MultipointScratch, NewtonBasis, RemainderScratch, RemainderTree, TransformScratch}` and `poly_ring::{evaluate_multipoint, evaluate_multipoint_into, interpolate_lagrange, interpolate_newton, interpolate_newton_into, evaluate_coset_into, evaluate_subspace, evaluate_subspace_into, interpolate_subspace, interpolate_subspace_into}` | `poly_ring::eval::…` |
+  | `poly_ring::{BaseFieldRoots, ChienScratch, BinaryRootScratch, RothRuckensteinLimits, RothRuckensteinScratch, AffineRootFamily, AlekhnovichLimits, AlekhnovichScratch}` and `poly_ring::{chien_roots, chien_roots_into, base_field_roots, binary_field_roots_into, linearized_roots, roth_ruckenstein_roots, roth_ruckenstein_roots_into, alekhnovich_roots, alekhnovich_roots_into}` | `poly_ring::roots::…` |
+  | `poly_ring::DerivativePlan` | `poly_ring::derivative::DerivativePlan` |
+  | `poly_ring::{JetPlan, JetScratch}` | `poly_ring::jet::…` |
+  | `poly_ring::cost::…` and the root re-exports `poly_ring::{BackendClass, ProductCostKey, select_product, product_crossover, chien_equal_degree_crossover, …}` | `poly_ring::internals::…` |
+  | `poly_ring::eval::{MULTIPOINT_EVAL_CROSSOVER, MULTIPOINT_LANE_STEP_CROSSOVER, NEWTON_INTERPOLATION_CROSSOVER}`, `poly_ring::poly::{AFFT_PRODUCT_CROSSOVER, AFFT_BATCH4_CROSSOVER, AFFT_BATCH8_CROSSOVER, AFFT_BATCH16_CROSSOVER, SCALAR_AFFT_PRODUCT_CROSSOVER, SCALAR_AFFT_BATCH4_CROSSOVER, SCALAR_AFFT_BATCH8_CROSSOVER, SCALAR_AFFT_BATCH16_CROSSOVER}`, and `poly_ring::roots::DEFAULT_ROTH_RUCKENSTEIN_CROSSOVER` | `poly_ring::internals::…` (requires the `internals` feature) |
+  | `poly_ring::eval::{EvaluationBackend, EvaluationDomain::backend}` | `poly_ring::internals::{EvaluationBackend, evaluation_backend}` (requires the `internals` feature) |
+  | `poly_ring::error::…` | `poly_ring::…` |
+
+  `ConfigError`, `PolynomialError`, `FactorizationError`, `ProductError`,
+  `RootError`, `DomainError`, `EvalError`, `HermiteError`, and `HasseError`
+  stay at the crate root; the `error` and `cost` modules are private.
+  Migration: import every item from its module path, and import crossovers,
+  backend classes, selectors, and the evaluation-backend query from
+  `poly_ring::internals`. The stable
+  module set is closed at `poly`, `eval`, `roots`, `derivative`, `jet`, and
+  `internals`.
 - **Breaking:** The crate pins `fgf =4.1.0` and `butterfly-fft =2.0.0`, and
   the crate version moves to 2.0.0 because `fgf` field types are part of the
   public API. Migration: pin `fgf =4.1.0`, `butterfly-fft =2.0.0`, and
@@ -73,6 +98,13 @@ All notable changes to this project are documented in this file.
   routes those fields to the equal-degree backend. Migration: `None` means
   take the equal-degree route; match on the option instead of comparing a
   bare threshold.
+- **Breaking:** `AlekhnovichLimits::roth_ruckenstein_crossover()` returns
+  `Option<usize>`: `None` means the adaptive default, which honors the
+  measured crossover but forces Roth–Ruckenstein on scalar backends, and
+  `Some` is the explicit override set by
+  `with_roth_ruckenstein_crossover`. Migration: match on the option instead
+  of comparing against `20_000`; the default no longer reports a fixed
+  number.
 - **Breaking:** `ProductError::Plan` and `DomainError::TransformPlan` carry
   the rejected size and the field's plan cap (`{ size, cap }`).
   `DomainError` no longer implements `From<PlanError>`, and `ProductError`

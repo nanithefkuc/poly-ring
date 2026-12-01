@@ -8,7 +8,10 @@
 
 use crate::fields::{Gf8B, Gf16};
 use fgf::{Elem, Field, FieldElem};
-use poly_ring::{BaseFieldRoots, BinaryRootScratch, ChienScratch, Polynomial, RootError};
+use poly_ring::{
+    RootError, poly::Polynomial, roots::BaseFieldRoots, roots::BinaryRootScratch,
+    roots::ChienScratch,
+};
 
 use crate::oracles;
 use oracles::{naive_evaluate, noise_poly};
@@ -23,33 +26,34 @@ fn b(value: u8) -> Elem<Gf8B> {
 fn degenerate_shapes_agree_across_backends() {
     let zero = Polynomial::<Gf8B>::zero();
     assert!(
-        poly_ring::chien_roots(&zero)
+        poly_ring::roots::chien_roots(&zero)
             .expect("chien")
             .as_slice()
             .is_none()
     );
     let mut scratch = ChienScratch::<Gf8B>::new();
     let mut roots = Vec::new();
-    assert!(poly_ring::chien_roots_into(&mut roots, &zero, &mut scratch).expect("into"));
+    assert!(poly_ring::roots::chien_roots_into(&mut roots, &zero, &mut scratch).expect("into"));
     assert!(roots.is_empty(), "the All case leaves the vector empty");
     let mut field_scratch = BinaryRootScratch::<Gf8B>::new();
     assert!(
-        poly_ring::binary_field_roots_into(&mut roots, &zero, &mut field_scratch).expect("into")
+        poly_ring::roots::binary_field_roots_into(&mut roots, &zero, &mut field_scratch)
+            .expect("into")
     );
     assert_eq!(
-        poly_ring::base_field_roots(&zero).expect("equal-degree"),
+        poly_ring::roots::base_field_roots(&zero).expect("equal-degree"),
         BaseFieldRoots::All
     );
 
     let constant = Polynomial::<Gf8B>::from_coefficients(&[b(5)]).expect("const");
     assert_eq!(
-        poly_ring::chien_roots(&constant)
+        poly_ring::roots::chien_roots(&constant)
             .expect("chien")
             .into_finite(),
         Some(Vec::new())
     );
     assert_eq!(
-        poly_ring::base_field_roots(&constant)
+        poly_ring::roots::base_field_roots(&constant)
             .expect("equal-degree")
             .into_finite(),
         Some(Vec::new())
@@ -69,14 +73,14 @@ fn chien_scratch_reuse_matches_fresh_scan() {
     let first = noise_poly::<Gf8B>(5, 0xD402);
     let mut scratch = ChienScratch::<Gf8B>::new();
     let mut roots = Vec::new();
-    let all = poly_ring::chien_roots_into(&mut roots, &first, &mut scratch).expect("first");
+    let all = poly_ring::roots::chien_roots_into(&mut roots, &first, &mut scratch).expect("first");
     assert_eq!(all, first.is_zero());
     for root in &roots {
         assert!(naive_evaluate(&first, *root).is_zero());
     }
     let second = noise_poly::<Gf8B>(6, 0xD403);
     let mut roots2 = Vec::new();
-    poly_ring::chien_roots_into(&mut roots2, &second, &mut scratch).expect("second");
+    poly_ring::roots::chien_roots_into(&mut roots2, &second, &mut scratch).expect("second");
     for root in &roots2 {
         assert!(naive_evaluate(&second, *root).is_zero());
     }
@@ -91,14 +95,14 @@ fn equal_degree_scratch_reuse_matches_fresh_split() {
     let first = noise_poly::<Gf16>(7, 0xD404);
     let mut scratch = BinaryRootScratch::<Gf16>::new();
     let mut roots = Vec::new();
-    poly_ring::binary_field_roots_into(&mut roots, &first, &mut scratch).expect("first");
+    poly_ring::roots::binary_field_roots_into(&mut roots, &first, &mut scratch).expect("first");
     for root in &roots {
         assert!(naive_evaluate(&first, *root).is_zero());
     }
     let capacity = scratch.capacity();
     let second = noise_poly::<Gf16>(6, 0xD405);
     let mut roots2 = Vec::new();
-    poly_ring::binary_field_roots_into(&mut roots2, &second, &mut scratch).expect("second");
+    poly_ring::roots::binary_field_roots_into(&mut roots2, &second, &mut scratch).expect("second");
     for root in &roots2 {
         assert!(naive_evaluate(&second, *root).is_zero());
     }
@@ -113,13 +117,13 @@ fn nonzero_constant_term_is_not_linearized() {
     let polynomial =
         Polynomial::<Gf8B>::from_coefficients(&[b(1), b(1)]).expect("affine, not linearized");
     assert_eq!(
-        poly_ring::linearized_roots(&polynomial, b(0)).map(|_| ()),
+        poly_ring::roots::linearized_roots(&polynomial, b(0)).map(|_| ()),
         Err(RootError::NotLinearized { degree: 0 })
     );
     // A nonzero coefficient at a non-power-of-two degree names it too.
     let cubic = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(0), b(1)]).expect("cubic");
     assert_eq!(
-        poly_ring::linearized_roots(&cubic, b(0)).map(|_| ()),
+        poly_ring::roots::linearized_roots(&cubic, b(0)).map(|_| ()),
         Err(RootError::NotLinearized { degree: 3 })
     );
 }
@@ -129,11 +133,11 @@ fn nonzero_constant_term_is_not_linearized() {
 #[test]
 fn zero_linearized_splits_on_affine_constant() {
     assert!(
-        poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), b(7))
+        poly_ring::roots::linearized_roots(&Polynomial::<Gf8B>::zero(), b(7))
             .expect("no roots")
             .is_empty()
     );
-    let all = poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), b(0)).expect("all");
+    let all = poly_ring::roots::linearized_roots(&Polynomial::<Gf8B>::zero(), b(0)).expect("all");
     assert_eq!(all.len(), Gf8B::ORDER as usize);
     // Canonical key order: sorted, deduplicated, frozen.
     let mut sorted = all.clone();
@@ -151,14 +155,14 @@ fn inconsistent_affine_system_is_empty() {
     // (verified by exhaustive search over the 256-element field).
     let linearized =
         Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("linearized");
-    let empty = poly_ring::linearized_roots(&linearized, b(0x20)).expect("empty");
+    let empty = poly_ring::roots::linearized_roots(&linearized, b(0x20)).expect("empty");
     assert!(empty.is_empty());
     let shifted = {
         let constant = Polynomial::<Gf8B>::from_coefficients(&[b(0x20)]).expect("const");
         linearized.add(&constant).expect("shift")
     };
     assert_eq!(
-        poly_ring::chien_roots(&shifted)
+        poly_ring::roots::chien_roots(&shifted)
             .expect("chien")
             .into_finite(),
         Some(Vec::new())
@@ -170,19 +174,19 @@ fn inconsistent_affine_system_is_empty() {
 #[test]
 fn trace_kernel_matches_chien_scan() {
     let linearized = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("trace");
-    let solved = poly_ring::linearized_roots(&linearized, b(0)).expect("roots");
+    let solved = poly_ring::roots::linearized_roots(&linearized, b(0)).expect("roots");
     assert_eq!(solved.len(), 2);
-    let scanned = poly_ring::chien_roots(&linearized).expect("chien");
+    let scanned = poly_ring::roots::chien_roots(&linearized).expect("chien");
     assert_eq!(scanned.as_slice(), Some(solved.as_slice()));
     // A nonzero affine shift of the trace map moves the coset: X^2+X+a
     // has roots exactly where the scan says.
     for affine in [b(0), b(1), b(0x1b)] {
-        let solved = poly_ring::linearized_roots(&linearized, affine).expect("roots");
+        let solved = poly_ring::roots::linearized_roots(&linearized, affine).expect("roots");
         let shifted = {
             let constant = Polynomial::<Gf8B>::from_coefficients(&[affine]).expect("const");
             linearized.add(&constant).expect("shift")
         };
-        let scanned = poly_ring::chien_roots(&shifted).expect("chien");
+        let scanned = poly_ring::roots::chien_roots(&shifted).expect("chien");
         assert_eq!(scanned.as_slice(), Some(solved.as_slice()));
     }
 }
@@ -206,7 +210,7 @@ fn rootless_polynomial_returns_empty_without_error() {
         if candidate.degree().unwrap_or(0) < 2 {
             continue;
         }
-        if poly_ring::chien_roots(&candidate)
+        if poly_ring::roots::chien_roots(&candidate)
             .expect("scan")
             .into_finite()
             .expect("finite")
@@ -218,11 +222,12 @@ fn rootless_polynomial_returns_empty_without_error() {
     let mut scratch = BinaryRootScratch::<Gf8B>::new();
     let mut roots = Vec::new();
     assert!(
-        !poly_ring::binary_field_roots_into(&mut roots, &polynomial, &mut scratch).expect("split")
+        !poly_ring::roots::binary_field_roots_into(&mut roots, &polynomial, &mut scratch)
+            .expect("split")
     );
     assert!(roots.is_empty());
     assert_eq!(
-        poly_ring::base_field_roots(&polynomial)
+        poly_ring::roots::base_field_roots(&polynomial)
             .expect("split")
             .into_finite(),
         Some(Vec::new())

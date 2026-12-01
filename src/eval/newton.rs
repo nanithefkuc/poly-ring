@@ -73,7 +73,7 @@ impl<F: FieldBuffer> NewtonBasis<F> {
             if denominator.is_zero() {
                 // A zero denominator means this point repeats an earlier
                 // one; recover the indices for the domain error.
-                let (first, second) = super::find_duplicate::<F>(points)
+                let (first, second) = super::duplicate::find_duplicate::<F>(points)
                     .unwrap_or((second.saturating_sub(1), second));
                 return Err(EvalError::Domain(DomainError::DuplicatePoint {
                     first,

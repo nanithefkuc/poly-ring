@@ -8,7 +8,8 @@ use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    BivariatePolynomial, ConfigError, MonomialOrder, MultiIndex, Polynomial, SparsePolynomial, Term,
+    ConfigError, poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex,
+    poly::Polynomial, poly::SparsePolynomial, poly::Term,
 };
 
 fn m31(value: u32) -> Elem<Mersenne31> {

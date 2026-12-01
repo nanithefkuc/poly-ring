@@ -7,10 +7,10 @@
 use crate::fields::{Gf8B, Gf12, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{BivariatePolynomial, Polynomial, WeightedTerm, binomial};
+use poly_ring::{poly::BivariatePolynomial, poly::Polynomial, poly::WeightedTerm, poly::binomial};
 
 #[cfg(feature = "fft")]
-use poly_ring::PolynomialProductScratch;
+use poly_ring::poly::PolynomialProductScratch;
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)

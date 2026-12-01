@@ -67,7 +67,7 @@ always normalized; the zero polynomial is the empty buffer:
 use fgf::binary::Rijndael16;
 use fgf::extension::Extension;
 use fgf::{Elem, FiniteField};
-use poly_ring::Polynomial;
+use poly_ring::poly::{Polynomial, truncated_eea};
 
 type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
 
@@ -93,7 +93,7 @@ assert_eq!(
 
 // The key-equation primitive: stop the Euclidean algorithm the moment
 // the remainder degree drops below the bound.
-let step = poly_ring::truncated_eea(&a.shifted(8).unwrap(), &b, 4).unwrap();
+let step = truncated_eea(&a.shifted(8).unwrap(), &b, 4).unwrap();
 assert!(step.remainder.degree().is_none_or(|d| d < 4));
 ```
 
@@ -164,9 +164,9 @@ transforms run on `butterfly-fft`'s additive butterflies; GF(2) elimination
 runs on `gfm::bits`. `fgf::backend_for::<F>()` reports the upstream field
 backend.
 
-`cost::BackendClass::detect` classifies the cached upstream selection.
-The cost selectors choose routes as pure functions of explicit capability
-and problem geometry, without CPU detection of their own.
+Route selection is internal: measured crossovers, backend classes, and the
+pure selectors are not stable API. They are reachable only through the
+feature-gated `internals` facade for benchmarks and experiments.
 
 [`simdispatch`](https://github.com/nanithefkuc/simdispatch) owns detection
 and the downgrade-only `SIMD_BACKEND` override. It may request a weaker
@@ -183,7 +183,7 @@ are explicit and lossless.
 
 The crate forbids unsafe Rust; the architecture-specific kernels are
 supplied by its dependencies. Invalid geometry, domains, and configurations
-return typed errors from `error` (`PolynomialError`, `ProductError`,
+return typed errors at the crate root (`PolynomialError`, `ProductError`,
 `EvalError`, `FactorizationError`, `RootError`, and their peers). Safe
 memory access does not imply constant-time execution.
 

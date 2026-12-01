@@ -4,8 +4,9 @@
 use crate::fields::{Gf16, Gf32, Goldilocks};
 #[cfg(feature = "fft")]
 use poly_ring::{
-    ConfigError, ConvolutionScratch, DomainError, Polynomial, PolynomialProductScratch,
-    ProductError, ProductStrategy, multiply_batch_truncated_into, multiply_rows_into,
+    ConfigError, DomainError, ProductError, poly::ConvolutionScratch, poly::Polynomial,
+    poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    poly::multiply_rows_into,
 };
 
 #[cfg(feature = "fft")]
@@ -181,15 +182,19 @@ fn explicit_basis_constructors_reject_non_power_of_two_sizes() {
     use fgf::Elem;
 
     assert_eq!(
-        poly_ring::EvaluationDomain::<Gf16>::additive_subspace_with_basis(3, &[]).map(|_| ()),
+        poly_ring::eval::EvaluationDomain::<Gf16>::additive_subspace_with_basis(3, &[]).map(|_| ()),
         Err(DomainError::NotSubspace {
             size: 3,
             limit: 65_536,
         })
     );
     assert_eq!(
-        poly_ring::EvaluationDomain::<Gf16>::affine_coset_with_basis(3, &[], Elem::<Gf16>::ZERO)
-            .map(|_| ()),
+        poly_ring::eval::EvaluationDomain::<Gf16>::affine_coset_with_basis(
+            3,
+            &[],
+            Elem::<Gf16>::ZERO
+        )
+        .map(|_| ()),
         Err(DomainError::NotSubspace {
             size: 3,
             limit: 65_536,
@@ -204,7 +209,7 @@ fn explicit_basis_constructors_reject_non_power_of_two_sizes() {
 #[test]
 fn oversized_gf32_domain_reports_the_plan_failure() {
     assert_eq!(
-        poly_ring::EvaluationDomain::<Gf32>::additive_subspace(1 << 21).map(|_| ()),
+        poly_ring::eval::EvaluationDomain::<Gf32>::additive_subspace(1 << 21).map(|_| ()),
         Err(DomainError::TransformPlan {
             size: 1 << 21,
             cap: 1 << 20,

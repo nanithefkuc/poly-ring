@@ -170,8 +170,8 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Goldilocks, `QuadMersenne31`, and Mersenne31 (embedded) products at
     /// their measured crossovers use an allocating NTT path. Smaller
     /// products and fields without that route use schoolbook or Karatsuba.
-    /// Batched products select independently through
-    /// [`crate::poly::multiply_batch_truncated_into`].
+    /// Batched products select independently through the batched product
+    /// entry point.
     ///
     /// # Errors
     ///
@@ -610,15 +610,16 @@ fn digit_binomial<F: Field>(n: u64, k: u64) -> Elem<F> {
 /// what survives is `C(upper, lower) mod p`, which is why the
 /// [`Characteristic`](fgf::Field::Characteristic) identity and never
 /// [`ORDER`](fgf::Field::ORDER) drives it. In characteristic two the answer
-/// is [`binomial_odd`]; otherwise Lucas' theorem factors the coefficient over
-/// base-`p` digits, and a lower digit exceeding its upper digit makes the
-/// whole coefficient zero.
+/// is one exactly when every set bit of `lower` is also set in `upper`;
+/// otherwise Lucas' theorem factors the coefficient over base-`p` digits,
+/// and a lower digit exceeding its upper digit makes the whole coefficient
+/// zero.
 ///
 /// ```
 /// use fgf::binary::{AES, Polynomial};
 /// use fgf::prime::Mersenne31;
 /// use fgf::{Elem, FieldElem, FiniteField};
-/// use poly_ring::binomial;
+/// use poly_ring::poly::binomial;
 ///
 /// type Gf8B = FiniteField<2, 8, Polynomial<{ AES }>>;
 ///

@@ -925,12 +925,12 @@ fn output_rows(left_count: usize, right_count: usize, precision: usize) -> Optio
 /// the same layout, or zero rows when either operand or the precision is
 /// empty. Batch zero is a valid empty geometry.
 ///
-/// Route selection is the field's measured default; the forced entry point
-/// is [`multiply_rows_route_into`] under `internals`. All lengths, the
-/// scratch capacity, and the output size are validated before `output` is
-/// touched. The constructor caches every transform size the prepared
-/// maximum can request, so any execution inside the capacity — first or
-/// later, transform or fallback — allocates nothing.
+/// Route selection is the field's measured default; a forced route is
+/// available only through `internals`. All lengths, the scratch capacity,
+/// and the output size are validated before `output` is touched. The
+/// constructor caches every transform size the prepared maximum can
+/// request, so any execution inside the capacity — first or later,
+/// transform or fallback — allocates nothing.
 ///
 /// # Errors
 ///

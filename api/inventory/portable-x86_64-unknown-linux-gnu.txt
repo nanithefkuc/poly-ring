@@ -1,0 +1,1095 @@
+pub mod poly_ring
+pub mod poly_ring::derivative
+pub struct poly_ring::derivative::DerivativePlan<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> poly_ring::derivative::DerivativePlan<F>
+pub fn poly_ring::derivative::DerivativePlan<F>::apply_batch_into(&self, &[u8], usize, usize, &mut [u8]) -> core::result::Result<(), poly_ring::HasseError>
+pub fn poly_ring::derivative::DerivativePlan<F>::apply_into(&self, &[fgf::field::Elem<F>], &mut [fgf::field::Elem<F>]) -> core::result::Result<(), poly_ring::HasseError>
+pub fn poly_ring::derivative::DerivativePlan<F>::max_coefficients(&self) -> usize
+pub fn poly_ring::derivative::DerivativePlan<F>::new(usize, usize) -> core::result::Result<Self, poly_ring::HasseError>
+pub fn poly_ring::derivative::DerivativePlan<F>::order(&self) -> usize
+pub fn poly_ring::derivative::DerivativePlan<F>::output_coefficients(&self, usize) -> core::result::Result<usize, poly_ring::HasseError>
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::derivative::DerivativePlan<F>
+pub fn poly_ring::derivative::DerivativePlan<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::panic::unwind_safe::UnwindSafe
+pub mod poly_ring::eval
+pub struct poly_ring::eval::DomainScratch<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::eval::DomainScratch<F>
+pub const fn poly_ring::eval::DomainScratch<F>::new() -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::eval::DomainScratch<F>
+pub fn poly_ring::eval::DomainScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::eval::DomainScratch<F>
+pub fn poly_ring::eval::DomainScratch<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::eval::DomainScratch<F> where poly_ring::eval::MultipointScratch<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::DomainScratch<F> where poly_ring::eval::MultipointScratch<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::DomainScratch<F> where poly_ring::eval::MultipointScratch<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::DomainScratch<F> where poly_ring::eval::MultipointScratch<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::DomainScratch<F> where poly_ring::eval::MultipointScratch<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::DomainScratch<F> where poly_ring::eval::MultipointScratch<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::DomainScratch<F> where poly_ring::eval::MultipointScratch<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::EvaluationDomain<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::eval::EvaluationDomain<F>
+pub fn poly_ring::eval::EvaluationDomain<F>::arbitrary(alloc::vec::Vec<fgf::field::Elem<F>>) -> core::result::Result<Self, poly_ring::DomainError>
+pub fn poly_ring::eval::EvaluationDomain<F>::evaluate(&self, &poly_ring::poly::Polynomial<F>, &mut poly_ring::eval::DomainScratch<F>) -> core::result::Result<alloc::vec::Vec<fgf::field::Elem<F>>, poly_ring::EvalError>
+pub fn poly_ring::eval::EvaluationDomain<F>::evaluate_into(&self, &poly_ring::poly::Polynomial<F>, &mut poly_ring::eval::DomainScratch<F>, &mut alloc::vec::Vec<fgf::field::Elem<F>>) -> core::result::Result<(), poly_ring::EvalError>
+pub fn poly_ring::eval::EvaluationDomain<F>::interpolate(&self, &[fgf::field::Elem<F>], &mut poly_ring::eval::DomainScratch<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::EvalError>
+pub fn poly_ring::eval::EvaluationDomain<F>::interpolate_into(&self, &[fgf::field::Elem<F>], &mut poly_ring::eval::DomainScratch<F>, &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::EvalError>
+pub fn poly_ring::eval::EvaluationDomain<F>::is_empty(&self) -> bool
+pub fn poly_ring::eval::EvaluationDomain<F>::len(&self) -> usize
+pub fn poly_ring::eval::EvaluationDomain<F>::points(&self) -> &[fgf::field::Elem<F>]
+impl<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer> poly_ring::eval::EvaluationDomain<F>
+pub fn poly_ring::eval::EvaluationDomain<F>::additive_subspace(usize) -> core::result::Result<Self, poly_ring::DomainError>
+pub fn poly_ring::eval::EvaluationDomain<F>::additive_subspace_with_basis(usize, &[fgf::field::Elem<F>]) -> core::result::Result<Self, poly_ring::DomainError>
+pub fn poly_ring::eval::EvaluationDomain<F>::affine_coset(usize, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::DomainError>
+pub fn poly_ring::eval::EvaluationDomain<F>::affine_coset_with_basis(usize, &[fgf::field::Elem<F>], fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::DomainError>
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::eval::EvaluationDomain<F>
+pub fn poly_ring::eval::EvaluationDomain<F>::clone(&self) -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::eval::EvaluationDomain<F>
+pub fn poly_ring::eval::EvaluationDomain<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::eval::EvaluationDomain<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Freeze, DomainKind<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::EvaluationDomain<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Send, DomainKind<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::EvaluationDomain<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Sync, DomainKind<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::EvaluationDomain<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Unpin, DomainKind<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::EvaluationDomain<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::UnsafeUnpin, DomainKind<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::EvaluationDomain<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::RefUnwindSafe, DomainKind<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::EvaluationDomain<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::UnwindSafe, DomainKind<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::HermitePlan<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> poly_ring::eval::HermitePlan<F>
+pub fn poly_ring::eval::HermitePlan<F>::interpolate(&self, &[fgf::field::Elem<F>]) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::HermiteError>
+pub fn poly_ring::eval::HermitePlan<F>::multiplicities(&self) -> &[usize]
+pub fn poly_ring::eval::HermitePlan<F>::new(&[fgf::field::Elem<F>], &[usize]) -> core::result::Result<Self, poly_ring::HermiteError>
+pub fn poly_ring::eval::HermitePlan<F>::offsets(&self) -> &[usize]
+pub fn poly_ring::eval::HermitePlan<F>::points(&self) -> &[fgf::field::Elem<F>]
+pub fn poly_ring::eval::HermitePlan<F>::total_weight(&self) -> usize
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::eval::HermitePlan<F>
+pub fn poly_ring::eval::HermitePlan<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::eval::HermitePlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Freeze, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Freeze + core::marker::Freeze, poly_ring::poly::Polynomial<F>: core::marker::Freeze, alloc::vec::Vec<poly_ring::jet::JetPlan<F>>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::HermitePlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Send, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Send + core::marker::Send, poly_ring::poly::Polynomial<F>: core::marker::Send, alloc::vec::Vec<poly_ring::jet::JetPlan<F>>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::HermitePlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Sync, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Sync + core::marker::Sync, poly_ring::poly::Polynomial<F>: core::marker::Sync, alloc::vec::Vec<poly_ring::jet::JetPlan<F>>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::HermitePlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Unpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Unpin + core::marker::Unpin, poly_ring::poly::Polynomial<F>: core::marker::Unpin, alloc::vec::Vec<poly_ring::jet::JetPlan<F>>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::HermitePlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::jet::JetPlan<F>>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::HermitePlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::jet::JetPlan<F>>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::HermitePlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::jet::JetPlan<F>>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::MultiplicityPlan<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> poly_ring::eval::MultiplicityPlan<F>
+pub fn poly_ring::eval::MultiplicityPlan<F>::evaluate_batch_into(&self, &[u8], usize, usize, &mut poly_ring::eval::MultiplicityScratch<F>, &mut [u8]) -> core::result::Result<(), poly_ring::HasseError>
+pub fn poly_ring::eval::MultiplicityPlan<F>::evaluate_into(&self, &[fgf::field::Elem<F>], &mut poly_ring::eval::MultiplicityScratch<F>, &mut [fgf::field::Elem<F>]) -> core::result::Result<(), poly_ring::HasseError>
+pub fn poly_ring::eval::MultiplicityPlan<F>::jet_count(&self) -> usize
+pub fn poly_ring::eval::MultiplicityPlan<F>::multiplicities(&self) -> &[usize]
+pub fn poly_ring::eval::MultiplicityPlan<F>::new(&[fgf::field::Elem<F>], &[usize], usize) -> core::result::Result<Self, poly_ring::HasseError>
+pub fn poly_ring::eval::MultiplicityPlan<F>::offsets(&self) -> &[usize]
+pub fn poly_ring::eval::MultiplicityPlan<F>::points(&self) -> &[fgf::field::Elem<F>]
+pub fn poly_ring::eval::MultiplicityPlan<F>::scratch(&self, usize) -> core::result::Result<poly_ring::eval::MultiplicityScratch<F>, poly_ring::HasseError>
+pub fn poly_ring::eval::MultiplicityPlan<F>::total_weight(&self) -> usize
+pub fn poly_ring::eval::MultiplicityPlan<F>::uniform(&[fgf::field::Elem<F>], usize, usize) -> core::result::Result<Self, poly_ring::HasseError>
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::eval::MultiplicityPlan<F>
+pub fn poly_ring::eval::MultiplicityPlan<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::eval::MultiplicityPlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Freeze, poly_ring::eval::RemainderTree<F>: core::marker::Freeze, alloc::vec::Vec<core::option::Option<poly_ring::jet::JetPlan<F>>>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::MultiplicityPlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Send, poly_ring::eval::RemainderTree<F>: core::marker::Send, alloc::vec::Vec<core::option::Option<poly_ring::jet::JetPlan<F>>>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::MultiplicityPlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Sync, poly_ring::eval::RemainderTree<F>: core::marker::Sync, alloc::vec::Vec<core::option::Option<poly_ring::jet::JetPlan<F>>>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::MultiplicityPlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Unpin, poly_ring::eval::RemainderTree<F>: core::marker::Unpin, alloc::vec::Vec<core::option::Option<poly_ring::jet::JetPlan<F>>>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::MultiplicityPlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::UnsafeUnpin, poly_ring::eval::RemainderTree<F>: core::marker::UnsafeUnpin, alloc::vec::Vec<core::option::Option<poly_ring::jet::JetPlan<F>>>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::MultiplicityPlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::RefUnwindSafe, poly_ring::eval::RemainderTree<F>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<core::option::Option<poly_ring::jet::JetPlan<F>>>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::MultiplicityPlan<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::UnwindSafe, poly_ring::eval::RemainderTree<F>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<core::option::Option<poly_ring::jet::JetPlan<F>>>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::MultiplicityScratch<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::eval::MultiplicityScratch<F>
+pub fn poly_ring::eval::MultiplicityScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::eval::MultiplicityScratch<F> where poly_ring::eval::RemainderScratch<F>: core::marker::Freeze, alloc::vec::Vec<poly_ring::jet::JetScratch<F>>: core::marker::Freeze, LaneScratch<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::MultiplicityScratch<F> where poly_ring::eval::RemainderScratch<F>: core::marker::Send, alloc::vec::Vec<poly_ring::jet::JetScratch<F>>: core::marker::Send, LaneScratch<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::MultiplicityScratch<F> where poly_ring::eval::RemainderScratch<F>: core::marker::Sync, alloc::vec::Vec<poly_ring::jet::JetScratch<F>>: core::marker::Sync, LaneScratch<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::MultiplicityScratch<F> where poly_ring::eval::RemainderScratch<F>: core::marker::Unpin, alloc::vec::Vec<poly_ring::jet::JetScratch<F>>: core::marker::Unpin, LaneScratch<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::MultiplicityScratch<F> where poly_ring::eval::RemainderScratch<F>: core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::jet::JetScratch<F>>: core::marker::UnsafeUnpin, LaneScratch<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::MultiplicityScratch<F> where poly_ring::eval::RemainderScratch<F>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::jet::JetScratch<F>>: core::panic::unwind_safe::RefUnwindSafe, LaneScratch<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::MultiplicityScratch<F> where poly_ring::eval::RemainderScratch<F>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::jet::JetScratch<F>>: core::panic::unwind_safe::UnwindSafe, LaneScratch<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::MultipointScratch<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::eval::MultipointScratch<F>
+pub const fn poly_ring::eval::MultipointScratch<F>::new() -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::eval::MultipointScratch<F>
+pub fn poly_ring::eval::MultipointScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::eval::MultipointScratch<F>
+pub fn poly_ring::eval::MultipointScratch<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Freeze, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Freeze, poly_ring::poly::Polynomial<F>: core::marker::Freeze, LaneScratch<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Send, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Send, poly_ring::poly::Polynomial<F>: core::marker::Send, LaneScratch<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Sync, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Sync, poly_ring::poly::Polynomial<F>: core::marker::Sync, LaneScratch<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Unpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Unpin, poly_ring::poly::Polynomial<F>: core::marker::Unpin, LaneScratch<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin, poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin, LaneScratch<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe, LaneScratch<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe, LaneScratch<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::NewtonBasis<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::eval::NewtonBasis<F>
+pub fn poly_ring::eval::NewtonBasis<F>::interpolate_into(&self, &[fgf::field::Elem<F>], &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::EvalError>
+pub fn poly_ring::eval::NewtonBasis<F>::is_empty(&self) -> bool
+pub fn poly_ring::eval::NewtonBasis<F>::len(&self) -> usize
+pub fn poly_ring::eval::NewtonBasis<F>::new(&[fgf::field::Elem<F>]) -> core::result::Result<Self, poly_ring::EvalError>
+pub fn poly_ring::eval::NewtonBasis<F>::partials(&self) -> &[poly_ring::poly::Polynomial<F>]
+pub fn poly_ring::eval::NewtonBasis<F>::points(&self) -> &[fgf::field::Elem<F>]
+pub fn poly_ring::eval::NewtonBasis<F>::vanishing(&self) -> &poly_ring::poly::Polynomial<F>
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::eval::NewtonBasis<F>
+pub fn poly_ring::eval::NewtonBasis<F>::clone(&self) -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::eval::NewtonBasis<F>
+pub fn poly_ring::eval::NewtonBasis<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Freeze + core::marker::Freeze, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Freeze, poly_ring::poly::Polynomial<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Send + core::marker::Send, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Send, poly_ring::poly::Polynomial<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Sync + core::marker::Sync, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Sync, poly_ring::poly::Polynomial<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Unpin + core::marker::Unpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Unpin, poly_ring::poly::Polynomial<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin, poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::RemainderScratch<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::eval::RemainderScratch<F>
+pub fn poly_ring::eval::RemainderScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::eval::RemainderScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::RemainderScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::RemainderScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::RemainderScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::RemainderScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::RemainderScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::RemainderScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::RemainderTree<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> poly_ring::eval::RemainderTree<F>
+pub fn poly_ring::eval::RemainderTree<F>::leaf_offsets(&self) -> &[usize]
+pub fn poly_ring::eval::RemainderTree<F>::new(&[poly_ring::poly::Polynomial<F>], usize) -> core::result::Result<Self, poly_ring::ProductError>
+pub fn poly_ring::eval::RemainderTree<F>::remainders_into(&self, &[u8], usize, usize, &mut poly_ring::eval::RemainderScratch<F>, &mut [u8]) -> core::result::Result<(), poly_ring::ProductError>
+pub fn poly_ring::eval::RemainderTree<F>::scratch(&self, usize) -> core::result::Result<poly_ring::eval::RemainderScratch<F>, poly_ring::ProductError>
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::eval::RemainderTree<F>
+pub fn poly_ring::eval::RemainderTree<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::eval::RemainderTree<F> where TreePool<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::RemainderTree<F> where TreePool<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::RemainderTree<F> where TreePool<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::RemainderTree<F> where TreePool<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::RemainderTree<F> where TreePool<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::RemainderTree<F> where TreePool<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::RemainderTree<F> where TreePool<F>: core::panic::unwind_safe::UnwindSafe
+pub fn poly_ring::eval::evaluate_multipoint<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, &[fgf::field::Elem<F>]) -> core::result::Result<alloc::vec::Vec<fgf::field::Elem<F>>, poly_ring::PolynomialError>
+pub fn poly_ring::eval::evaluate_multipoint_into<F: fgf::field::FieldBuffer>(&mut alloc::vec::Vec<fgf::field::Elem<F>>, &poly_ring::poly::Polynomial<F>, &[fgf::field::Elem<F>], &mut poly_ring::eval::MultipointScratch<F>) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::eval::interpolate_lagrange<F: fgf::field::FieldBuffer>(&[fgf::field::Elem<F>], &[fgf::field::Elem<F>]) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::EvalError>
+pub fn poly_ring::eval::interpolate_newton<F: fgf::field::FieldBuffer>(&[fgf::field::Elem<F>], &[fgf::field::Elem<F>]) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::EvalError>
+pub fn poly_ring::eval::interpolate_newton_into<F: fgf::field::FieldBuffer>(&mut poly_ring::poly::Polynomial<F>, &[fgf::field::Elem<F>], &[fgf::field::Elem<F>]) -> core::result::Result<(), poly_ring::EvalError>
+pub mod poly_ring::jet
+pub struct poly_ring::jet::JetPlan<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> poly_ring::jet::JetPlan<F>
+pub fn poly_ring::jet::JetPlan<F>::evaluate_batch_into(&self, &[u8], usize, usize, &mut poly_ring::jet::JetScratch<F>, &mut [u8]) -> core::result::Result<(), poly_ring::HasseError>
+pub fn poly_ring::jet::JetPlan<F>::evaluate_into(&self, &[fgf::field::Elem<F>], &mut poly_ring::jet::JetScratch<F>, &mut [fgf::field::Elem<F>]) -> core::result::Result<(), poly_ring::HasseError>
+pub fn poly_ring::jet::JetPlan<F>::max_coefficients(&self) -> usize
+pub fn poly_ring::jet::JetPlan<F>::multiplicity(&self) -> usize
+pub fn poly_ring::jet::JetPlan<F>::new(fgf::field::Elem<F>, usize, usize) -> core::result::Result<Self, poly_ring::HasseError>
+pub fn poly_ring::jet::JetPlan<F>::point(&self) -> fgf::field::Elem<F>
+pub fn poly_ring::jet::JetPlan<F>::scratch(&self, usize) -> core::result::Result<poly_ring::jet::JetScratch<F>, poly_ring::HasseError>
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::jet::JetPlan<F>
+pub fn poly_ring::jet::JetPlan<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::jet::JetPlan<F> where fgf::field::Elem<F>: core::marker::Freeze, fgf::ops::coefficient::Coeff<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::jet::JetPlan<F> where fgf::field::Elem<F>: core::marker::Send, fgf::ops::coefficient::Coeff<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::jet::JetPlan<F> where fgf::field::Elem<F>: core::marker::Sync, fgf::ops::coefficient::Coeff<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::jet::JetPlan<F> where fgf::field::Elem<F>: core::marker::Unpin, fgf::ops::coefficient::Coeff<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::jet::JetPlan<F> where fgf::field::Elem<F>: core::marker::UnsafeUnpin, fgf::ops::coefficient::Coeff<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::jet::JetPlan<F> where fgf::field::Elem<F>: core::panic::unwind_safe::RefUnwindSafe, fgf::ops::coefficient::Coeff<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::jet::JetPlan<F> where fgf::field::Elem<F>: core::panic::unwind_safe::UnwindSafe, fgf::ops::coefficient::Coeff<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::jet::JetScratch<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::jet::JetScratch<F>
+pub fn poly_ring::jet::JetScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::jet::JetScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::jet::JetScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::jet::JetScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::jet::JetScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::jet::JetScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::jet::JetScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::jet::JetScratch<F> where poly_ring::poly::ConvolutionScratch<F>: core::panic::unwind_safe::UnwindSafe
+pub mod poly_ring::poly
+pub enum poly_ring::poly::MonomialOrder<const N: usize>
+pub poly_ring::poly::MonomialOrder::GradedLex
+pub poly_ring::poly::MonomialOrder::Lex
+pub poly_ring::poly::MonomialOrder::Weighted([usize; N])
+impl<const N: usize> core::clone::Clone for poly_ring::poly::MonomialOrder<N>
+pub fn poly_ring::poly::MonomialOrder<N>::clone(&self) -> Self
+impl<const N: usize> core::clone::TrivialClone for poly_ring::poly::MonomialOrder<N>
+impl<const N: usize> core::cmp::Eq for poly_ring::poly::MonomialOrder<N>
+pub fn poly_ring::poly::MonomialOrder<N>::assert_fields_are_eq(&self)
+impl<const N: usize> core::cmp::PartialEq for poly_ring::poly::MonomialOrder<N>
+pub fn poly_ring::poly::MonomialOrder<N>::eq(&self, &Self) -> bool
+impl<const N: usize> core::fmt::Debug for poly_ring::poly::MonomialOrder<N>
+pub fn poly_ring::poly::MonomialOrder<N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<const N: usize> core::marker::Copy for poly_ring::poly::MonomialOrder<N>
+impl<const N: usize> core::marker::StructuralPartialEq for poly_ring::poly::MonomialOrder<N>
+impl<const N: usize> core::marker::Freeze for poly_ring::poly::MonomialOrder<N> where [usize; N]: core::marker::Freeze
+impl<const N: usize> core::marker::Send for poly_ring::poly::MonomialOrder<N> where [usize; N]: core::marker::Send
+impl<const N: usize> core::marker::Sync for poly_ring::poly::MonomialOrder<N> where [usize; N]: core::marker::Sync
+impl<const N: usize> core::marker::Unpin for poly_ring::poly::MonomialOrder<N> where [usize; N]: core::marker::Unpin
+impl<const N: usize> core::marker::UnsafeUnpin for poly_ring::poly::MonomialOrder<N> where [usize; N]: core::marker::UnsafeUnpin
+impl<const N: usize> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::MonomialOrder<N> where [usize; N]: core::panic::unwind_safe::RefUnwindSafe
+impl<const N: usize> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::MonomialOrder<N> where [usize; N]: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::BezoutRelation<F: fgf::field::FieldBuffer>
+pub poly_ring::poly::BezoutRelation::a_cofactor: poly_ring::poly::Polynomial<F>
+pub poly_ring::poly::BezoutRelation::b_cofactor: poly_ring::poly::Polynomial<F>
+pub poly_ring::poly::BezoutRelation::gcd: poly_ring::poly::Polynomial<F>
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::BezoutRelation<F>
+pub fn poly_ring::poly::BezoutRelation<F>::clone(&self) -> Self
+impl<F: core::cmp::Eq + fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::BezoutRelation<F>
+pub fn poly_ring::poly::BezoutRelation<F>::assert_fields_are_eq(&self)
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::cmp::PartialEq for poly_ring::poly::BezoutRelation<F>
+pub fn poly_ring::poly::BezoutRelation<F>::eq(&self, &Self) -> bool
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::marker::StructuralPartialEq for poly_ring::poly::BezoutRelation<F>
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::BezoutRelation<F>
+pub fn poly_ring::poly::BezoutRelation<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::poly::BezoutRelation<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::BezoutRelation<F> where poly_ring::poly::Polynomial<F>: core::marker::Send + core::marker::Send + core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::BezoutRelation<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync + core::marker::Sync + core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::BezoutRelation<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin + core::marker::Unpin + core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::BezoutRelation<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::BezoutRelation<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::BezoutRelation<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::BivariatePolynomial<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::BivariatePolynomial<F>
+pub fn poly_ring::poly::BivariatePolynomial<F>::add(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::add_scaled_x_shifted_assign(&mut self, fgf::field::Elem<F>, &Self, usize) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::assign_y_coefficients_packed<'a, I>(&mut self, I) -> core::result::Result<(), poly_ring::PolynomialError> where I: core::iter::traits::exact_size::ExactSizeIterator<Item = &'a [u8]> + core::clone::Clone
+pub fn poly_ring::poly::BivariatePolynomial<F>::compose_y(&self, &poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::divide_by_x_power(&self, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::evaluate(&self, fgf::field::Elem<F>, fgf::field::Elem<F>) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::BivariatePolynomial<F>::from_y_coefficients(alloc::vec::Vec<poly_ring::poly::Polynomial<F>>) -> Self
+pub fn poly_ring::poly::BivariatePolynomial<F>::has_root(&self, &poly_ring::poly::Polynomial<F>) -> core::result::Result<bool, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::hasse_derivative(&self, usize, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::hasse_discrepancy(&self, fgf::field::Elem<F>, fgf::field::Elem<F>, usize, usize) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::BivariatePolynomial<F>::is_zero(&self) -> bool
+pub fn poly_ring::poly::BivariatePolynomial<F>::multiply(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::multiply_x_plus(&self, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::scaled(&self, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::set_y_coefficient(&mut self, usize, poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::ConfigError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::sub(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::substitute_y_affine_truncated(&self, &poly_ring::poly::Polynomial<F>, usize, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::substitute_y_linear(&self, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::truncated_x(&self, usize) -> Self
+pub fn poly_ring::poly::BivariatePolynomial<F>::weighted_degree(&self, usize) -> core::result::Result<core::option::Option<usize>, poly_ring::ConfigError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::weighted_leading_term(&self, usize) -> core::result::Result<core::option::Option<poly_ring::poly::WeightedTerm>, poly_ring::ConfigError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::x_valuation(&self) -> core::option::Option<usize>
+pub fn poly_ring::poly::BivariatePolynomial<F>::y_coefficient(&self, usize) -> core::option::Option<&poly_ring::poly::Polynomial<F>>
+pub fn poly_ring::poly::BivariatePolynomial<F>::y_coefficient_count(&self) -> usize
+pub fn poly_ring::poly::BivariatePolynomial<F>::y_coefficients(&self) -> &[poly_ring::poly::Polynomial<F>]
+pub fn poly_ring::poly::BivariatePolynomial<F>::y_degree(&self) -> core::option::Option<usize>
+pub const fn poly_ring::poly::BivariatePolynomial<F>::zero() -> Self
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::BivariatePolynomial<F>
+pub fn poly_ring::poly::BivariatePolynomial<F>::clone(&self) -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::BivariatePolynomial<F>
+pub fn poly_ring::poly::BivariatePolynomial<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::BivariatePolynomial<F>
+impl<F: fgf::field::FieldBuffer> core::cmp::PartialEq for poly_ring::poly::BivariatePolynomial<F>
+pub fn poly_ring::poly::BivariatePolynomial<F>::eq(&self, &Self) -> bool
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::poly::BivariatePolynomial<F>
+pub fn poly_ring::poly::BivariatePolynomial<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::poly::BivariatePolynomial<F> where alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::BivariatePolynomial<F> where alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::BivariatePolynomial<F> where alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::BivariatePolynomial<F> where alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::BivariatePolynomial<F> where alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::BivariatePolynomial<F> where alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::BivariatePolynomial<F> where alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::ConvolutionScratch<F: poly_ring::poly::PolynomialField>
+impl<F: poly_ring::poly::PolynomialField> poly_ring::poly::ConvolutionScratch<F>
+pub fn poly_ring::poly::ConvolutionScratch<F>::new(usize, usize, usize) -> core::result::Result<Self, poly_ring::ProductError>
+pub fn poly_ring::poly::ConvolutionScratch<F>::prepare_transform(&mut self, usize, usize) -> core::result::Result<(), poly_ring::ProductError>
+impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::poly::ConvolutionScratch<F>
+pub fn poly_ring::poly::ConvolutionScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::poly::ConvolutionScratch<F> where core::marker::PhantomData<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::ConvolutionScratch<F> where core::marker::PhantomData<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::ConvolutionScratch<F> where core::marker::PhantomData<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::ConvolutionScratch<F> where core::marker::PhantomData<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::ConvolutionScratch<F> where core::marker::PhantomData<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::ConvolutionScratch<F> where core::marker::PhantomData<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::ConvolutionScratch<F> where core::marker::PhantomData<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::DistinctDegreeFactor<F: fgf::field::FieldBuffer>
+pub poly_ring::poly::DistinctDegreeFactor::factor: poly_ring::poly::Polynomial<F>
+pub poly_ring::poly::DistinctDegreeFactor::factor_degree: usize
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::DistinctDegreeFactor<F>
+pub fn poly_ring::poly::DistinctDegreeFactor<F>::clone(&self) -> Self
+impl<F: core::cmp::Eq + fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::DistinctDegreeFactor<F>
+pub fn poly_ring::poly::DistinctDegreeFactor<F>::assert_fields_are_eq(&self)
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::cmp::PartialEq for poly_ring::poly::DistinctDegreeFactor<F>
+pub fn poly_ring::poly::DistinctDegreeFactor<F>::eq(&self, &Self) -> bool
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::marker::StructuralPartialEq for poly_ring::poly::DistinctDegreeFactor<F>
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::DistinctDegreeFactor<F>
+pub fn poly_ring::poly::DistinctDegreeFactor<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::IrreducibleFactor<F: fgf::field::FieldBuffer>
+pub poly_ring::poly::IrreducibleFactor::factor: poly_ring::poly::Polynomial<F>
+pub poly_ring::poly::IrreducibleFactor::multiplicity: usize
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::IrreducibleFactor<F>
+pub fn poly_ring::poly::IrreducibleFactor<F>::clone(&self) -> Self
+impl<F: core::cmp::Eq + fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::IrreducibleFactor<F>
+pub fn poly_ring::poly::IrreducibleFactor<F>::assert_fields_are_eq(&self)
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::cmp::PartialEq for poly_ring::poly::IrreducibleFactor<F>
+pub fn poly_ring::poly::IrreducibleFactor<F>::eq(&self, &Self) -> bool
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::marker::StructuralPartialEq for poly_ring::poly::IrreducibleFactor<F>
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::IrreducibleFactor<F>
+pub fn poly_ring::poly::IrreducibleFactor<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::poly::IrreducibleFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::IrreducibleFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::IrreducibleFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::IrreducibleFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::IrreducibleFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::IrreducibleFactor<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::IrreducibleFactor<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::ModulusPlan<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::ModulusPlan<F>
+pub fn poly_ring::poly::ModulusPlan<F>::compose(&self, &poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::compose_into(&self, &poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, &mut poly_ring::poly::ModulusScratch<F>, &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::inverse(&self, &poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::inverse_into(&self, &poly_ring::poly::Polynomial<F>, &mut poly_ring::poly::ModulusScratch<F>, &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::modulus(&self) -> &poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::ModulusPlan<F>::multiply(&self, &poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::multiply_into(&self, &poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, &mut poly_ring::poly::ModulusScratch<F>, &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::new(&poly_ring::poly::Polynomial<F>) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::pow(&self, &poly_ring::poly::Polynomial<F>, u128) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::pow_into(&self, &poly_ring::poly::Polynomial<F>, u128, &mut poly_ring::poly::ModulusScratch<F>, &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::reduce(&self, &poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::reduce_into(&self, &poly_ring::poly::Polynomial<F>, &mut poly_ring::poly::ModulusScratch<F>, &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::PolynomialError>
+pub const fn poly_ring::poly::ModulusPlan<F>::scratch(&self) -> poly_ring::poly::ModulusScratch<F>
+pub fn poly_ring::poly::ModulusPlan<F>::square(&self, &poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::ModulusPlan<F>::square_into(&self, &poly_ring::poly::Polynomial<F>, &mut poly_ring::poly::ModulusScratch<F>, &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::PolynomialError>
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::ModulusPlan<F>
+pub fn poly_ring::poly::ModulusPlan<F>::clone(&self) -> Self
+impl<F: core::cmp::Eq + fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::ModulusPlan<F>
+pub fn poly_ring::poly::ModulusPlan<F>::assert_fields_are_eq(&self)
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::cmp::PartialEq for poly_ring::poly::ModulusPlan<F>
+pub fn poly_ring::poly::ModulusPlan<F>::eq(&self, &Self) -> bool
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::marker::StructuralPartialEq for poly_ring::poly::ModulusPlan<F>
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::ModulusPlan<F>
+pub fn poly_ring::poly::ModulusPlan<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::poly::ModulusPlan<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::ModulusPlan<F> where poly_ring::poly::Polynomial<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::ModulusPlan<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::ModulusPlan<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::ModulusPlan<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::ModulusPlan<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::ModulusPlan<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::ModulusScratch<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::ModulusScratch<F>
+pub const fn poly_ring::poly::ModulusScratch<F>::new() -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::ModulusScratch<F>
+pub fn poly_ring::poly::ModulusScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::poly::ModulusScratch<F>
+pub fn poly_ring::poly::ModulusScratch<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::poly::ModulusScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::ModulusScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::ModulusScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::ModulusScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::ModulusScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::ModulusScratch<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::ModulusScratch<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::MultiIndex<const N: usize>(_)
+impl<const N: usize> poly_ring::poly::MultiIndex<N>
+pub fn poly_ring::poly::MultiIndex<N>::checked_add(&self, &Self) -> core::result::Result<Self, poly_ring::ConfigError>
+pub const fn poly_ring::poly::MultiIndex<N>::exponents(&self) -> &[usize; N]
+pub const fn poly_ring::poly::MultiIndex<N>::new([usize; N]) -> Self
+pub fn poly_ring::poly::MultiIndex<N>::total_degree(&self) -> core::result::Result<usize, poly_ring::ConfigError>
+impl<const N: usize> core::clone::Clone for poly_ring::poly::MultiIndex<N>
+pub fn poly_ring::poly::MultiIndex<N>::clone(&self) -> Self
+impl<const N: usize> core::clone::TrivialClone for poly_ring::poly::MultiIndex<N>
+impl<const N: usize> core::cmp::Eq for poly_ring::poly::MultiIndex<N>
+pub fn poly_ring::poly::MultiIndex<N>::assert_fields_are_eq(&self)
+impl<const N: usize> core::cmp::Ord for poly_ring::poly::MultiIndex<N>
+pub fn poly_ring::poly::MultiIndex<N>::cmp(&self, &Self) -> core::cmp::Ordering
+impl<const N: usize> core::cmp::PartialEq for poly_ring::poly::MultiIndex<N>
+pub fn poly_ring::poly::MultiIndex<N>::eq(&self, &Self) -> bool
+impl<const N: usize> core::cmp::PartialOrd for poly_ring::poly::MultiIndex<N>
+pub fn poly_ring::poly::MultiIndex<N>::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl<const N: usize> core::fmt::Debug for poly_ring::poly::MultiIndex<N>
+pub fn poly_ring::poly::MultiIndex<N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<const N: usize> core::hash::Hash for poly_ring::poly::MultiIndex<N>
+pub fn poly_ring::poly::MultiIndex<N>::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl<const N: usize> core::marker::Copy for poly_ring::poly::MultiIndex<N>
+impl<const N: usize> core::marker::StructuralPartialEq for poly_ring::poly::MultiIndex<N>
+impl<const N: usize> core::marker::Freeze for poly_ring::poly::MultiIndex<N> where [usize; N]: core::marker::Freeze
+impl<const N: usize> core::marker::Send for poly_ring::poly::MultiIndex<N> where [usize; N]: core::marker::Send
+impl<const N: usize> core::marker::Sync for poly_ring::poly::MultiIndex<N> where [usize; N]: core::marker::Sync
+impl<const N: usize> core::marker::Unpin for poly_ring::poly::MultiIndex<N> where [usize; N]: core::marker::Unpin
+impl<const N: usize> core::marker::UnsafeUnpin for poly_ring::poly::MultiIndex<N> where [usize; N]: core::marker::UnsafeUnpin
+impl<const N: usize> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::MultiIndex<N> where [usize; N]: core::panic::unwind_safe::RefUnwindSafe
+impl<const N: usize> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::MultiIndex<N> where [usize; N]: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::Polynomial<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::add(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::add_assign(&mut self, &Self) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::add_scaled(&self, fgf::field::Elem<F>, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::add_scaled_assign(&mut self, fgf::field::Elem<F>, &Self) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::add_scaled_shifted_assign(&mut self, fgf::field::Elem<F>, &Self, usize) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::assign_coefficients(&mut self, &[fgf::field::Elem<F>]) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::assign_from(&mut self, &Self)
+pub fn poly_ring::poly::Polynomial<F>::compose(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::compose_linear(&self, fgf::field::Elem<F>, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::compose_mod(&self, &Self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::evaluate(&self, fgf::field::Elem<F>) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::Polynomial<F>::evaluate_hasse(&self, fgf::field::Elem<F>, usize) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::Polynomial<F>::evaluate_many(&self, &[fgf::field::Elem<F>]) -> core::result::Result<alloc::vec::Vec<fgf::field::Elem<F>>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::formal_derivative(&self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::hasse_derivative(&self, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::multiply(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::multiply_into(&self, &Self, &mut Self) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::multiply_truncated(&self, &Self, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::multiply_truncated_into(&self, &Self, usize, &mut Self) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::multiply_x_plus(&self, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::negate_assign(&mut self)
+pub fn poly_ring::poly::Polynomial<F>::negated(&self) -> Self
+pub fn poly_ring::poly::Polynomial<F>::scale_assign(&mut self, fgf::field::Elem<F>)
+pub fn poly_ring::poly::Polynomial<F>::scaled(&self, fgf::field::Elem<F>) -> Self
+pub fn poly_ring::poly::Polynomial<F>::set_zero(&mut self)
+pub fn poly_ring::poly::Polynomial<F>::shifted(&self, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::square(&self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::square_into(&self, &mut Self) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::sub(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::sub_assign(&mut self, &Self) -> core::result::Result<(), poly_ring::PolynomialError>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::as_packed(&self) -> &[u8]
+pub fn poly_ring::poly::Polynomial<F>::assign_packed(&mut self, &[u8]) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::coefficient(&self, usize) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::Polynomial<F>::coefficient_count(&self) -> usize
+pub fn poly_ring::poly::Polynomial<F>::coefficients(&self) -> impl core::iter::traits::double_ended::DoubleEndedIterator<Item = fgf::field::Elem<F>> + core::iter::traits::exact_size::ExactSizeIterator + '_
+pub fn poly_ring::poly::Polynomial<F>::constant(fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::degree(&self) -> core::option::Option<usize>
+pub fn poly_ring::poly::Polynomial<F>::from_coefficients(&[fgf::field::Elem<F>]) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::from_packed(alloc::vec::Vec<u8>) -> core::option::Option<Self>
+pub fn poly_ring::poly::Polynomial<F>::is_one(&self) -> bool
+pub fn poly_ring::poly::Polynomial<F>::is_zero(&self) -> bool
+pub fn poly_ring::poly::Polynomial<F>::leading_coefficient(&self) -> core::option::Option<fgf::field::Elem<F>>
+pub fn poly_ring::poly::Polynomial<F>::normalize(&mut self)
+pub fn poly_ring::poly::Polynomial<F>::one() -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::resize_coefficients(&mut self, usize) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::retained_capacity_bytes(&self) -> usize
+pub fn poly_ring::poly::Polynomial<F>::set_coefficient(&mut self, usize, fgf::field::Elem<F>) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::truncate(&mut self, usize)
+pub const fn poly_ring::poly::Polynomial<F>::zero() -> Self
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::distinct_degree_factorization(&self) -> core::result::Result<alloc::vec::Vec<poly_ring::poly::DistinctDegreeFactor<F>>, poly_ring::FactorizationError>
+pub fn poly_ring::poly::Polynomial<F>::equal_degree_factorization(&self, usize) -> core::result::Result<alloc::vec::Vec<poly_ring::poly::Polynomial<F>>, poly_ring::FactorizationError>
+pub fn poly_ring::poly::Polynomial<F>::factor(&self) -> core::result::Result<alloc::vec::Vec<poly_ring::poly::IrreducibleFactor<F>>, poly_ring::FactorizationError>
+pub fn poly_ring::poly::Polynomial<F>::is_irreducible(&self) -> core::result::Result<bool, poly_ring::FactorizationError>
+pub fn poly_ring::poly::Polynomial<F>::square_free_factorization(&self) -> core::result::Result<alloc::vec::Vec<poly_ring::poly::SquareFreeFactor<F>>, poly_ring::FactorizationError>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::div_rem(&self, &Self) -> core::result::Result<(Self, Self), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::div_rem_into(&self, &Self, &mut Self, &mut Self) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::divide_by_x_power(&self, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::divide_by_x_power_into(&self, usize, &mut Self) -> core::result::Result<(), poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::divide_exact(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::monic(&self) -> Self
+pub fn poly_ring::poly::Polynomial<F>::multiply_mod(&self, &Self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::pow_mod(&self, u128, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::remainder(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::scaled_shifted(&self, fgf::field::Elem<F>, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::square_mod(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::x_valuation(&self) -> core::option::Option<usize>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::extended_gcd(&self, &Self) -> core::result::Result<poly_ring::poly::BezoutRelation<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::gcd(&self, &Self) -> core::result::Result<Self, poly_ring::PolynomialError>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::inverse_mod_x_power(&self, usize) -> core::result::Result<Self, poly_ring::PolynomialError>
+pub fn poly_ring::poly::Polynomial<F>::reverse(&self) -> Self
+impl<F: fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::clone(&self) -> Self
+pub fn poly_ring::poly::Polynomial<F>::clone_from(&mut self, &Self)
+impl<F: fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::Polynomial<F>
+impl<F: fgf::field::FieldBuffer> core::cmp::PartialEq for poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::eq(&self, &Self) -> bool
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::default() -> Self
+impl<F: fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::Polynomial<F>
+pub fn poly_ring::poly::Polynomial<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::poly::Polynomial<F> where core::marker::PhantomData<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::Polynomial<F> where core::marker::PhantomData<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::Polynomial<F> where core::marker::PhantomData<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::Polynomial<F> where core::marker::PhantomData<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::Polynomial<F> where core::marker::PhantomData<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::Polynomial<F> where core::marker::PhantomData<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::Polynomial<F> where core::marker::PhantomData<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::SparsePolynomial<F: fgf::field::FieldBuffer, const N: usize>
+impl<F: fgf::field::FieldBuffer, const N: usize> poly_ring::poly::SparsePolynomial<F, N>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::add(&self, &Self) -> core::result::Result<Self, poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::coefficient(&self, &poly_ring::poly::MultiIndex<N>) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::evaluate(&self, &[fgf::field::Elem<F>; N]) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::evaluate_hasse(&self, &[fgf::field::Elem<F>; N], &poly_ring::poly::MultiIndex<N>) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::evaluate_jet_into(&self, &[fgf::field::Elem<F>; N], &[poly_ring::poly::MultiIndex<N>], &mut [fgf::field::Elem<F>]) -> core::result::Result<(), poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::from_terms(alloc::vec::Vec<poly_ring::poly::Term<F, N>>) -> Self
+pub fn poly_ring::poly::SparsePolynomial<F, N>::hasse_derivative(&self, &poly_ring::poly::MultiIndex<N>) -> core::result::Result<Self, poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::is_zero(&self) -> bool
+pub fn poly_ring::poly::SparsePolynomial<F, N>::leading_term(&self, &poly_ring::poly::MonomialOrder<N>) -> core::result::Result<core::option::Option<&poly_ring::poly::Term<F, N>>, poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::multiply(&self, &Self) -> core::result::Result<Self, poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::scaled(&self, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::sub(&self, &Self) -> core::result::Result<Self, poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::terms(&self) -> &[poly_ring::poly::Term<F, N>]
+pub const fn poly_ring::poly::SparsePolynomial<F, N>::zero() -> Self
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::SparsePolynomial<F, 1>
+pub fn poly_ring::poly::SparsePolynomial<F, 1>::from_univariate(&poly_ring::poly::Polynomial<F>) -> core::result::Result<Self, poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, 1>::to_univariate(&self) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::SparsePolynomial<F, 2>
+pub fn poly_ring::poly::SparsePolynomial<F, 2>::from_bivariate(&poly_ring::poly::BivariatePolynomial<F>) -> core::result::Result<Self, poly_ring::ConfigError>
+pub fn poly_ring::poly::SparsePolynomial<F, 2>::to_bivariate(&self) -> core::result::Result<poly_ring::poly::BivariatePolynomial<F>, poly_ring::PolynomialError>
+impl<F: core::clone::Clone + fgf::field::FieldBuffer, const N: usize> core::clone::Clone for poly_ring::poly::SparsePolynomial<F, N>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::clone(&self) -> Self
+impl<F: core::cmp::Eq + fgf::field::FieldBuffer, const N: usize> core::cmp::Eq for poly_ring::poly::SparsePolynomial<F, N>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::assert_fields_are_eq(&self)
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer, const N: usize> core::cmp::PartialEq for poly_ring::poly::SparsePolynomial<F, N>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::eq(&self, &Self) -> bool
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer, const N: usize> core::marker::StructuralPartialEq for poly_ring::poly::SparsePolynomial<F, N>
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer, const N: usize> core::fmt::Debug for poly_ring::poly::SparsePolynomial<F, N>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer, const N: usize> core::default::Default for poly_ring::poly::SparsePolynomial<F, N>
+pub fn poly_ring::poly::SparsePolynomial<F, N>::default() -> Self
+impl<F, const N: usize> core::marker::Freeze for poly_ring::poly::SparsePolynomial<F, N> where alloc::vec::Vec<poly_ring::poly::Term<F, N>>: core::marker::Freeze
+impl<F, const N: usize> core::marker::Send for poly_ring::poly::SparsePolynomial<F, N> where alloc::vec::Vec<poly_ring::poly::Term<F, N>>: core::marker::Send
+impl<F, const N: usize> core::marker::Sync for poly_ring::poly::SparsePolynomial<F, N> where alloc::vec::Vec<poly_ring::poly::Term<F, N>>: core::marker::Sync
+impl<F, const N: usize> core::marker::Unpin for poly_ring::poly::SparsePolynomial<F, N> where alloc::vec::Vec<poly_ring::poly::Term<F, N>>: core::marker::Unpin
+impl<F, const N: usize> core::marker::UnsafeUnpin for poly_ring::poly::SparsePolynomial<F, N> where alloc::vec::Vec<poly_ring::poly::Term<F, N>>: core::marker::UnsafeUnpin
+impl<F, const N: usize> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::SparsePolynomial<F, N> where alloc::vec::Vec<poly_ring::poly::Term<F, N>>: core::panic::unwind_safe::RefUnwindSafe
+impl<F, const N: usize> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::SparsePolynomial<F, N> where alloc::vec::Vec<poly_ring::poly::Term<F, N>>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::SquareFreeFactor<F: fgf::field::FieldBuffer>
+pub poly_ring::poly::SquareFreeFactor::factor: poly_ring::poly::Polynomial<F>
+pub poly_ring::poly::SquareFreeFactor::multiplicity: usize
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::SquareFreeFactor<F>
+pub fn poly_ring::poly::SquareFreeFactor<F>::clone(&self) -> Self
+impl<F: core::cmp::Eq + fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::SquareFreeFactor<F>
+pub fn poly_ring::poly::SquareFreeFactor<F>::assert_fields_are_eq(&self)
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::cmp::PartialEq for poly_ring::poly::SquareFreeFactor<F>
+pub fn poly_ring::poly::SquareFreeFactor<F>::eq(&self, &Self) -> bool
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::marker::StructuralPartialEq for poly_ring::poly::SquareFreeFactor<F>
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::SquareFreeFactor<F>
+pub fn poly_ring::poly::SquareFreeFactor<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::poly::SquareFreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::SquareFreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::SquareFreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::SquareFreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::SquareFreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::SquareFreeFactor<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::SquareFreeFactor<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::Term<F: fgf::field::FieldBuffer, const N: usize>
+pub poly_ring::poly::Term::coefficient: fgf::field::Elem<F>
+pub poly_ring::poly::Term::exponents: poly_ring::poly::MultiIndex<N>
+impl<F: core::clone::Clone + fgf::field::FieldBuffer, const N: usize> core::clone::Clone for poly_ring::poly::Term<F, N>
+pub fn poly_ring::poly::Term<F, N>::clone(&self) -> Self
+impl<F: core::cmp::Eq + fgf::field::FieldBuffer, const N: usize> core::cmp::Eq for poly_ring::poly::Term<F, N>
+pub fn poly_ring::poly::Term<F, N>::assert_fields_are_eq(&self)
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer, const N: usize> core::cmp::PartialEq for poly_ring::poly::Term<F, N>
+pub fn poly_ring::poly::Term<F, N>::eq(&self, &Self) -> bool
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer, const N: usize> core::marker::StructuralPartialEq for poly_ring::poly::Term<F, N>
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer, const N: usize> core::fmt::Debug for poly_ring::poly::Term<F, N>
+pub fn poly_ring::poly::Term<F, N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: core::marker::Copy + fgf::field::FieldBuffer, const N: usize> core::marker::Copy for poly_ring::poly::Term<F, N>
+impl<F, const N: usize> core::marker::Freeze for poly_ring::poly::Term<F, N> where poly_ring::poly::MultiIndex<N>: core::marker::Freeze, fgf::field::Elem<F>: core::marker::Freeze
+impl<F, const N: usize> core::marker::Send for poly_ring::poly::Term<F, N> where poly_ring::poly::MultiIndex<N>: core::marker::Send, fgf::field::Elem<F>: core::marker::Send
+impl<F, const N: usize> core::marker::Sync for poly_ring::poly::Term<F, N> where poly_ring::poly::MultiIndex<N>: core::marker::Sync, fgf::field::Elem<F>: core::marker::Sync
+impl<F, const N: usize> core::marker::Unpin for poly_ring::poly::Term<F, N> where poly_ring::poly::MultiIndex<N>: core::marker::Unpin, fgf::field::Elem<F>: core::marker::Unpin
+impl<F, const N: usize> core::marker::UnsafeUnpin for poly_ring::poly::Term<F, N> where poly_ring::poly::MultiIndex<N>: core::marker::UnsafeUnpin, fgf::field::Elem<F>: core::marker::UnsafeUnpin
+impl<F, const N: usize> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::Term<F, N> where poly_ring::poly::MultiIndex<N>: core::panic::unwind_safe::RefUnwindSafe, fgf::field::Elem<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F, const N: usize> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::Term<F, N> where poly_ring::poly::MultiIndex<N>: core::panic::unwind_safe::UnwindSafe, fgf::field::Elem<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::TruncatedEea<F: fgf::field::FieldBuffer>
+pub poly_ring::poly::TruncatedEea::a_cofactor: poly_ring::poly::Polynomial<F>
+pub poly_ring::poly::TruncatedEea::b_cofactor: poly_ring::poly::Polynomial<F>
+pub poly_ring::poly::TruncatedEea::remainder: poly_ring::poly::Polynomial<F>
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::TruncatedEea<F>
+pub fn poly_ring::poly::TruncatedEea<F>::clone(&self) -> Self
+impl<F: core::cmp::Eq + fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::TruncatedEea<F>
+pub fn poly_ring::poly::TruncatedEea<F>::assert_fields_are_eq(&self)
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::cmp::PartialEq for poly_ring::poly::TruncatedEea<F>
+pub fn poly_ring::poly::TruncatedEea<F>::eq(&self, &Self) -> bool
+impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::marker::StructuralPartialEq for poly_ring::poly::TruncatedEea<F>
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::TruncatedEea<F>
+pub fn poly_ring::poly::TruncatedEea<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F> core::marker::Freeze for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::marker::Send + core::marker::Send + core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync + core::marker::Sync + core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin + core::marker::Unpin + core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::WeightedTerm
+pub poly_ring::poly::WeightedTerm::weighted_degree: usize
+pub poly_ring::poly::WeightedTerm::x_degree: usize
+pub poly_ring::poly::WeightedTerm::y_degree: usize
+impl core::clone::Clone for poly_ring::poly::WeightedTerm
+pub fn poly_ring::poly::WeightedTerm::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::poly::WeightedTerm
+impl core::cmp::Eq for poly_ring::poly::WeightedTerm
+pub fn poly_ring::poly::WeightedTerm::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::poly::WeightedTerm
+pub fn poly_ring::poly::WeightedTerm::eq(&self, &Self) -> bool
+impl core::fmt::Debug for poly_ring::poly::WeightedTerm
+pub fn poly_ring::poly::WeightedTerm::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::poly::WeightedTerm
+impl core::marker::StructuralPartialEq for poly_ring::poly::WeightedTerm
+impl core::marker::Freeze for poly_ring::poly::WeightedTerm
+impl core::marker::Send for poly_ring::poly::WeightedTerm
+impl core::marker::Sync for poly_ring::poly::WeightedTerm
+impl core::marker::Unpin for poly_ring::poly::WeightedTerm
+impl core::marker::UnsafeUnpin for poly_ring::poly::WeightedTerm
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::WeightedTerm
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::poly::WeightedTerm
+pub trait poly_ring::poly::PolynomialField: fgf::field::FieldBuffer + poly_ring::poly::convolution::private::Sealed
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::PolynomialField for F
+pub fn poly_ring::poly::binomial<F: fgf::field::Field>(usize, usize) -> fgf::field::Elem<F>
+pub fn poly_ring::poly::multiply_rows_into<F: poly_ring::poly::PolynomialField>(&mut [u8], &[u8], usize, &[u8], usize, usize, usize, &mut poly_ring::poly::ConvolutionScratch<F>) -> core::result::Result<(), poly_ring::ProductError>
+pub fn poly_ring::poly::series_divide<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, usize) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::PolynomialError>
+pub fn poly_ring::poly::truncated_eea<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, usize) -> core::result::Result<poly_ring::poly::TruncatedEea<F>, poly_ring::PolynomialError>
+pub mod poly_ring::roots
+pub enum poly_ring::roots::BaseFieldRoots<E>
+pub poly_ring::roots::BaseFieldRoots::All
+pub poly_ring::roots::BaseFieldRoots::Finite(alloc::vec::Vec<E>)
+impl<E> poly_ring::roots::BaseFieldRoots<E>
+pub fn poly_ring::roots::BaseFieldRoots<E>::as_slice(&self) -> core::option::Option<&[E]>
+pub fn poly_ring::roots::BaseFieldRoots<E>::into_finite(self) -> core::option::Option<alloc::vec::Vec<E>>
+impl<E: core::clone::Clone> core::clone::Clone for poly_ring::roots::BaseFieldRoots<E>
+pub fn poly_ring::roots::BaseFieldRoots<E>::clone(&self) -> Self
+impl<E: core::cmp::Eq> core::cmp::Eq for poly_ring::roots::BaseFieldRoots<E>
+pub fn poly_ring::roots::BaseFieldRoots<E>::assert_fields_are_eq(&self)
+impl<E: core::cmp::PartialEq> core::cmp::PartialEq for poly_ring::roots::BaseFieldRoots<E>
+pub fn poly_ring::roots::BaseFieldRoots<E>::eq(&self, &Self) -> bool
+impl<E: core::cmp::PartialEq> core::marker::StructuralPartialEq for poly_ring::roots::BaseFieldRoots<E>
+impl<E: core::fmt::Debug> core::fmt::Debug for poly_ring::roots::BaseFieldRoots<E>
+pub fn poly_ring::roots::BaseFieldRoots<E>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<E> core::marker::Freeze for poly_ring::roots::BaseFieldRoots<E> where alloc::vec::Vec<E>: core::marker::Freeze
+impl<E> core::marker::Send for poly_ring::roots::BaseFieldRoots<E> where alloc::vec::Vec<E>: core::marker::Send
+impl<E> core::marker::Sync for poly_ring::roots::BaseFieldRoots<E> where alloc::vec::Vec<E>: core::marker::Sync
+impl<E> core::marker::Unpin for poly_ring::roots::BaseFieldRoots<E> where alloc::vec::Vec<E>: core::marker::Unpin
+impl<E> core::marker::UnsafeUnpin for poly_ring::roots::BaseFieldRoots<E> where alloc::vec::Vec<E>: core::marker::UnsafeUnpin
+impl<E> core::panic::unwind_safe::RefUnwindSafe for poly_ring::roots::BaseFieldRoots<E> where alloc::vec::Vec<E>: core::panic::unwind_safe::RefUnwindSafe
+impl<E> core::panic::unwind_safe::UnwindSafe for poly_ring::roots::BaseFieldRoots<E> where alloc::vec::Vec<E>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::roots::BinaryRootScratch<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::roots::BinaryRootScratch<F>
+pub fn poly_ring::roots::BinaryRootScratch<F>::capacity(&self) -> usize
+pub const fn poly_ring::roots::BinaryRootScratch<F>::new() -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::roots::BinaryRootScratch<F>
+pub fn poly_ring::roots::BinaryRootScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::roots::BinaryRootScratch<F>
+pub fn poly_ring::roots::BinaryRootScratch<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::roots::BinaryRootScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Freeze + core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::roots::BinaryRootScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Send + core::marker::Send
+impl<F> core::marker::Sync for poly_ring::roots::BinaryRootScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Sync + core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::roots::BinaryRootScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Unpin + core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::roots::BinaryRootScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::roots::BinaryRootScratch<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::roots::BinaryRootScratch<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::roots::ChienScratch<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::roots::ChienScratch<F>
+pub const fn poly_ring::roots::ChienScratch<F>::new() -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::roots::ChienScratch<F>
+pub fn poly_ring::roots::ChienScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::roots::ChienScratch<F>
+pub fn poly_ring::roots::ChienScratch<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::roots::ChienScratch<F> where core::marker::PhantomData<F>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::roots::ChienScratch<F> where core::marker::PhantomData<F>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::roots::ChienScratch<F> where core::marker::PhantomData<F>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::roots::ChienScratch<F> where core::marker::PhantomData<F>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::roots::ChienScratch<F> where core::marker::PhantomData<F>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::roots::ChienScratch<F> where core::marker::PhantomData<F>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::roots::ChienScratch<F> where core::marker::PhantomData<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::roots::RothRuckensteinLimits
+impl poly_ring::roots::RothRuckensteinLimits
+pub const fn poly_ring::roots::RothRuckensteinLimits::max_output_roots(self) -> usize
+pub const fn poly_ring::roots::RothRuckensteinLimits::max_work_items(self) -> usize
+pub const fn poly_ring::roots::RothRuckensteinLimits::new(usize, usize) -> Self
+impl core::clone::Clone for poly_ring::roots::RothRuckensteinLimits
+pub fn poly_ring::roots::RothRuckensteinLimits::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::roots::RothRuckensteinLimits
+impl core::cmp::Eq for poly_ring::roots::RothRuckensteinLimits
+pub fn poly_ring::roots::RothRuckensteinLimits::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::roots::RothRuckensteinLimits
+pub fn poly_ring::roots::RothRuckensteinLimits::eq(&self, &Self) -> bool
+impl core::fmt::Debug for poly_ring::roots::RothRuckensteinLimits
+pub fn poly_ring::roots::RothRuckensteinLimits::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::roots::RothRuckensteinLimits
+impl core::marker::StructuralPartialEq for poly_ring::roots::RothRuckensteinLimits
+impl core::marker::Freeze for poly_ring::roots::RothRuckensteinLimits
+impl core::marker::Send for poly_ring::roots::RothRuckensteinLimits
+impl core::marker::Sync for poly_ring::roots::RothRuckensteinLimits
+impl core::marker::Unpin for poly_ring::roots::RothRuckensteinLimits
+impl core::marker::UnsafeUnpin for poly_ring::roots::RothRuckensteinLimits
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::roots::RothRuckensteinLimits
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::roots::RothRuckensteinLimits
+pub struct poly_ring::roots::RothRuckensteinScratch<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::roots::RothRuckensteinScratch<F>
+pub fn poly_ring::roots::RothRuckensteinScratch<F>::capacity(&self) -> usize
+pub const fn poly_ring::roots::RothRuckensteinScratch<F>::new() -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::roots::RothRuckensteinScratch<F>
+pub fn poly_ring::roots::RothRuckensteinScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::roots::RothRuckensteinScratch<F>
+pub fn poly_ring::roots::RothRuckensteinScratch<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::roots::RothRuckensteinScratch<F> where poly_ring::roots::BinaryRootScratch<F>: core::marker::Freeze, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze, alloc::vec::Vec<Frame<F>>: core::marker::Freeze + core::marker::Freeze, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze, poly_ring::poly::Polynomial<F>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::roots::RothRuckensteinScratch<F> where poly_ring::roots::BinaryRootScratch<F>: core::marker::Send, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Send + core::marker::Send + core::marker::Send, alloc::vec::Vec<Frame<F>>: core::marker::Send + core::marker::Send, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Send + core::marker::Send + core::marker::Send, poly_ring::poly::Polynomial<F>: core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send
+impl<F> core::marker::Sync for poly_ring::roots::RothRuckensteinScratch<F> where poly_ring::roots::BinaryRootScratch<F>: core::marker::Sync, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Sync + core::marker::Sync + core::marker::Sync, alloc::vec::Vec<Frame<F>>: core::marker::Sync + core::marker::Sync, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Sync + core::marker::Sync + core::marker::Sync, poly_ring::poly::Polynomial<F>: core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::roots::RothRuckensteinScratch<F> where poly_ring::roots::BinaryRootScratch<F>: core::marker::Unpin, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Unpin + core::marker::Unpin + core::marker::Unpin, alloc::vec::Vec<Frame<F>>: core::marker::Unpin + core::marker::Unpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Unpin + core::marker::Unpin + core::marker::Unpin, poly_ring::poly::Polynomial<F>: core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::roots::RothRuckensteinScratch<F> where poly_ring::roots::BinaryRootScratch<F>: core::marker::UnsafeUnpin, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, alloc::vec::Vec<Frame<F>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::roots::RothRuckensteinScratch<F> where poly_ring::roots::BinaryRootScratch<F>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<Frame<F>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::roots::RothRuckensteinScratch<F> where poly_ring::roots::BinaryRootScratch<F>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<Frame<F>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
+pub fn poly_ring::roots::base_field_roots<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::roots::BaseFieldRoots<fgf::field::Elem<F>>, poly_ring::RootError>
+pub fn poly_ring::roots::binary_field_roots_into<F: fgf::field::FieldBuffer + fgf::field::Field<Characteristic = fgf::field::PrimeCharacteristic<2>>>(&mut alloc::vec::Vec<fgf::field::Elem<F>>, &poly_ring::poly::Polynomial<F>, &mut poly_ring::roots::BinaryRootScratch<F>) -> core::result::Result<bool, poly_ring::RootError>
+pub fn poly_ring::roots::chien_roots<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer + fgf::field::HasGenerator>(&poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::roots::BaseFieldRoots<fgf::field::Elem<F>>, poly_ring::RootError>
+pub fn poly_ring::roots::chien_roots_into<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer + fgf::field::HasGenerator>(&mut alloc::vec::Vec<fgf::field::Elem<F>>, &poly_ring::poly::Polynomial<F>, &mut poly_ring::roots::ChienScratch<F>) -> core::result::Result<bool, poly_ring::RootError>
+pub fn poly_ring::roots::linearized_roots<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, fgf::field::Elem<F>) -> core::result::Result<alloc::vec::Vec<fgf::field::Elem<F>>, poly_ring::RootError>
+pub fn poly_ring::roots::roth_ruckenstein_roots<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&[poly_ring::poly::Polynomial<F>], usize, poly_ring::roots::RothRuckensteinLimits) -> core::result::Result<alloc::vec::Vec<poly_ring::poly::Polynomial<F>>, poly_ring::RootError>
+pub fn poly_ring::roots::roth_ruckenstein_roots_into<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&mut alloc::vec::Vec<poly_ring::poly::Polynomial<F>>, &[poly_ring::poly::Polynomial<F>], usize, poly_ring::roots::RothRuckensteinLimits, &mut poly_ring::roots::RothRuckensteinScratch<F>) -> core::result::Result<(), poly_ring::RootError>
+#[non_exhaustive] pub enum poly_ring::ConfigError
+pub poly_ring::ConfigError::AllocationFailed
+pub poly_ring::ConfigError::AllocationFailed::context: &'static str
+pub poly_ring::ConfigError::AllocationFailed::element_size: usize
+pub poly_ring::ConfigError::AllocationFailed::elements: usize
+pub poly_ring::ConfigError::BufferLength
+pub poly_ring::ConfigError::BufferLength::actual: usize
+pub poly_ring::ConfigError::BufferLength::context: &'static str
+pub poly_ring::ConfigError::BufferLength::expected: usize
+pub poly_ring::ConfigError::FieldCapacityExceeded
+pub poly_ring::ConfigError::FieldCapacityExceeded::field_order: u128
+pub poly_ring::ConfigError::FieldCapacityExceeded::points: usize
+pub poly_ring::ConfigError::GeometryOverflow
+pub poly_ring::ConfigError::GeometryOverflow::context: &'static str
+pub poly_ring::ConfigError::ScratchTooSmall
+pub poly_ring::ConfigError::ScratchTooSmall::available: usize
+pub poly_ring::ConfigError::ScratchTooSmall::context: &'static str
+pub poly_ring::ConfigError::ScratchTooSmall::required: usize
+pub poly_ring::ConfigError::ZeroParameter
+pub poly_ring::ConfigError::ZeroParameter::parameter: &'static str
+impl core::clone::Clone for poly_ring::ConfigError
+pub fn poly_ring::ConfigError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::ConfigError
+impl core::cmp::Eq for poly_ring::ConfigError
+pub fn poly_ring::ConfigError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::ConfigError
+pub fn poly_ring::ConfigError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::DomainError
+pub fn poly_ring::DomainError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::EvalError
+pub fn poly_ring::EvalError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::HasseError
+pub fn poly_ring::HasseError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::PolynomialError
+pub fn poly_ring::PolynomialError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::ProductError
+pub fn poly_ring::ProductError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::RootError
+pub fn poly_ring::RootError::from(poly_ring::ConfigError) -> Self
+impl core::fmt::Debug for poly_ring::ConfigError
+pub fn poly_ring::ConfigError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::ConfigError
+pub fn poly_ring::ConfigError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::ConfigError
+impl core::marker::StructuralPartialEq for poly_ring::ConfigError
+impl core::marker::Freeze for poly_ring::ConfigError
+impl core::marker::Send for poly_ring::ConfigError
+impl core::marker::Sync for poly_ring::ConfigError
+impl core::marker::Unpin for poly_ring::ConfigError
+impl core::marker::UnsafeUnpin for poly_ring::ConfigError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::ConfigError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::ConfigError
+#[non_exhaustive] pub enum poly_ring::DomainError
+pub poly_ring::DomainError::Config(poly_ring::ConfigError)
+pub poly_ring::DomainError::DuplicatePoint
+pub poly_ring::DomainError::DuplicatePoint::first: usize
+pub poly_ring::DomainError::DuplicatePoint::second: usize
+pub poly_ring::DomainError::LengthMismatch
+pub poly_ring::DomainError::LengthMismatch::expected: usize
+pub poly_ring::DomainError::LengthMismatch::found: usize
+pub poly_ring::DomainError::NotSubspace
+pub poly_ring::DomainError::NotSubspace::limit: usize
+pub poly_ring::DomainError::NotSubspace::size: usize
+pub poly_ring::DomainError::TransformPlan
+pub poly_ring::DomainError::TransformPlan::cap: usize
+pub poly_ring::DomainError::TransformPlan::size: usize
+impl core::clone::Clone for poly_ring::DomainError
+pub fn poly_ring::DomainError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::DomainError
+impl core::cmp::Eq for poly_ring::DomainError
+pub fn poly_ring::DomainError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::DomainError
+pub fn poly_ring::DomainError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::DomainError
+pub fn poly_ring::DomainError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::DomainError> for poly_ring::EvalError
+pub fn poly_ring::EvalError::from(poly_ring::DomainError) -> Self
+impl core::fmt::Debug for poly_ring::DomainError
+pub fn poly_ring::DomainError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::DomainError
+pub fn poly_ring::DomainError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::DomainError
+impl core::marker::StructuralPartialEq for poly_ring::DomainError
+impl core::marker::Freeze for poly_ring::DomainError
+impl core::marker::Send for poly_ring::DomainError
+impl core::marker::Sync for poly_ring::DomainError
+impl core::marker::Unpin for poly_ring::DomainError
+impl core::marker::UnsafeUnpin for poly_ring::DomainError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::DomainError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::DomainError
+#[non_exhaustive] pub enum poly_ring::EvalError
+pub poly_ring::EvalError::Domain(poly_ring::DomainError)
+pub poly_ring::EvalError::Polynomial(poly_ring::PolynomialError)
+impl core::clone::Clone for poly_ring::EvalError
+pub fn poly_ring::EvalError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::EvalError
+impl core::cmp::Eq for poly_ring::EvalError
+pub fn poly_ring::EvalError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::EvalError
+pub fn poly_ring::EvalError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::EvalError
+pub fn poly_ring::EvalError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::DomainError> for poly_ring::EvalError
+pub fn poly_ring::EvalError::from(poly_ring::DomainError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::EvalError
+pub fn poly_ring::EvalError::from(poly_ring::PolynomialError) -> Self
+impl core::fmt::Debug for poly_ring::EvalError
+pub fn poly_ring::EvalError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::EvalError
+pub fn poly_ring::EvalError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::EvalError
+impl core::marker::StructuralPartialEq for poly_ring::EvalError
+impl core::marker::Freeze for poly_ring::EvalError
+impl core::marker::Send for poly_ring::EvalError
+impl core::marker::Sync for poly_ring::EvalError
+impl core::marker::Unpin for poly_ring::EvalError
+impl core::marker::UnsafeUnpin for poly_ring::EvalError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::EvalError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::EvalError
+#[non_exhaustive] pub enum poly_ring::FactorizationError
+pub poly_ring::FactorizationError::Invariant
+pub poly_ring::FactorizationError::Invariant::reason: &'static str
+pub poly_ring::FactorizationError::NotEqualDegree
+pub poly_ring::FactorizationError::NotEqualDegree::factor_degree: usize
+pub poly_ring::FactorizationError::NotSquareFree
+pub poly_ring::FactorizationError::Polynomial(poly_ring::PolynomialError)
+pub poly_ring::FactorizationError::ZeroFactorDegree
+pub poly_ring::FactorizationError::ZeroPolynomial
+impl core::clone::Clone for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::FactorizationError
+impl core::cmp::Eq for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::FactorizationError> for poly_ring::RootError
+pub fn poly_ring::RootError::from(poly_ring::FactorizationError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::from(poly_ring::PolynomialError) -> Self
+impl core::fmt::Debug for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::FactorizationError
+impl core::marker::StructuralPartialEq for poly_ring::FactorizationError
+impl core::marker::Freeze for poly_ring::FactorizationError
+impl core::marker::Send for poly_ring::FactorizationError
+impl core::marker::Sync for poly_ring::FactorizationError
+impl core::marker::Unpin for poly_ring::FactorizationError
+impl core::marker::UnsafeUnpin for poly_ring::FactorizationError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::FactorizationError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::FactorizationError
+#[non_exhaustive] pub enum poly_ring::HasseError
+pub poly_ring::HasseError::AllocationFailed
+pub poly_ring::HasseError::AllocationFailed::context: &'static str
+pub poly_ring::HasseError::BatchCapacityExceeded
+pub poly_ring::HasseError::BatchCapacityExceeded::actual: usize
+pub poly_ring::HasseError::BatchCapacityExceeded::maximum: usize
+pub poly_ring::HasseError::CoefficientCapacityExceeded
+pub poly_ring::HasseError::CoefficientCapacityExceeded::actual: usize
+pub poly_ring::HasseError::CoefficientCapacityExceeded::maximum: usize
+pub poly_ring::HasseError::GeometryOverflow
+pub poly_ring::HasseError::GeometryOverflow::context: &'static str
+pub poly_ring::HasseError::LengthMismatch
+pub poly_ring::HasseError::LengthMismatch::actual: usize
+pub poly_ring::HasseError::LengthMismatch::argument: &'static str
+pub poly_ring::HasseError::LengthMismatch::expected: usize
+pub poly_ring::HasseError::Polynomial(poly_ring::PolynomialError)
+pub poly_ring::HasseError::Product(poly_ring::ProductError)
+pub poly_ring::HasseError::ScratchMismatch
+impl core::clone::Clone for poly_ring::HasseError
+pub fn poly_ring::HasseError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::HasseError
+impl core::cmp::Eq for poly_ring::HasseError
+pub fn poly_ring::HasseError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::HasseError
+pub fn poly_ring::HasseError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::HasseError
+pub fn poly_ring::HasseError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::HasseError> for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::from(poly_ring::HasseError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::HasseError
+pub fn poly_ring::HasseError::from(poly_ring::PolynomialError) -> Self
+impl core::convert::From<poly_ring::ProductError> for poly_ring::HasseError
+pub fn poly_ring::HasseError::from(poly_ring::ProductError) -> Self
+impl core::fmt::Debug for poly_ring::HasseError
+pub fn poly_ring::HasseError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::HasseError
+pub fn poly_ring::HasseError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::HasseError
+impl core::marker::StructuralPartialEq for poly_ring::HasseError
+impl core::marker::Freeze for poly_ring::HasseError
+impl core::marker::Send for poly_ring::HasseError
+impl core::marker::Sync for poly_ring::HasseError
+impl core::marker::Unpin for poly_ring::HasseError
+impl core::marker::UnsafeUnpin for poly_ring::HasseError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::HasseError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::HasseError
+#[non_exhaustive] pub enum poly_ring::HermiteError
+pub poly_ring::HermiteError::Config(poly_ring::ConfigError)
+pub poly_ring::HermiteError::DuplicatePoint
+pub poly_ring::HermiteError::DuplicatePoint::first: usize
+pub poly_ring::HermiteError::DuplicatePoint::second: usize
+pub poly_ring::HermiteError::Hasse(poly_ring::HasseError)
+pub poly_ring::HermiteError::LengthMismatch
+pub poly_ring::HermiteError::LengthMismatch::actual: usize
+pub poly_ring::HermiteError::LengthMismatch::expected: usize
+pub poly_ring::HermiteError::Polynomial(poly_ring::PolynomialError)
+impl core::clone::Clone for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::HermiteError
+impl core::cmp::Eq for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::HasseError> for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::from(poly_ring::HasseError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::from(poly_ring::PolynomialError) -> Self
+impl core::fmt::Debug for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::HermiteError
+impl core::marker::StructuralPartialEq for poly_ring::HermiteError
+impl core::marker::Freeze for poly_ring::HermiteError
+impl core::marker::Send for poly_ring::HermiteError
+impl core::marker::Sync for poly_ring::HermiteError
+impl core::marker::Unpin for poly_ring::HermiteError
+impl core::marker::UnsafeUnpin for poly_ring::HermiteError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::HermiteError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::HermiteError
+#[non_exhaustive] pub enum poly_ring::PolynomialError
+pub poly_ring::PolynomialError::Config(poly_ring::ConfigError)
+pub poly_ring::PolynomialError::ConstantModulus
+pub poly_ring::PolynomialError::DivisionByZero
+pub poly_ring::PolynomialError::NonExactDivision
+pub poly_ring::PolynomialError::NotInvertibleModulo
+pub poly_ring::PolynomialError::ZeroConstantTerm
+pub poly_ring::PolynomialError::ZeroConstantTerm::context: &'static str
+impl core::clone::Clone for poly_ring::PolynomialError
+pub fn poly_ring::PolynomialError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::PolynomialError
+impl core::cmp::Eq for poly_ring::PolynomialError
+pub fn poly_ring::PolynomialError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::PolynomialError
+pub fn poly_ring::PolynomialError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::PolynomialError
+pub fn poly_ring::PolynomialError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::EvalError
+pub fn poly_ring::EvalError::from(poly_ring::PolynomialError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::FactorizationError
+pub fn poly_ring::FactorizationError::from(poly_ring::PolynomialError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::HasseError
+pub fn poly_ring::HasseError::from(poly_ring::PolynomialError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::HermiteError
+pub fn poly_ring::HermiteError::from(poly_ring::PolynomialError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::ProductError
+pub fn poly_ring::ProductError::from(poly_ring::PolynomialError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::RootError
+pub fn poly_ring::RootError::from(poly_ring::PolynomialError) -> Self
+impl core::fmt::Debug for poly_ring::PolynomialError
+pub fn poly_ring::PolynomialError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::PolynomialError
+pub fn poly_ring::PolynomialError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::PolynomialError
+impl core::marker::StructuralPartialEq for poly_ring::PolynomialError
+impl core::marker::Freeze for poly_ring::PolynomialError
+impl core::marker::Send for poly_ring::PolynomialError
+impl core::marker::Sync for poly_ring::PolynomialError
+impl core::marker::Unpin for poly_ring::PolynomialError
+impl core::marker::UnsafeUnpin for poly_ring::PolynomialError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::PolynomialError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::PolynomialError
+#[non_exhaustive] pub enum poly_ring::ProductError
+pub poly_ring::ProductError::Config(poly_ring::ConfigError)
+pub poly_ring::ProductError::Ntt
+pub poly_ring::ProductError::Plan
+pub poly_ring::ProductError::Plan::cap: usize
+pub poly_ring::ProductError::Plan::size: usize
+pub poly_ring::ProductError::Polynomial(poly_ring::PolynomialError)
+pub poly_ring::ProductError::Transform
+impl core::clone::Clone for poly_ring::ProductError
+pub fn poly_ring::ProductError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::ProductError
+impl core::cmp::Eq for poly_ring::ProductError
+pub fn poly_ring::ProductError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::ProductError
+pub fn poly_ring::ProductError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::ProductError
+pub fn poly_ring::ProductError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::ProductError
+pub fn poly_ring::ProductError::from(poly_ring::PolynomialError) -> Self
+impl core::convert::From<poly_ring::ProductError> for poly_ring::HasseError
+pub fn poly_ring::HasseError::from(poly_ring::ProductError) -> Self
+impl core::convert::From<poly_ring::ProductError> for poly_ring::RootError
+pub fn poly_ring::RootError::from(poly_ring::ProductError) -> Self
+impl core::fmt::Debug for poly_ring::ProductError
+pub fn poly_ring::ProductError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::ProductError
+pub fn poly_ring::ProductError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::ProductError
+impl core::marker::StructuralPartialEq for poly_ring::ProductError
+impl core::marker::Freeze for poly_ring::ProductError
+impl core::marker::Send for poly_ring::ProductError
+impl core::marker::Sync for poly_ring::ProductError
+impl core::marker::Unpin for poly_ring::ProductError
+impl core::marker::UnsafeUnpin for poly_ring::ProductError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::ProductError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::ProductError
+#[non_exhaustive] pub enum poly_ring::RootError
+pub poly_ring::RootError::Factorization(poly_ring::FactorizationError)
+pub poly_ring::RootError::FactorizationInvariant
+pub poly_ring::RootError::FactorizationInvariant::reason: &'static str
+pub poly_ring::RootError::NotLinearized
+pub poly_ring::RootError::NotLinearized::degree: usize
+pub poly_ring::RootError::Polynomial(poly_ring::PolynomialError)
+pub poly_ring::RootError::Product(poly_ring::ProductError)
+pub poly_ring::RootError::ResourceLimitExceeded
+pub poly_ring::RootError::ResourceLimitExceeded::limit: usize
+pub poly_ring::RootError::ResourceLimitExceeded::required: usize
+pub poly_ring::RootError::ResourceLimitExceeded::resource: &'static str
+pub poly_ring::RootError::ZeroBivariatePolynomial
+impl core::clone::Clone for poly_ring::RootError
+pub fn poly_ring::RootError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::RootError
+impl core::cmp::Eq for poly_ring::RootError
+pub fn poly_ring::RootError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::RootError
+pub fn poly_ring::RootError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::ConfigError> for poly_ring::RootError
+pub fn poly_ring::RootError::from(poly_ring::ConfigError) -> Self
+impl core::convert::From<poly_ring::FactorizationError> for poly_ring::RootError
+pub fn poly_ring::RootError::from(poly_ring::FactorizationError) -> Self
+impl core::convert::From<poly_ring::PolynomialError> for poly_ring::RootError
+pub fn poly_ring::RootError::from(poly_ring::PolynomialError) -> Self
+impl core::convert::From<poly_ring::ProductError> for poly_ring::RootError
+pub fn poly_ring::RootError::from(poly_ring::ProductError) -> Self
+impl core::fmt::Debug for poly_ring::RootError
+pub fn poly_ring::RootError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::RootError
+pub fn poly_ring::RootError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::RootError
+impl core::marker::StructuralPartialEq for poly_ring::RootError
+impl core::marker::Freeze for poly_ring::RootError
+impl core::marker::Send for poly_ring::RootError
+impl core::marker::Sync for poly_ring::RootError
+impl core::marker::Unpin for poly_ring::RootError
+impl core::marker::UnsafeUnpin for poly_ring::RootError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::RootError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::RootError
+# external re-exports

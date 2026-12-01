@@ -14,8 +14,8 @@ use fgf::FieldBuffer;
 use fgf::FieldElem;
 use fields::{Gf8B, Gf16};
 use poly_ring::{
-    BaseFieldRoots, BinaryRootScratch, Polynomial, RootError, base_field_roots,
-    binary_field_roots_into, chien_roots,
+    RootError, poly::Polynomial, roots::BaseFieldRoots, roots::BinaryRootScratch,
+    roots::base_field_roots, roots::binary_field_roots_into, roots::chien_roots,
 };
 
 struct FailingAllocator;

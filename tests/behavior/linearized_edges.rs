@@ -14,7 +14,9 @@ use fgf::Field;
 use fgf::FieldBuffer;
 use fgf::FieldElem;
 use fgf::binary::BinaryField;
-use poly_ring::{ConfigError, Polynomial, PolynomialError, RootError, linearized_roots};
+use poly_ring::{
+    ConfigError, PolynomialError, RootError, poly::Polynomial, roots::linearized_roots,
+};
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -58,8 +60,8 @@ fn zero_linearized_zero_affine_enumerates_full_field() {
     sorted.dedup();
     assert_eq!(all, sorted);
     assert_eq!(
-        poly_ring::chien_roots(&Polynomial::<Gf8B>::zero()).expect("chien"),
-        poly_ring::BaseFieldRoots::All
+        poly_ring::roots::chien_roots(&Polynomial::<Gf8B>::zero()).expect("chien"),
+        poly_ring::roots::BaseFieldRoots::All
     );
 }
 
@@ -69,7 +71,7 @@ fn zero_linearized_zero_affine_enumerates_full_field() {
 fn trace_kernel_roots_agree_and_verify() {
     let linearized = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("trace");
     let roots = linearized_roots(&linearized, b(0)).expect("roots");
-    let scanned = poly_ring::chien_roots(&linearized)
+    let scanned = poly_ring::roots::chien_roots(&linearized)
         .expect("chien")
         .into_finite()
         .expect("finite");
@@ -100,7 +102,7 @@ fn degree_4_linearized_verified_against_chien() {
             s.set_coefficient(0, affine).expect("const");
             s
         };
-        let chien = poly_ring::chien_roots(&shifted)
+        let chien = poly_ring::roots::chien_roots(&shifted)
             .expect("chien")
             .into_finite()
             .expect("finite");
@@ -133,7 +135,7 @@ fn g16_varying_affine_constant_matches_chien() {
             s.set_coefficient(0, affine).expect("const");
             s
         };
-        let chien = poly_ring::chien_roots(&shifted)
+        let chien = poly_ring::roots::chien_roots(&shifted)
             .expect("chien")
             .into_finite()
             .expect("finite");
@@ -155,7 +157,7 @@ fn inconsistent_affine_coset_returns_empty() {
         s
     };
     assert_eq!(
-        poly_ring::chien_roots(&shifted)
+        poly_ring::roots::chien_roots(&shifted)
             .expect("chien")
             .into_finite(),
         Some(Vec::new())

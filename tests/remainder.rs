@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::{Polynomial, PolynomialError, ProductError, RemainderTree};
+use poly_ring::{PolynomialError, ProductError, eval::RemainderTree, poly::Polynomial};
 
 // ---------------------------------------------------------------------------
 // Independent oracle: long division by hand over scalar elements.
@@ -65,7 +65,7 @@ fn small_points<F: FieldBuffer>(count: usize) -> Vec<Elem<F>> {
 
 /// Run the tree over every lane and compare against the oracle per lane,
 /// declaring an explicit coefficient capacity for the prepared tree.
-fn check_tree_with_capacity<F: poly_ring::PolynomialField>(
+fn check_tree_with_capacity<F: poly_ring::poly::PolynomialField>(
     dividend: &[Elem<F>],
     moduli: &[Vec<Elem<F>>],
     batch: usize,
@@ -118,7 +118,7 @@ fn check_tree_with_capacity<F: poly_ring::PolynomialField>(
 
 /// Run the tree over every lane and compare against the oracle per lane,
 /// with the capacity padded just past the dividend length.
-fn check_tree<F: poly_ring::PolynomialField>(
+fn check_tree<F: poly_ring::poly::PolynomialField>(
     dividend: &[Elem<F>],
     moduli: &[Vec<Elem<F>>],
     batch: usize,
@@ -128,7 +128,7 @@ fn check_tree<F: poly_ring::PolynomialField>(
 
 #[test]
 fn remainders_match_long_division_across_fields() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::poly::PolynomialField>() {
         let dividend = noise::<F>(23, 0x5EED_0001);
         let points = small_points::<F>(4);
         // Nonmonic moduli (X − a)·c, a constant, and a cubic.
@@ -237,7 +237,7 @@ fn input_lengths_straddle_the_product_crossovers() {
 
 #[test]
 fn short_dividends_reduce_under_oversized_capacity() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::poly::PolynomialField>() {
         let points = small_points::<F>(6);
         // Two monic heavies whose degrees exceed a short dividend, a
         // constant that contributes an empty output range, and mixed
@@ -489,7 +489,7 @@ where
 
 #[test]
 fn prepared_remainders_are_steady_state_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField>() {
+    fn run<F: poly_ring::poly::PolynomialField>() {
         let points = small_points::<F>(4);
         let moduli: Vec<Polynomial<F>> = vec![
             Polynomial::from_coefficients(&[points[0].neg(), Elem::<F>::ONE]).unwrap(),
@@ -556,10 +556,10 @@ fn prepared_remainders_are_steady_state_zero_alloc() {
 #[cfg(all(feature = "fft", feature = "internals"))]
 #[test]
 fn forced_transform_products_match_schoolbook() {
-    use poly_ring::ConvolutionScratch;
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
+    use poly_ring::poly::ConvolutionScratch;
 
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::poly::PolynomialField>() {
         for (left_count, right_count) in [(1_usize, 1), (5, 9), (33, 64), (100, 7)] {
             let full = left_count + right_count - 1;
             let left: Vec<u8> = (0..left_count)
@@ -618,7 +618,7 @@ trait WriteValue {
 }
 
 #[cfg(all(feature = "fft", feature = "internals"))]
-impl<F: poly_ring::PolynomialField> WriteValue for F {
+impl<F: poly_ring::poly::PolynomialField> WriteValue for F {
     fn write_value(n: u64) -> Vec<u8> {
         let mut value = Elem::<F>::ONE;
         let mut total = Elem::<F>::ZERO;

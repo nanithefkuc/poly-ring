@@ -5,7 +5,8 @@ use crate::fields::{Gf8B, Gf16};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    BaseFieldRoots, Polynomial, RootError, chien_roots, linearized_roots, roth_ruckenstein_roots,
+    RootError, poly::Polynomial, roots::BaseFieldRoots, roots::chien_roots,
+    roots::linearized_roots, roots::roth_ruckenstein_roots,
 };
 
 use crate::oracles;
@@ -34,7 +35,7 @@ fn assert_backend_agreement<F: fgf::binary::BinaryField + FieldBuffer + fgf::Has
     for (seed, count) in [(0x11, 1), (0x22, 2), (0x33, 3), (0x44, 5), (0x55, 8)] {
         let polynomial = with_roots::<F>(seed, count);
         let chien = chien_roots(&polynomial).expect("chien");
-        let equal_degree = poly_ring::base_field_roots(&polynomial).expect("equal degree");
+        let equal_degree = poly_ring::roots::base_field_roots(&polynomial).expect("equal degree");
 
         // Both backends return the same finite set in the same frozen order,
         // or both report the zero polynomial.
@@ -68,7 +69,7 @@ fn assert_backend_agreement<F: fgf::binary::BinaryField + FieldBuffer + fgf::Has
         BaseFieldRoots::All
     );
     assert_eq!(
-        poly_ring::base_field_roots(&Polynomial::<F>::zero()).expect("equal degree"),
+        poly_ring::roots::base_field_roots(&Polynomial::<F>::zero()).expect("equal degree"),
         BaseFieldRoots::All
     );
     assert_eq!(
@@ -76,7 +77,7 @@ fn assert_backend_agreement<F: fgf::binary::BinaryField + FieldBuffer + fgf::Has
         BaseFieldRoots::Finite(Vec::new())
     );
     assert_eq!(
-        poly_ring::base_field_roots(&noise_poly::<F>(1, 0x77)).expect("equal degree"),
+        poly_ring::roots::base_field_roots(&noise_poly::<F>(1, 0x77)).expect("equal degree"),
         BaseFieldRoots::Finite(Vec::new())
     );
     // X itself has the single root 0, exercising the constant-term path.
@@ -84,7 +85,7 @@ fn assert_backend_agreement<F: fgf::binary::BinaryField + FieldBuffer + fgf::Has
     let expected = BaseFieldRoots::Finite(vec![Elem::<F>::ZERO]);
     assert_eq!(chien_roots(&x).expect("chien"), expected);
     assert_eq!(
-        poly_ring::base_field_roots(&x).expect("equal degree"),
+        poly_ring::roots::base_field_roots(&x).expect("equal degree"),
         expected
     );
 }
@@ -203,8 +204,12 @@ fn roth_ruckenstein_finds_planted_roots() {
     let root_a: Vec<Elem<Gf8B>> = oracles::noise::<Gf8B>(3, 0xC001);
     let root_b: Vec<Elem<Gf8B>> = oracles::noise::<Gf8B>(2, 0xC002);
     let rows = bivariate_with_roots::<Gf8B>(0xC000, &[&root_a, &root_b]);
-    let found = roth_ruckenstein_roots(&rows, 4, poly_ring::RothRuckensteinLimits::new(10_000, 64))
-        .expect("roots");
+    let found = roth_ruckenstein_roots(
+        &rows,
+        4,
+        poly_ring::roots::RothRuckensteinLimits::new(10_000, 64),
+    )
+    .expect("roots");
     let to_poly = |coefficients: &[Elem<Gf8B>]| {
         Polynomial::<Gf8B>::from_coefficients(coefficients).expect("planted")
     };
@@ -221,7 +226,11 @@ fn roth_ruckenstein_finds_planted_roots() {
     }
     // The empty-rows input is the zero bivariate.
     assert_eq!(
-        roth_ruckenstein_roots::<Gf8B>(&[], 2, poly_ring::RothRuckensteinLimits::new(10_000, 64)),
+        roth_ruckenstein_roots::<Gf8B>(
+            &[],
+            2,
+            poly_ring::roots::RothRuckensteinLimits::new(10_000, 64)
+        ),
         Err(RootError::ZeroBivariatePolynomial)
     );
 }
@@ -229,7 +238,9 @@ fn roth_ruckenstein_finds_planted_roots() {
 #[cfg(feature = "fft")]
 #[test]
 fn alekhnovich_and_roth_ruckenstein_return_the_same_roots() {
-    use poly_ring::{AlekhnovichLimits, AlekhnovichScratch, alekhnovich_roots};
+    use poly_ring::{
+        roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::alekhnovich_roots,
+    };
 
     let root_a: Vec<Elem<Gf16>> = oracles::noise::<Gf16>(3, 0xD001);
     let root_b: Vec<Elem<Gf16>> = oracles::noise::<Gf16>(2, 0xD002);
@@ -240,7 +251,7 @@ fn alekhnovich_and_roth_ruckenstein_return_the_same_roots() {
     let prefixed = roth_ruckenstein_roots(
         &rows,
         4,
-        poly_ring::RothRuckensteinLimits::new(1_000_000, 256),
+        poly_ring::roots::RothRuckensteinLimits::new(1_000_000, 256),
     )
     .expect("roth-ruckenstein roots");
     assert_eq!(lifted, prefixed);
@@ -270,7 +281,7 @@ fn root_order_is_stable_across_runs() {
         } else {
             first = Some(roots);
         }
-        let split = poly_ring::base_field_roots(&polynomial)
+        let split = poly_ring::roots::base_field_roots(&polynomial)
             .expect("equal degree")
             .into_finite()
             .expect("finite");

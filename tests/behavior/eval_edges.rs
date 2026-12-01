@@ -17,9 +17,11 @@ use crate::fields::{Gf8Normal, Gf12, Gf16};
 use fgf::FieldBuffer;
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
+use poly_ring::internals::{EvaluationBackend, evaluation_backend};
 use poly_ring::{
-    ConfigError, DomainError, DomainScratch, EvalError, EvaluationBackend, EvaluationDomain,
-    MultipointScratch, NewtonBasis, Polynomial, evaluate_multipoint_into, interpolate_lagrange,
+    ConfigError, DomainError, EvalError, eval::DomainScratch, eval::EvaluationDomain,
+    eval::MultipointScratch, eval::NewtonBasis, eval::evaluate_multipoint_into,
+    eval::interpolate_lagrange, poly::Polynomial,
 };
 
 fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
@@ -229,7 +231,7 @@ fn small_domains_take_the_scalar_paths() {
     let domain = EvaluationDomain::arbitrary(points.clone()).expect("domain");
     assert!(!domain.is_empty());
     assert_eq!(domain.len(), 4);
-    assert_eq!(domain.backend(), EvaluationBackend::Horner);
+    assert_eq!(evaluation_backend(&domain), EvaluationBackend::Horner);
 
     // The Horner evaluations match per-point evaluation.
     let values = domain
@@ -255,7 +257,7 @@ fn small_domains_take_the_scalar_paths() {
     // A large arbitrary domain reports the tree backend.
     let many = distinct_points::<Gf16>(24, 0xE062);
     let big = EvaluationDomain::<Gf16>::arbitrary(many).expect("domain");
-    assert_eq!(big.backend(), EvaluationBackend::SubproductTree);
+    assert_eq!(evaluation_backend(&big), EvaluationBackend::SubproductTree);
 }
 
 /// Subspace and coset domains report their transform backends and expose
@@ -264,12 +266,18 @@ fn small_domains_take_the_scalar_paths() {
 #[test]
 fn structured_domains_report_transform_backends() {
     let subspace = EvaluationDomain::<Gf16>::additive_subspace(16).expect("subspace");
-    assert_eq!(subspace.backend(), EvaluationBackend::ButterflyFftAdditive);
+    assert_eq!(
+        evaluation_backend(&subspace),
+        EvaluationBackend::ButterflyFftAdditive
+    );
     assert!(subspace.transform_plan().is_some());
 
     let shift = noise::<Gf16>(1, 0xE070)[0];
     let coset = EvaluationDomain::<Gf16>::affine_coset(16, shift).expect("coset");
-    assert_eq!(coset.backend(), EvaluationBackend::ButterflyFftAffineCoset);
+    assert_eq!(
+        evaluation_backend(&coset),
+        EvaluationBackend::ButterflyFftAffineCoset
+    );
     assert!(coset.transform_plan().is_some());
 
     let points = distinct_points::<Gf16>(4, 0xE071);
@@ -317,7 +325,7 @@ fn transform_free_domains_evaluate_and_interpolate() {
     let domain = EvaluationDomain::arbitrary(points.clone()).expect("domain");
     assert_eq!(domain.len(), 5);
     assert!(!domain.is_empty());
-    assert_eq!(domain.backend(), EvaluationBackend::Horner);
+    assert_eq!(evaluation_backend(&domain), EvaluationBackend::Horner);
     let values = domain
         .evaluate(&polynomial, &mut scratch)
         .expect("evaluate");
@@ -353,7 +361,7 @@ fn transform_free_domains_evaluate_and_interpolate() {
 #[test]
 fn subspace_interpolation_inverts_subspace_evaluation() {
     use butterfly_fft::transform::TransformPlan;
-    use poly_ring::{TransformScratch, evaluate_subspace, interpolate_subspace};
+    use poly_ring::{eval::TransformScratch, eval::evaluate_subspace, eval::interpolate_subspace};
 
     let plan = TransformPlan::<Gf16>::new(16);
     let mut scratch = TransformScratch::default();
@@ -381,7 +389,7 @@ fn subspace_interpolation_inverts_subspace_evaluation() {
 #[test]
 fn default_transform_scratch_evaluates() {
     use butterfly_fft::transform::TransformPlan;
-    use poly_ring::{TransformScratch, evaluate_subspace_into};
+    use poly_ring::{eval::TransformScratch, eval::evaluate_subspace_into};
 
     let plan = TransformPlan::<Gf8B>::new(8);
     let mut scratch = TransformScratch::default();

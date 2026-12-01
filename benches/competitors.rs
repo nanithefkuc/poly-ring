@@ -80,12 +80,12 @@ mod ring_panel {
             .collect()
     }
 
-    fn noise_poly(len: usize, seed: u64) -> poly_ring::Polynomial<Gf64> {
+    fn noise_poly(len: usize, seed: u64) -> poly_ring::poly::Polynomial<Gf64> {
         let coefficients: Vec<Gf64Elem> = noise_elems(len, seed)
             .iter()
             .map(|bytes| <Gf64 as fgf::FieldBuffer>::decode(bytes))
             .collect();
-        poly_ring::Polynomial::from_coefficients(&coefficients).expect("bench polynomial")
+        poly_ring::poly::Polynomial::from_coefficients(&coefficients).expect("bench polynomial")
     }
 
     fn ark_dense(len: usize, seed: u64) -> ArkPoly {
@@ -242,7 +242,8 @@ mod ring_panel {
         let mut group = c.benchmark_group("competitor_interpolate");
         group.bench_function("ours_lagrange/64", |b| {
             b.iter(|| {
-                poly_ring::interpolate_lagrange::<Gf64>(&points, &values).expect("interpolation")
+                poly_ring::eval::interpolate_lagrange::<Gf64>(&points, &values)
+                    .expect("interpolation")
             })
         });
         group.bench_function("ark_domain_ifft/64", |b| {
@@ -269,7 +270,7 @@ mod hasse_panel {
     };
     use lambdaworks_math::polynomial::Polynomial as LwPolynomial;
     use lambdaworks_math::unsigned_integer::element::U64;
-    use poly_ring::MultiplicityPlan;
+    use poly_ring::eval::MultiplicityPlan;
     use std::hint::black_box;
     use winter_math::fields::f64::BaseElement;
     use winter_math::polynom;
@@ -754,7 +755,7 @@ mod matched_goldilocks_multiply {
     };
     use lambdaworks_math::polynomial::Polynomial as LwPolynomial;
     use lambdaworks_math::unsigned_integer::element::U64;
-    use poly_ring::Polynomial;
+    use poly_ring::poly::Polynomial;
     use std::sync::LazyLock;
 
     /// The Goldilocks prime every side shares.

@@ -5,7 +5,8 @@ use crate::fields::Gf16;
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::{DomainScratch, EvaluationBackend, EvaluationDomain};
+use poly_ring::eval::{DomainScratch, EvaluationDomain};
+use poly_ring::internals::{EvaluationBackend, evaluation_backend};
 
 use crate::oracles;
 use oracles::{noise, noise_poly};
@@ -44,7 +45,7 @@ fn transform_free_subspaces_enumerate_and_evaluate() {
     // Eight points exceed the Horner crossover: the tree backend serves.
     let big = EvaluationDomain::<Gf8B>::additive_subspace(32).expect("big");
     assert_eq!(big.len(), 32);
-    assert_eq!(big.backend(), EvaluationBackend::SubproductTree);
+    assert_eq!(evaluation_backend(&big), EvaluationBackend::SubproductTree);
     assert_eq!(big.points()[0], Elem::<Gf8B>::ZERO);
 
     let polynomial = noise_poly::<Gf8B>(9, 0xE100);
@@ -123,11 +124,17 @@ fn transform_free_subspace_validation() {
 #[test]
 fn structured_domains_evaluate_and_reject_length_mismatch() {
     let subspace = EvaluationDomain::<Gf16>::additive_subspace(16).expect("subspace");
-    assert_eq!(subspace.backend(), EvaluationBackend::ButterflyFftAdditive);
+    assert_eq!(
+        evaluation_backend(&subspace),
+        EvaluationBackend::ButterflyFftAdditive
+    );
     assert_eq!(subspace.len(), 16);
     let shift = noise::<Gf16>(1, 0xE103)[0];
     let coset = EvaluationDomain::<Gf16>::affine_coset(16, shift).expect("coset");
-    assert_eq!(coset.backend(), EvaluationBackend::ButterflyFftAffineCoset);
+    assert_eq!(
+        evaluation_backend(&coset),
+        EvaluationBackend::ButterflyFftAffineCoset
+    );
 
     let polynomial = noise_poly::<Gf16>(11, 0xE104);
     let mut scratch = DomainScratch::<Gf16>::new();
@@ -169,7 +176,7 @@ fn structured_domains_evaluate_and_reject_length_mismatch() {
 fn prime_field_scalar_paths_agree() {
     let points = distinct_points::<Mersenne31>(20, 0xE108);
     let polynomial = noise_poly::<Mersenne31>(13, 0xE109);
-    let values = poly_ring::evaluate_multipoint(&polynomial, &points).expect("multipoint");
+    let values = poly_ring::eval::evaluate_multipoint(&polynomial, &points).expect("multipoint");
     for (point, value) in points.iter().zip(&values) {
         assert_eq!(*value, polynomial.evaluate(*point));
     }
@@ -178,12 +185,12 @@ fn prime_field_scalar_paths_agree() {
     let sample_points = distinct_points::<Gf8B>(6, 0xE112);
     let sample = noise::<Gf8B>(6, 0xE113);
     let interpolant =
-        poly_ring::interpolate_newton::<Gf8B>(&sample_points, &sample).expect("newton");
+        poly_ring::eval::interpolate_newton::<Gf8B>(&sample_points, &sample).expect("newton");
     for (point, value) in sample_points.iter().zip(&sample) {
         assert_eq!(interpolant.evaluate(*point), *value);
     }
     // Lagrange agrees with Newton on the same support.
     let lagrange =
-        poly_ring::interpolate_lagrange::<Gf8B>(&sample_points, &sample).expect("lagrange");
+        poly_ring::eval::interpolate_lagrange::<Gf8B>(&sample_points, &sample).expect("lagrange");
     assert_eq!(interpolant, lagrange);
 }

@@ -7,8 +7,9 @@ use fgf::FieldBuffer;
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    DomainError, DomainScratch, EvaluationDomain, MULTIPOINT_LANE_STEP_CROSSOVER,
-    MultipointScratch, NewtonBasis, Polynomial, interpolate_lagrange, interpolate_newton,
+    DomainError, eval::DomainScratch, eval::EvaluationDomain, eval::MultipointScratch,
+    eval::NewtonBasis, eval::interpolate_lagrange, eval::interpolate_newton,
+    internals::MULTIPOINT_LANE_STEP_CROSSOVER, poly::Polynomial,
 };
 
 use crate::oracles;
@@ -20,7 +21,8 @@ fn assert_multipoint<F: FieldBuffer>() {
         let points: Vec<Elem<F>> = distinct_points::<F>(len, 0x3100 + len as u64);
 
         // The subproduct-tree result equals per-point Horner everywhere.
-        let values = poly_ring::evaluate_multipoint(&polynomial, &points).expect("multipoint");
+        let values =
+            poly_ring::eval::evaluate_multipoint(&polynomial, &points).expect("multipoint");
         let horner = polynomial.evaluate_many(&points).expect("horner");
         assert_eq!(values, horner);
         for (point, value) in points.iter().zip(&values) {
@@ -247,7 +249,7 @@ fn assert_domain_paths_nofft<F: fgf::binary::BinaryField + FieldBuffer>() {
 #[test]
 fn subspace_transform_matches_plain_evaluation() {
     use butterfly_fft::transform::TransformPlan;
-    use poly_ring::{TransformScratch, evaluate_subspace};
+    use poly_ring::{eval::TransformScratch, eval::evaluate_subspace};
 
     for log_size in [2_u32, 4, 6] {
         let size = 1 << log_size;
@@ -276,11 +278,12 @@ fn multipoint_scratch_reuse_is_exact() {
     let mut values = Vec::new();
     let polynomial = noise_poly::<Gf8B>(30, 0x3C00);
     let points = distinct_points::<Gf8B>(40, 0x3C10);
-    poly_ring::evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch)
+    poly_ring::eval::evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch)
         .expect("warm-up");
     let warmed = values.clone();
     let other = noise_poly::<Gf8B>(25, 0x3C20);
-    poly_ring::evaluate_multipoint_into(&mut values, &other, &points, &mut scratch).expect("reuse");
+    poly_ring::eval::evaluate_multipoint_into(&mut values, &other, &points, &mut scratch)
+        .expect("reuse");
     assert_eq!(values, other.evaluate_many(&points).expect("horner"));
     assert_ne!(values, warmed);
 }
@@ -295,8 +298,13 @@ fn assert_lane_route<F: FieldBuffer>() {
             let polynomial = noise_poly::<F>(coefficient_count, 0x3D00 + len as u64);
             let points: Vec<Elem<F>> = distinct_points::<F>(len, 0x3D10 + len as u64);
             let mut values = Vec::new();
-            poly_ring::evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch)
-                .expect("multipoint");
+            poly_ring::eval::evaluate_multipoint_into(
+                &mut values,
+                &polynomial,
+                &points,
+                &mut scratch,
+            )
+            .expect("multipoint");
             assert_eq!(values.len(), points.len());
             assert_eq!(values, polynomial.evaluate_many(&points).expect("horner"));
             for (point, value) in points.iter().zip(&values) {
@@ -311,7 +319,7 @@ fn assert_lane_route<F: FieldBuffer>() {
     for coefficient_count in [0, 1] {
         let polynomial = noise_poly::<F>(coefficient_count, 0x3D50);
         let mut values = Vec::new();
-        poly_ring::evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch)
+        poly_ring::eval::evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch)
             .expect("degenerate polynomial");
         assert_eq!(values.len(), points.len());
         for (point, value) in points.iter().zip(&values) {
@@ -325,7 +333,7 @@ fn assert_lane_route<F: FieldBuffer>() {
     repeated[13] = repeated[3];
     let polynomial = noise_poly::<F>(9, 0x3D70);
     let mut values = Vec::new();
-    poly_ring::evaluate_multipoint_into(&mut values, &polynomial, &repeated, &mut scratch)
+    poly_ring::eval::evaluate_multipoint_into(&mut values, &polynomial, &repeated, &mut scratch)
         .expect("repeated points");
     assert_eq!(values, polynomial.evaluate_many(&repeated).expect("horner"));
     for (point, value) in repeated.iter().zip(&values) {
@@ -349,7 +357,8 @@ fn tree_route_agrees_above_lane_step_crossover() {
         let points = distinct_points::<F>(40, 0x3D80);
         let polynomial = noise_poly::<F>(coefficient_count, 0x3D90);
         assert!(points.len() * coefficient_count > MULTIPOINT_LANE_STEP_CROSSOVER);
-        let values = poly_ring::evaluate_multipoint(&polynomial, &points).expect("tree route");
+        let values =
+            poly_ring::eval::evaluate_multipoint(&polynomial, &points).expect("tree route");
         for (point, value) in points.iter().zip(&values) {
             assert_eq!(*value, naive_evaluate(&polynomial, *point));
         }

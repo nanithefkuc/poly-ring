@@ -9,8 +9,9 @@ use crate::fields::{Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31, char
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    BaseFieldRoots, DerivativePlan, DomainScratch, EvaluationDomain, NewtonBasis, Polynomial,
-    PolynomialField, base_field_roots, binomial, interpolate_lagrange, interpolate_newton,
+    derivative::DerivativePlan, eval::DomainScratch, eval::EvaluationDomain, eval::NewtonBasis,
+    eval::interpolate_lagrange, eval::interpolate_newton, poly::Polynomial, poly::PolynomialField,
+    poly::binomial, roots::BaseFieldRoots, roots::base_field_roots,
 };
 
 use crate::oracles;

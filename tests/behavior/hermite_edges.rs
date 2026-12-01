@@ -6,7 +6,7 @@
 
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
-use poly_ring::HermitePlan;
+use poly_ring::eval::HermitePlan;
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -38,7 +38,7 @@ fn zero_weight_entries_contribute_nothing() {
     assert_eq!(plan.total_weight(), 2);
     assert_eq!(plan.multiplicities(), &[2, 0]);
     let reconstructed = plan.interpolate(&[b(1), b(0)]).expect("interpolate");
-    let expected = poly_ring::Polynomial::<Gf8B>::from_coefficients(&[b(1)]).expect("one");
+    let expected = poly_ring::poly::Polynomial::<Gf8B>::from_coefficients(&[b(1)]).expect("one");
     assert_eq!(reconstructed, expected);
     assert_eq!(reconstructed.evaluate_hasse(b(0), 0), b(1));
     assert!(reconstructed.evaluate_hasse(b(0), 1).is_zero());

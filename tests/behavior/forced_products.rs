@@ -12,8 +12,9 @@ use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 #[cfg(feature = "internals")]
 use poly_ring::{
-    ConfigError, ConvolutionScratch, ProductError,
+    ConfigError, ProductError,
     internals::{ProductRoute, multiply_rows_route_into},
+    poly::ConvolutionScratch,
 };
 
 #[cfg(feature = "internals")]
@@ -29,7 +30,7 @@ fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
 }
 
 #[cfg(feature = "internals")]
-fn scalar_product<F: poly_ring::PolynomialField>(
+fn scalar_product<F: poly_ring::poly::PolynomialField>(
     left: &[Elem<F>],
     right: &[Elem<F>],
 ) -> Vec<Elem<F>> {
@@ -44,7 +45,7 @@ fn scalar_product<F: poly_ring::PolynomialField>(
 }
 
 #[cfg(feature = "internals")]
-fn check_route<F: poly_ring::PolynomialField>(route: ProductRoute) {
+fn check_route<F: poly_ring::poly::PolynomialField>(route: ProductRoute) {
     for (left_len, right_len) in [(1_usize, 1), (5, 9), (33, 64), (100, 7)] {
         let left = oracles::noise::<F>(left_len, 0xD001 + left_len as u64);
         let right = oracles::noise::<F>(right_len, 0xD002 + right_len as u64);

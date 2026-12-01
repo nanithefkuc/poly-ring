@@ -6,7 +6,7 @@ use crate::fields::{
 };
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
-use poly_ring::{Polynomial, PolynomialError, binomial};
+use poly_ring::{PolynomialError, poly::Polynomial, poly::binomial};
 
 use crate::oracles;
 use oracles::{naive_div_rem, naive_evaluate, naive_gcd_ext, naive_multiply, noise, noise_poly};

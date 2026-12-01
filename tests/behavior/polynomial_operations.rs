@@ -8,7 +8,8 @@ use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    BivariatePolynomial, ConfigError, Polynomial, PolynomialError, ProductError, RootError,
+    ConfigError, PolynomialError, ProductError, RootError, poly::BivariatePolynomial,
+    poly::Polynomial,
 };
 
 use crate::oracles;
@@ -86,8 +87,8 @@ fn bivariate_products_and_derivatives_evaluate() {
                 }
                 expected = expected.add(
                     coefficient
-                        .mul(poly_ring::binomial::<F>(x_degree, 1))
-                        .mul(poly_ring::binomial::<F>(y_degree, 1))
+                        .mul(poly_ring::poly::binomial::<F>(x_degree, 1))
+                        .mul(poly_ring::poly::binomial::<F>(y_degree, 1))
                         .mul(x.pow((x_degree - 1) as u128))
                         .mul(y.pow((y_degree - 1) as u128)),
                 );
@@ -171,7 +172,7 @@ fn bivariate_packed_assignment_validates_and_normalizes() {
 /// over both characteristics.
 #[test]
 fn sparse_products_derivatives_and_evaluations_match() {
-    use poly_ring::{MonomialOrder, MultiIndex, SparsePolynomial, Term};
+    use poly_ring::{poly::MonomialOrder, poly::MultiIndex, poly::SparsePolynomial, poly::Term};
 
     fn term<F: FieldBuffer, const N: usize>(
         exponents: [usize; N],
@@ -249,8 +250,8 @@ fn sparse_products_derivatives_and_evaluations_match() {
     );
 }
 
-fn both_sibling() -> poly_ring::SparsePolynomial<Gf8B, 2> {
-    use poly_ring::{MultiIndex, SparsePolynomial, Term};
+fn both_sibling() -> poly_ring::poly::SparsePolynomial<Gf8B, 2> {
+    use poly_ring::{poly::MultiIndex, poly::SparsePolynomial, poly::Term};
     SparsePolynomial::from_terms(vec![Term {
         exponents: MultiIndex::new([1, 1]),
         coefficient: b(4),
@@ -260,7 +261,7 @@ fn both_sibling() -> poly_ring::SparsePolynomial<Gf8B, 2> {
 /// Sparse/dense conversions round-trip losslessly in both directions.
 #[test]
 fn sparse_dense_conversions_round_trip() {
-    use poly_ring::{MultiIndex, SparsePolynomial};
+    use poly_ring::{poly::MultiIndex, poly::SparsePolynomial};
 
     // Univariate dense -> sparse -> dense.
     let dense = noise_poly::<Gf8B>(7, 0xC302);
@@ -302,7 +303,7 @@ fn series_inversion_division_and_reversal_hold() {
         assert_eq!(one, Polynomial::<F>::one().expect("one"));
         // series_divide inverts the divisor: (a/b)·b == a mod x^t.
         let other = noise_unit::<F>(7, 0xC304);
-        let quotient = poly_ring::series_divide(&unit, &other, 7).expect("divide");
+        let quotient = poly_ring::poly::series_divide(&unit, &other, 7).expect("divide");
         let mut truncated = unit.clone();
         truncated.truncate(7);
         assert_eq!(
@@ -340,7 +341,7 @@ fn series_inversion_division_and_reversal_hold() {
 fn truncated_eea_satisfies_the_identity() {
     let a = noise_poly::<Gf8B>(17, 0xC307).shifted(8).expect("shift");
     let b = noise_poly::<Gf8B>(9, 0xC308);
-    let step = poly_ring::truncated_eea(&a, &b, 4).expect("eea");
+    let step = poly_ring::poly::truncated_eea(&a, &b, 4).expect("eea");
     assert!(step.remainder.degree().is_none_or(|d| d < 4));
     // remainder == a_cofactor·a + b_cofactor·b.
     let reconstructed = step
@@ -355,7 +356,10 @@ fn truncated_eea_satisfies_the_identity() {
 /// Roth–Ruckenstein limits, scratch reuse, and the `into` recycling path.
 #[test]
 fn roth_ruckenstein_limits_and_scratch_reuse() {
-    use poly_ring::{RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots_into};
+    use poly_ring::{
+        roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
+        roots::roth_ruckenstein_roots_into,
+    };
 
     fn planted<F: FieldBuffer>(seed: u64) -> Vec<Polynomial<F>> {
         let root = Polynomial::<F>::from_coefficients(&noise::<F>(2, seed)).expect("root");
@@ -393,7 +397,8 @@ fn roth_ruckenstein_limits_and_scratch_reuse() {
 
     // A zero work-item limit fails before any traversal.
     assert_eq!(
-        poly_ring::roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(0, 64)).map(|_| ()),
+        poly_ring::roots::roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(0, 64))
+            .map(|_| ()),
         Err(RootError::ResourceLimitExceeded {
             resource: "Roth–Ruckenstein work items",
             required: 1,
@@ -403,12 +408,12 @@ fn roth_ruckenstein_limits_and_scratch_reuse() {
     // A single-row input has Y-degree zero: no roots, no error.
     let single = vec![noise_poly::<Gf8B>(4, 0xC310)];
     assert!(
-        poly_ring::roth_ruckenstein_roots(&single, 2, limits)
+        poly_ring::roots::roth_ruckenstein_roots(&single, 2, limits)
             .expect("y-degree zero")
             .is_empty()
     );
     // max_degree at the address-space edge is a geometry failure.
-    assert!(poly_ring::roth_ruckenstein_roots(&rows, usize::MAX, limits).is_err());
+    assert!(poly_ring::roots::roth_ruckenstein_roots(&rows, usize::MAX, limits).is_err());
 }
 
 /// Cost selectors route small fields to schoolbook and honor the explicit
@@ -416,9 +421,10 @@ fn roth_ruckenstein_limits_and_scratch_reuse() {
 #[test]
 fn cost_selectors_route_by_geometry() {
     use poly_ring::{
-        BackendClass, BaseRootBackend, BaseRootCostKey, ProductBackend, ProductCostKey,
-        RootLiftingBackend, RootLiftingCostKey, chien_equal_degree_crossover, select_base_roots,
-        select_product, select_root_lifting,
+        internals::BackendClass, internals::BaseRootBackend, internals::BaseRootCostKey,
+        internals::ProductBackend, internals::ProductCostKey, internals::RootLiftingBackend,
+        internals::RootLiftingCostKey, internals::chien_equal_degree_crossover,
+        internals::select_base_roots, internals::select_product, internals::select_root_lifting,
     };
 
     // GF(2^8) never leaves schoolbook.
@@ -500,7 +506,7 @@ fn cost_selectors_route_by_geometry() {
 /// binomial sums, including the zero-factor rows.
 #[test]
 fn odd_characteristic_derivatives_match_binomial_sums() {
-    use poly_ring::DerivativePlan;
+    use poly_ring::derivative::DerivativePlan;
 
     let plan = DerivativePlan::<Mersenne31>::new(2, 8).expect("plan");
     // f = 1 + 2X + 3X² + 4X³ + 5X⁴: D^[2]f = 3 + 12X + 30X².
@@ -529,7 +535,7 @@ fn odd_characteristic_derivatives_match_binomial_sums() {
 #[test]
 fn binomial_helpers_follow_the_characteristic() {
     // C(4,2) = 6 vanishes nowhere over M31 but is 0 mod 2 as a factor.
-    assert_eq!(poly_ring::binomial::<Mersenne31>(4, 2), m31(6));
+    assert_eq!(poly_ring::poly::binomial::<Mersenne31>(4, 2), m31(6));
     assert!(!poly_ring::internals::binomial_odd(4, 2));
     assert!(poly_ring::internals::binomial_odd(3, 1));
     // Evaluate-hasse on M31 matches the defining sum at a random point.
@@ -540,7 +546,7 @@ fn binomial_helpers_follow_the_characteristic() {
         if degree >= 2 {
             expected = expected.add(
                 coefficient
-                    .mul(poly_ring::binomial::<Mersenne31>(degree, 2))
+                    .mul(poly_ring::poly::binomial::<Mersenne31>(degree, 2))
                     .mul(point.pow((degree - 2) as u128)),
             );
         }
@@ -553,7 +559,9 @@ fn binomial_helpers_follow_the_characteristic() {
 #[test]
 #[cfg(feature = "fft")]
 fn afft_batches_match_schoolbook_and_report_capacity() {
-    use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+    use poly_ring::{
+        poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    };
 
     let left = noise_poly::<Gf16>(300, 0xC313);
     let right = noise_poly::<Gf16>(260, 0xC314);
@@ -612,8 +620,8 @@ fn afft_batches_match_schoolbook_and_report_capacity() {
 #[test]
 #[cfg(feature = "fft")]
 fn row_slice_affine_substitution_matches_bivariate() {
-    use poly_ring::PolynomialProductScratch;
     use poly_ring::internals::substitute_y_affine_rows_truncated_into;
+    use poly_ring::poly::PolynomialProductScratch;
 
     let q = rows::<Gf16>(&[
         &[Elem::<Gf16>::ONE],
@@ -669,7 +677,7 @@ fn row_slice_affine_substitution_matches_bivariate() {
 /// transform route through the public entry point.
 #[test]
 fn prepared_convolution_matches_naive_and_validates() {
-    use poly_ring::{ConvolutionScratch, multiply_rows_into};
+    use poly_ring::{poly::ConvolutionScratch, poly::multiply_rows_into};
 
     fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
         let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
@@ -679,7 +687,7 @@ fn prepared_convolution_matches_naive_and_validates() {
         packed
     }
 
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::poly::PolynomialField>() {
         let left = noise::<F>(17, 0xC316);
         let right = noise::<F>(11, 0xC317);
         let full = left.len() + right.len() - 1;
@@ -757,8 +765,8 @@ fn prepared_convolution_matches_naive_and_validates() {
 #[cfg(feature = "fft")]
 fn alekhnovich_accessors_rejections_and_agreement() {
     use poly_ring::{
-        AlekhnovichLimits, AlekhnovichScratch, RothRuckensteinLimits, alekhnovich_roots,
-        roth_ruckenstein_roots,
+        roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::RothRuckensteinLimits,
+        roots::alekhnovich_roots, roots::roth_ruckenstein_roots,
     };
 
     let limits = AlekhnovichLimits::new(100, 200, 1 << 20, 1 << 24, 64);
@@ -776,7 +784,7 @@ fn alekhnovich_accessors_rejections_and_agreement() {
     // Y-degree zero clears the output without error.
     let single = vec![noise_poly::<Gf16>(4, 0xC318)];
     let mut output = vec![noise_poly::<Gf16>(2, 0xC319)];
-    poly_ring::alekhnovich_roots_into(&mut output, &single, 2, limits, &mut scratch)
+    poly_ring::roots::alekhnovich_roots_into(&mut output, &single, 2, limits, &mut scratch)
         .expect("y-degree zero");
     assert!(output.is_empty());
     let _ = AlekhnovichScratch::<Gf16>::default();

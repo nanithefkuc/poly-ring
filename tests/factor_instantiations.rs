@@ -15,8 +15,9 @@ use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use fields::{FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8D, Gf16, Goldilocks, QuadMersenne31};
 use poly_ring::{
-    ConfigError, DistinctDegreeFactor, FactorizationError, ModulusPlan, ModulusScratch, Polynomial,
-    PolynomialError, SquareFreeFactor, series_divide, truncated_eea,
+    ConfigError, FactorizationError, PolynomialError, poly::DistinctDegreeFactor,
+    poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial, poly::SquareFreeFactor,
+    poly::series_divide, poly::truncated_eea,
 };
 
 mod oracles;

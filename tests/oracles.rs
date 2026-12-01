@@ -8,7 +8,7 @@
 
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::Polynomial;
+use poly_ring::poly::Polynomial;
 
 /// Fixed-seed LCG coefficients in `fgf`'s `noise` shape.
 ///

@@ -10,8 +10,8 @@ use crate::fields::{Gf8B, Gf16};
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    Polynomial, RootError, RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots,
-    roth_ruckenstein_roots_into,
+    RootError, poly::Polynomial, roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
+    roots::roth_ruckenstein_roots, roots::roth_ruckenstein_roots_into,
 };
 
 use crate::oracles;

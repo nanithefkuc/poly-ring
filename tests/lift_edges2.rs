@@ -14,12 +14,15 @@ use std::cell::Cell;
 
 use crate::fields::Gf8B;
 use poly_ring::{
-    Polynomial, RootError, RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots,
-    roth_ruckenstein_roots_into,
+    RootError, poly::Polynomial, roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
+    roots::roth_ruckenstein_roots, roots::roth_ruckenstein_roots_into,
 };
 
 #[cfg(feature = "fft")]
-use poly_ring::{AlekhnovichLimits, AlekhnovichScratch, alekhnovich_roots, alekhnovich_roots_into};
+use poly_ring::{
+    roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::alekhnovich_roots,
+    roots::alekhnovich_roots_into,
+};
 
 struct FailingAllocator;
 

@@ -11,7 +11,7 @@
 
 use crate::fields::{Gf8B, Goldilocks, Mersenne31};
 use fgf::{Elem, FieldBuffer};
-use poly_ring::{DerivativePlan, HasseError};
+use poly_ring::{HasseError, derivative::DerivativePlan};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)

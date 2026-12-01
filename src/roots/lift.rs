@@ -626,8 +626,7 @@ pub struct AlekhnovichLimits {
     max_coefficients: usize,
     max_scratch_bytes: usize,
     max_output_roots: usize,
-    roth_ruckenstein_crossover: usize,
-    backend_adaptive_crossover: bool,
+    roth_ruckenstein_crossover: Option<usize>,
 }
 
 #[cfg(feature = "fft")]
@@ -647,16 +646,16 @@ impl AlekhnovichLimits {
             max_coefficients,
             max_scratch_bytes,
             max_output_roots,
-            roth_ruckenstein_crossover: DEFAULT_ROTH_RUCKENSTEIN_CROSSOVER,
-            backend_adaptive_crossover: true,
+            roth_ruckenstein_crossover: None,
         }
     }
 
     /// Override the weighted-size crossover to Roth–Ruckenstein.
+    ///
+    /// An explicit override disables the adaptive scalar-backend rule.
     #[must_use]
     pub const fn with_roth_ruckenstein_crossover(mut self, crossover: usize) -> Self {
-        self.roth_ruckenstein_crossover = crossover;
-        self.backend_adaptive_crossover = false;
+        self.roth_ruckenstein_crossover = Some(crossover);
         self
     }
 
@@ -690,9 +689,10 @@ impl AlekhnovichLimits {
         self.max_output_roots
     }
 
-    /// Weighted-size crossover at or below which Roth–Ruckenstein is used.
+    /// Explicit weighted-size crossover at or below which Roth–Ruckenstein
+    /// is used, or `None` for the adaptive default.
     #[must_use]
-    pub const fn roth_ruckenstein_crossover(self) -> usize {
+    pub const fn roth_ruckenstein_crossover(self) -> Option<usize> {
         self.roth_ruckenstein_crossover
     }
 }
@@ -891,13 +891,17 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
         limits.max_coefficients,
     )?;
 
+    let (roth_ruckenstein_crossover, backend_adaptive) = match limits.roth_ruckenstein_crossover {
+        Some(crossover) => (crossover, false),
+        None => (DEFAULT_ROTH_RUCKENSTEIN_CROSSOVER, true),
+    };
     let root_backend = crate::cost::select_root_lifting(crate::cost::RootLiftingCostKey {
         weighted_coefficients: weighted_size,
         y_degree: rows.len(),
         target_precision: max_degree,
         backend: crate::cost::BackendClass::detect::<F>(),
-        roth_ruckenstein_crossover: limits.roth_ruckenstein_crossover,
-        backend_adaptive: limits.backend_adaptive_crossover,
+        roth_ruckenstein_crossover,
+        backend_adaptive,
     });
     if root_backend == crate::cost::RootLiftingBackend::RothRuckenstein {
         return roth_ruckenstein_roots_into(

@@ -63,10 +63,10 @@ impl<F: FieldBuffer> Default for MultipointScratch<F> {
 
 /// Evaluate `polynomial` at every point, dispatching by point count.
 ///
-/// Below [`MULTIPOINT_EVAL_CROSSOVER`] points this is per-point Horner;
-/// above it, the lane-parallel Horner route while the multiply-add step
-/// count stays at or below [`MULTIPOINT_LANE_STEP_CROSSOVER`], and the
-/// subproduct-tree descent beyond that. The routes agree exactly.
+/// Below a measured point-count crossover this is per-point Horner; above
+/// it, the lane-parallel Horner route while the multiply-add step count
+/// stays at or below a measured threshold, and the subproduct-tree descent
+/// beyond that. See `BENCHMARKS.md`. The routes agree exactly.
 ///
 /// # Errors
 ///
@@ -84,10 +84,10 @@ pub fn evaluate_multipoint<F: FieldBuffer>(
 
 /// Write the evaluations at every point into `values`, reusing `scratch`.
 ///
-/// Below [`MULTIPOINT_EVAL_CROSSOVER`] points this is per-point Horner;
-/// above it, the lane-parallel Horner route while the multiply-add step
-/// count stays at or below [`MULTIPOINT_LANE_STEP_CROSSOVER`], and the
-/// subproduct-tree descent beyond that. The routes agree exactly.
+/// Below a measured point-count crossover this is per-point Horner; above
+/// it, the lane-parallel Horner route while the multiply-add step count
+/// stays at or below a measured threshold, and the subproduct-tree descent
+/// beyond that. See `BENCHMARKS.md`. The routes agree exactly.
 ///
 /// # Errors
 ///
@@ -173,7 +173,7 @@ pub fn interpolate_lagrange<F: FieldBuffer>(
             found: values.len(),
         }));
     }
-    if let Some((first, second)) = super::find_duplicate::<F>(points) {
+    if let Some((first, second)) = super::duplicate::find_duplicate::<F>(points) {
         return Err(EvalError::Domain(DomainError::DuplicatePoint {
             first,
             second,

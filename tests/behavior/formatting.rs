@@ -2,7 +2,16 @@
 
 use crate::fields::Gf8B;
 use fgf::Elem;
-use poly_ring::*;
+use poly_ring::derivative::DerivativePlan;
+use poly_ring::eval::{HermitePlan, MultiplicityPlan, RemainderTree};
+use poly_ring::jet::JetPlan;
+#[cfg(feature = "fft")]
+use poly_ring::poly::PolynomialProductScratch;
+use poly_ring::poly::{ConvolutionScratch, Polynomial};
+use poly_ring::{
+    ConfigError, DomainError, EvalError, HasseError, HermiteError, PolynomialError, ProductError,
+    RootError,
+};
 use std::fmt::{self, Debug, Write};
 
 struct Reject(usize);

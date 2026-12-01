@@ -4,7 +4,8 @@ use crate::fields::{Gf8B, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use poly_ring::{
-    BivariatePolynomial, ConfigError, MonomialOrder, MultiIndex, Polynomial, SparsePolynomial, Term,
+    ConfigError, poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex,
+    poly::Polynomial, poly::SparsePolynomial, poly::Term,
 };
 
 use crate::oracles;

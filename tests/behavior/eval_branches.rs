@@ -10,8 +10,8 @@ use crate::fields::{Gf8B, Gf16, Mersenne31};
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    ConfigError, DomainError, EvalError, EvaluationDomain, HermiteError, HermitePlan,
-    MultiplicityPlan, NewtonBasis, Polynomial,
+    ConfigError, DomainError, EvalError, HermiteError, eval::EvaluationDomain, eval::HermitePlan,
+    eval::MultiplicityPlan, eval::NewtonBasis, poly::Polynomial,
 };
 
 use crate::oracles;
@@ -64,7 +64,7 @@ fn newton_interpolation_rejects_duplicate_supports() {
     let points = [b(4), b(4)];
     let values = [b(1), b(2)];
     assert_eq!(
-        poly_ring::interpolate_newton::<Gf8B>(&points, &values).map(|_| ()),
+        poly_ring::eval::interpolate_newton::<Gf8B>(&points, &values).map(|_| ()),
         Err(EvalError::Domain(DomainError::DuplicatePoint {
             first: 0,
             second: 1
@@ -79,13 +79,14 @@ fn newton_interpolant_matches_horner_at_support() {
     for len in [3_usize, 12] {
         let points = distinct_points::<Gf16>(len, 0xC301 + len as u64);
         let values = noise::<Gf16>(len, 0xC302 + len as u64);
-        let interpolant = poly_ring::interpolate_newton(&points, &values).expect("interpolant");
+        let interpolant =
+            poly_ring::eval::interpolate_newton(&points, &values).expect("interpolant");
         for (point, value) in points.iter().zip(&values) {
             assert_eq!(interpolant.evaluate(*point), *value);
         }
         // The `into` form writes the same polynomial into reused storage.
         let mut reused = noise_poly::<Gf16>(20, 0xC303);
-        poly_ring::interpolate_newton_into(&mut reused, &points, &values).expect("into");
+        poly_ring::eval::interpolate_newton_into(&mut reused, &points, &values).expect("into");
         assert_eq!(reused, interpolant);
     }
 }
@@ -95,7 +96,7 @@ fn newton_interpolant_matches_horner_at_support() {
 /// changing the values.
 #[test]
 fn multipoint_scratch_recycles_tree_and_slots() {
-    use poly_ring::{MultipointScratch, evaluate_multipoint_into};
+    use poly_ring::{eval::MultipointScratch, eval::evaluate_multipoint_into};
 
     let polynomial = noise_poly::<Gf16>(9, 0xC312);
     let mut scratch = MultipointScratch::new();
@@ -118,7 +119,7 @@ fn multipoint_evaluation_matches_naive_on_both_sides() {
     let polynomial = noise_poly::<Gf16>(9, 0xC304);
     for len in [3_usize, 40] {
         let points = distinct_points::<Gf16>(len, 0xC305 + len as u64);
-        let values = poly_ring::evaluate_multipoint(&polynomial, &points).expect("eval");
+        let values = poly_ring::eval::evaluate_multipoint(&polynomial, &points).expect("eval");
         assert_eq!(values.len(), len);
         for (point, value) in points.iter().zip(&values) {
             assert_eq!(*value, naive_evaluate(&polynomial, *point));
@@ -133,7 +134,7 @@ fn lagrange_rejects_length_and_duplicate_inputs() {
     let points = distinct_points::<Gf16>(4, 0xC306);
     let short = noise::<Gf16>(3, 0xC307);
     assert_eq!(
-        poly_ring::interpolate_lagrange::<Gf16>(&points, &short).map(|_| ()),
+        poly_ring::eval::interpolate_lagrange::<Gf16>(&points, &short).map(|_| ()),
         Err(EvalError::Domain(DomainError::LengthMismatch {
             expected: 4,
             found: 3
@@ -143,7 +144,7 @@ fn lagrange_rejects_length_and_duplicate_inputs() {
     duplicated[3] = duplicated[0];
     let values = noise::<Gf16>(4, 0xC308);
     assert!(matches!(
-        poly_ring::interpolate_lagrange::<Gf16>(&duplicated, &values),
+        poly_ring::eval::interpolate_lagrange::<Gf16>(&duplicated, &values),
         Err(EvalError::Domain(DomainError::DuplicatePoint { .. }))
     ));
 }
@@ -154,8 +155,8 @@ fn lagrange_rejects_length_and_duplicate_inputs() {
 fn lagrange_inverts_multipoint_above_crossover() {
     let points = distinct_points::<Gf16>(20, 0xC309);
     let polynomial = noise_poly::<Gf16>(7, 0xC30A);
-    let values = poly_ring::evaluate_multipoint(&polynomial, &points).expect("eval");
-    let recovered = poly_ring::interpolate_lagrange(&points, &values).expect("lagrange");
+    let values = poly_ring::eval::evaluate_multipoint(&polynomial, &points).expect("eval");
+    let recovered = poly_ring::eval::interpolate_lagrange(&points, &values).expect("lagrange");
     assert_eq!(recovered, polynomial);
 }
 
@@ -189,12 +190,15 @@ fn arbitrary_domains_validate_supports() {
     // Backend selection: small supports are Horner, large ones the tree.
     let small =
         EvaluationDomain::<Gf8B>::arbitrary(distinct_points::<Gf8B>(4, 0xC30B)).expect("domain");
-    assert_eq!(small.backend(), poly_ring::EvaluationBackend::Horner);
+    assert_eq!(
+        poly_ring::internals::evaluation_backend(&small),
+        poly_ring::internals::EvaluationBackend::Horner
+    );
     let large =
         EvaluationDomain::<Gf8B>::arbitrary(distinct_points::<Gf8B>(40, 0xC30C)).expect("domain");
     assert_eq!(
-        large.backend(),
-        poly_ring::EvaluationBackend::SubproductTree
+        poly_ring::internals::evaluation_backend(&large),
+        poly_ring::internals::EvaluationBackend::SubproductTree
     );
     assert!(!small.is_empty());
     assert_eq!(small.len(), 4);
@@ -235,7 +239,7 @@ fn subspace_construction_validates_sizes_and_bases() {
 /// touching the output.
 #[test]
 fn remainder_trees_validate_geometry_before_descending() {
-    use poly_ring::{ProductError, RemainderTree};
+    use poly_ring::{ProductError, eval::RemainderTree};
 
     let zero = Polynomial::<Gf8B>::zero();
     assert_eq!(

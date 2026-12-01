@@ -4,7 +4,7 @@
 use crate::fields::{FanPaar8, Gf8B, Gf16, Gf32, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{Polynomial, PolynomialError, truncated_eea};
+use poly_ring::{PolynomialError, poly::Polynomial, poly::truncated_eea};
 
 use crate::oracles;
 use oracles::{naive_series_inverse, noise, noise_unit, reference_berlekamp_massey};
@@ -34,7 +34,8 @@ fn assert_series_identities<F: FieldBuffer>() {
         );
         // Series division composes: (a/b)·b ≡ a (mod x^t).
         let numerator = oracles::noise_poly::<F>(len, 0x5EED_1500 + len as u64);
-        let quotient = poly_ring::series_divide(&numerator, &unit, t).expect("series division");
+        let quotient =
+            poly_ring::poly::series_divide(&numerator, &unit, t).expect("series division");
         let reconstructed = quotient
             .multiply_truncated(&unit, t)
             .expect("reconstruction");
@@ -219,7 +220,7 @@ fn prime_series_identities_hold() {
             // Series division agrees with multiply-by-inverse.
             let numerator = oracles::noise_poly::<F>(len, 0x5EED_3100 + len as u64);
             assert_eq!(
-                poly_ring::series_divide(&numerator, &unit, t).expect("series divide"),
+                poly_ring::poly::series_divide(&numerator, &unit, t).expect("series divide"),
                 numerator.multiply_truncated(&inverse, t).expect("product")
             );
         }

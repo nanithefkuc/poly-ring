@@ -10,7 +10,8 @@ use fgf::Elem;
 use fgf::Field;
 use fgf::FieldBuffer;
 use poly_ring::{
-    BivariatePolynomial, ConfigError, MonomialOrder, MultiIndex, SparsePolynomial, Term,
+    ConfigError, poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex,
+    poly::SparsePolynomial, poly::Term,
 };
 
 fn m31(value: u32) -> Elem<Mersenne31> {

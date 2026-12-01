@@ -40,6 +40,9 @@ use crate::error::PolynomialError;
 use crate::eval::transform::TransformScratch;
 
 /// Evaluation implementation selected by a validated domain.
+///
+/// Unstable: reachable only through `internals`.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvaluationBackend {
     /// Scalar Horner evaluation at arbitrary points.
@@ -132,6 +135,7 @@ struct Structured<F: FieldBuffer> {
 
 #[cfg(feature = "fft")]
 impl<F: FieldBuffer> Structured<F> {
+    #[allow(dead_code)]
     fn backend(&self, _points: usize) -> EvaluationBackend {
         if self.affine {
             EvaluationBackend::ButterflyFftAffineCoset
@@ -212,6 +216,7 @@ fn arbitrary_kind<F: FieldBuffer>() -> DomainKind<F> {
 
 #[cfg(feature = "fft")]
 impl<F: FieldBuffer> DomainKind<F> {
+    #[allow(dead_code)]
     fn backend(&self, points: usize) -> EvaluationBackend {
         match self {
             Self::Arbitrary => arbitrary_backend(points),
@@ -250,6 +255,7 @@ impl<F: FieldBuffer> DomainKind<F> {
 
 #[cfg(not(feature = "fft"))]
 impl<F: FieldBuffer> DomainKind<F> {
+    #[allow(dead_code)]
     fn backend(&self, points: usize) -> EvaluationBackend {
         match self {
             Self::Arbitrary(_) => arbitrary_backend(points),
@@ -360,12 +366,6 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
         Ok(output)
     }
 
-    /// Evaluation backend selected by this domain and build configuration.
-    #[must_use]
-    pub fn backend(&self) -> EvaluationBackend {
-        self.kind.backend(self.points.len())
-    }
-
     /// Write the evaluations at every point into `values`.
     ///
     /// Dispatches on the domain kind: transform paths for subspace and
@@ -429,7 +429,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// use fgf::binary::Rijndael16;
     /// use fgf::extension::Extension;
     /// use fgf::FiniteField;
-    /// use poly_ring::EvaluationDomain;
+    /// use poly_ring::eval::EvaluationDomain;
     ///
     /// type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
     /// let domain = EvaluationDomain::<Gf16>::additive_subspace(8).unwrap();
@@ -440,7 +440,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     ///
     /// ```compile_fail
     /// use fgf::prime::Goldilocks;
-    /// use poly_ring::EvaluationDomain;
+    /// use poly_ring::eval::EvaluationDomain;
     ///
     /// // A Goldilocks additive subspace must not compile: the geometry is
     /// // characteristic-two addition, so the constructor requires BinaryField.
@@ -580,6 +580,17 @@ impl<F: FieldBuffer> Default for DomainScratch<F> {
     }
 }
 
+/// Evaluation backend selected by `domain` and build configuration.
+///
+/// Unstable: this reports measured routing, not an execution contract, and
+/// is reachable only through `internals`.
+#[allow(dead_code)]
+#[must_use]
+pub fn evaluation_backend<F: FieldBuffer>(domain: &EvaluationDomain<F>) -> EvaluationBackend {
+    domain.kind.backend(domain.points.len())
+}
+
+#[allow(dead_code)]
 fn arbitrary_backend(points: usize) -> EvaluationBackend {
     if points >= crate::eval::multipoint::MULTIPOINT_EVAL_CROSSOVER {
         EvaluationBackend::SubproductTree
@@ -643,7 +654,7 @@ fn validate_points<F: FieldBuffer>(points: &[Elem<F>]) -> Result<(), DomainError
             field_order: F::ORDER,
         }));
     }
-    if let Some((first, second)) = crate::eval::find_duplicate::<F>(points) {
+    if let Some((first, second)) = crate::eval::duplicate::find_duplicate::<F>(points) {
         return Err(DomainError::DuplicatePoint { first, second });
     }
     Ok(())

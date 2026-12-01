@@ -18,13 +18,17 @@ use fgf::{Elem, Field, FieldElem};
 use fields::Gf8B;
 use fields::{FanPaar8, Gf8D, Gf16, Gf32, Goldilocks, QuadMersenne31};
 use poly_ring::{
-    BaseFieldRoots, BinaryRootScratch, Polynomial, RootError, RothRuckensteinLimits,
-    RothRuckensteinScratch, base_field_roots, binary_field_roots_into, roth_ruckenstein_roots,
-    roth_ruckenstein_roots_into,
+    RootError, poly::Polynomial, roots::BaseFieldRoots, roots::BinaryRootScratch,
+    roots::RothRuckensteinLimits, roots::RothRuckensteinScratch, roots::base_field_roots,
+    roots::binary_field_roots_into, roots::roth_ruckenstein_roots,
+    roots::roth_ruckenstein_roots_into,
 };
 
 #[cfg(feature = "fft")]
-use poly_ring::{AlekhnovichLimits, AlekhnovichScratch, alekhnovich_roots, alekhnovich_roots_into};
+use poly_ring::{
+    roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::alekhnovich_roots,
+    roots::alekhnovich_roots_into,
+};
 
 /// The generator raised to `exponent`, the one constructor every field here
 /// shares.

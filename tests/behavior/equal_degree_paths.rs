@@ -4,7 +4,10 @@
 
 use crate::fields::{Gf8B, Gf16, Gf32Components};
 use fgf::{Elem, FieldElem};
-use poly_ring::{BinaryRootScratch, Polynomial, base_field_roots, binary_field_roots_into};
+use poly_ring::{
+    poly::Polynomial, roots::BinaryRootScratch, roots::base_field_roots,
+    roots::binary_field_roots_into,
+};
 
 use crate::oracles;
 use oracles::naive_evaluate;
@@ -52,7 +55,7 @@ fn scratch_reuse_recycles_factors_and_retains_capacity() {
 fn no_base_field_linear_factors_returns_empty() {
     let polynomial =
         Polynomial::<Gf8B>::from_coefficients(&[b(7), b(1), b(1), b(1)]).expect("X^3+X^2+X+7");
-    let chien = poly_ring::chien_roots(&polynomial)
+    let chien = poly_ring::roots::chien_roots(&polynomial)
         .expect("chien")
         .into_finite()
         .expect("finite");
@@ -103,7 +106,7 @@ fn degree_2_square_free_factor_splits_via_trace() {
     assert_eq!(roots.len(), 2);
     assert!(roots.contains(&a));
     assert!(roots.contains(&bb));
-    let chien = poly_ring::chien_roots(&poly)
+    let chien = poly_ring::roots::chien_roots(&poly)
         .expect("chien")
         .into_finite()
         .expect("finite");
@@ -132,7 +135,7 @@ fn degree_4_square_free_factor_splits_exhaustively() {
     for root in &roots {
         assert!(naive_evaluate(&poly, *root).is_zero());
     }
-    let chien = poly_ring::chien_roots(&poly)
+    let chien = poly_ring::roots::chien_roots(&poly)
         .expect("chien")
         .into_finite()
         .expect("finite");
@@ -156,7 +159,7 @@ fn g16_three_roots_split_and_verify_against_chien() {
         .into_finite()
         .expect("finite");
     assert_eq!(roots.len(), 3);
-    let chien = poly_ring::chien_roots(&poly)
+    let chien = poly_ring::roots::chien_roots(&poly)
         .expect("chien")
         .into_finite()
         .expect("finite");
