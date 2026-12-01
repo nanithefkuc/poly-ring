@@ -14,35 +14,16 @@ use crate::fields::Gf32;
 #[cfg(feature = "fft")]
 use crate::fields::Gf64;
 use crate::fields::{Gf8Normal, Gf12, Gf16};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
-#[cfg(feature = "fft")]
-use poly_ring::PlanCapacityError;
 use poly_ring::internals::{EvaluationBackend, evaluation_backend};
 use poly_ring::{
-    ArbitraryDomainError, DuplicatePointError, FieldCapacityError, NotSubspaceError,
-    SubspaceDomainError, eval::DomainScratch, eval::EvaluationDomain, eval::MultipointScratch,
-    eval::NewtonBasis, eval::evaluate_multipoint_into, eval::interpolate_lagrange,
-    poly::Polynomial,
+    ArbitraryDomainError, DependentBasisError, DuplicatePointError, SubspaceDomainError,
+    eval::DomainScratch, eval::EvaluationDomain, eval::MultipointScratch, eval::NewtonBasis,
+    eval::evaluate_multipoint_into, eval::interpolate_lagrange, poly::Polynomial,
 };
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
@@ -81,18 +62,14 @@ fn noise_poly<F: FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
 /// three distinct rejections.
 #[test]
 fn newton_basis_construction_rejects_degenerate_supports() {
-    panics_with("", || {
+    panics_with("NewtonBasis::new", || {
         let _ = NewtonBasis::<Gf8B>::new(&[]);
     });
 
     let overfull = noise::<Gf8B>(300, 0xE001);
-    assert_eq!(
-        NewtonBasis::<Gf8B>::new(&overfull).map(|_| ()),
-        Err(ArbitraryDomainError::FieldCapacity(FieldCapacityError {
-            points: 300,
-            field_order: 256,
-        }))
-    );
+    panics_with("field capacity", || {
+        let _ = NewtonBasis::<Gf8B>::new(&overfull);
+    });
 
     let mut repeated = distinct_points::<Gf8B>(4, 0xE002);
     repeated[3] = repeated[1];
@@ -125,7 +102,7 @@ fn newton_basis_accessors_report_the_support() {
 fn lagrange_rejects_mismatched_lengths() {
     let points = distinct_points::<Gf8B>(3, 0xE020);
     let values = noise::<Gf8B>(2, 0xE021);
-    panics_with("", || {
+    panics_with("interpolate_lagrange: values", || {
         let _ = interpolate_lagrange::<Gf8B>(&points, &values);
     });
 }
@@ -152,63 +129,46 @@ fn default_multipoint_scratch_evaluates() {
 /// Arbitrary point sets are validated before any domain exists.
 #[test]
 fn arbitrary_domains_reject_empty_and_overfull_supports() {
-    panics_with("", || {
+    panics_with("EvaluationDomain::arbitrary", || {
         let _ = EvaluationDomain::<Gf8B>::arbitrary(Vec::new());
     });
     let overfull = noise::<Gf8B>(300, 0xE040);
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::arbitrary(overfull).map(|_| ()),
-        Err(ArbitraryDomainError::FieldCapacity(FieldCapacityError {
-            points: 300,
-            field_order: 256,
-        }))
-    );
+    panics_with("field capacity", || {
+        let _ = EvaluationDomain::<Gf8B>::arbitrary(overfull);
+    });
 }
 
 /// Subspace sizes are validated against the field before any basis runs.
 #[test]
 fn subspace_sizes_reject_non_subspaces_and_overcapacity() {
-    // A short basis names the size and the power-of-two limit.
+    // A short basis is caller-known geometry and panics.
     let short = noise::<Gf8B>(1, 0xE050);
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short).map(|_| ()),
-        Err(SubspaceDomainError::NotSubspace(NotSubspaceError {
-            size: 8,
-            limit: 8
-        }))
-    );
-    // A repeated basis vector is linearly dependent.
+    panics_with("basis holds", || {
+        let _ = EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short);
+    });
+    // A repeated basis vector at full length is linearly dependent.
     let generator = Elem::<Gf8B>::GENERATOR;
     assert_eq!(
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(4, &[generator, generator])
             .map(|_| ()),
-        Err(SubspaceDomainError::NotSubspace(NotSubspaceError {
-            size: 4,
-            limit: 4
+        Err(SubspaceDomainError::DependentBasis(DependentBasisError {
+            size: 4
         }))
     );
     // 512 points cannot fit in a 256-element field.
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::additive_subspace(512).map(|_| ()),
-        Err(SubspaceDomainError::FieldCapacity(FieldCapacityError {
-            points: 512,
-            field_order: 256,
-        }))
-    );
+    panics_with("field capacity", || {
+        let _ = EvaluationDomain::<Gf8B>::additive_subspace(512);
+    });
 }
 
 #[cfg(feature = "fft")]
 #[test]
 fn oversized_subspace_reports_the_plan_failure() {
     // 2^21 points fit in GF(2^32) but exceed the transform domain cap of
-    // 2^20: the plan construction fails and the domain reports it.
-    assert_eq!(
-        EvaluationDomain::<Gf32>::additive_subspace(1 << 21).map(|_| ()),
-        Err(SubspaceDomainError::PlanCapacity(PlanCapacityError {
-            size: 1 << 21,
-            cap: 1 << 20,
-        }))
-    );
+    // 2^20: caller-known geometry panics.
+    panics_with("transform plan cap", || {
+        let _ = EvaluationDomain::<Gf32>::additive_subspace(1 << 21);
+    });
 }
 
 /// An affine coset beyond the field's plan cap reports the rejected size and
@@ -222,14 +182,10 @@ fn oversized_affine_coset_reports_the_plan_cap() {
             <Gf32 as FieldBuffer>::decode(&bytes[..Gf32::BYTES])
         })
         .collect();
-    assert_eq!(
-        EvaluationDomain::<Gf32>::affine_coset_with_basis(1 << 21, &basis, Elem::<Gf32>::ZERO)
-            .map(|_| ()),
-        Err(SubspaceDomainError::PlanCapacity(PlanCapacityError {
-            size: 1 << 21,
-            cap: 1 << 20,
-        }))
-    );
+    panics_with("transform plan cap", || {
+        let _ =
+            EvaluationDomain::<Gf32>::affine_coset_with_basis(1 << 21, &basis, Elem::<Gf32>::ZERO);
+    });
 }
 
 /// Small arbitrary domains evaluate through Horner and interpolate through
@@ -356,7 +312,7 @@ fn transform_free_domains_evaluate_and_interpolate() {
         .expect("interpolate into");
     assert_eq!(output, interpolant);
     // A short value vector names both lengths.
-    panics_with("", || {
+    panics_with("interpolate_arbitrary: values", || {
         let _ = domain.interpolate(&noise::<Gf8B>(2, 0xE092), &mut scratch);
     });
 }
@@ -455,9 +411,8 @@ fn assert_basis_validation<F: BinaryField + FieldBuffer>(max_log: u32) {
         };
         assert_eq!(
             EvaluationDomain::<F>::additive_subspace_with_basis(size, &duplicate).map(|_| ()),
-            Err(SubspaceDomainError::NotSubspace(NotSubspaceError {
-                size,
-                limit: size
+            Err(SubspaceDomainError::DependentBasis(DependentBasisError {
+                size
             })),
             "duplicate basis at size {size}"
         );
@@ -467,9 +422,8 @@ fn assert_basis_validation<F: BinaryField + FieldBuffer>(max_log: u32) {
             related[log_size as usize - 1] = related[0].add(related[1]);
             assert_eq!(
                 EvaluationDomain::<F>::additive_subspace_with_basis(size, &related).map(|_| ()),
-                Err(SubspaceDomainError::NotSubspace(NotSubspaceError {
-                    size,
-                    limit: size
+                Err(SubspaceDomainError::DependentBasis(DependentBasisError {
+                    size
                 })),
                 "dependent combination at size {size}"
             );
@@ -512,9 +466,8 @@ fn high_coordinate_bases_are_accepted_and_dependence_rejected() {
         related[2] = related[0].add(related[1]);
         assert_eq!(
             EvaluationDomain::<F>::additive_subspace_with_basis(8, &related).map(|_| ()),
-            Err(SubspaceDomainError::NotSubspace(NotSubspaceError {
-                size: 8,
-                limit: 8
+            Err(SubspaceDomainError::DependentBasis(DependentBasisError {
+                size: 8
             }))
         );
     }
@@ -528,18 +481,10 @@ fn high_coordinate_bases_are_accepted_and_dependence_rejected() {
 #[cfg(feature = "fft")]
 #[test]
 fn oversized_gf64_subspace_rejects_before_point_enumeration() {
-    assert_eq!(
-        EvaluationDomain::<Gf64>::additive_subspace(1 << 63).map(|_| ()),
-        Err(SubspaceDomainError::PlanCapacity(PlanCapacityError {
-            size: 1 << 63,
-            cap: 1 << 20,
-        }))
-    );
-    assert_eq!(
-        EvaluationDomain::<Gf64>::affine_coset(1 << 63, Elem::<Gf64>::ZERO).map(|_| ()),
-        Err(SubspaceDomainError::PlanCapacity(PlanCapacityError {
-            size: 1 << 63,
-            cap: 1 << 20,
-        }))
-    );
+    panics_with("transform plan cap", || {
+        let _ = EvaluationDomain::<Gf64>::additive_subspace(1 << 63);
+    });
+    panics_with("transform plan cap", || {
+        let _ = EvaluationDomain::<Gf64>::affine_coset(1 << 63, Elem::<Gf64>::ZERO);
+    });
 }

@@ -5,36 +5,22 @@
 //! Polynomial operations behavior and error boundaries.
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 #[cfg(feature = "fft")]
+use poly_ring::AlekhnovichError;
+#[cfg(feature = "fft")]
 use poly_ring::ZeroBivariatePolynomialError;
 use poly_ring::{
-    ResourceLimitError, RootError, SeriesError, ZeroConstantTermError, poly::BivariatePolynomial,
-    poly::Polynomial,
+    ResourceLimitError, RothRuckensteinError, SeriesError, ZeroConstantTermError,
+    poly::BivariatePolynomial, poly::Polynomial,
 };
 
 use crate::oracles;
 #[cfg(feature = "fft")]
 use oracles::naive_multiply;
 use oracles::{naive_evaluate, noise, noise_poly};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -411,7 +397,7 @@ fn roth_ruckenstein_limits_and_scratch_reuse() {
     assert_eq!(
         poly_ring::roots::roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(0, 64))
             .map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 1,
             limit: 0,
@@ -526,7 +512,7 @@ fn odd_characteristic_derivatives_match_binomial_sums() {
     // f = 1 + 2X + 3X² + 4X³ + 5X⁴: D^[2]f = 3 + 12X + 30X².
     let input = [m31(1), m31(2), m31(3), m31(4), m31(5)];
     let mut output = [m31(0); 3];
-    plan.apply_into(&input, &mut output).expect("apply");
+    plan.apply_into(&input, &mut output);
     assert_eq!(output, [m31(3), m31(12), m31(30)]);
     // A zero binomial factor writes an explicit zero row in batch mode.
     let batch_plan = DerivativePlan::<Mersenne31>::new(31, 33).expect("plan");
@@ -535,9 +521,7 @@ fn odd_characteristic_derivatives_match_binomial_sums() {
         <Mersenne31 as fgf::FieldBuffer>::encode(slot, m31(degree as u32 + 1));
     }
     let mut batch_out = vec![0_u8; 2 * 4];
-    batch_plan
-        .apply_batch_into(&packed, 33, 1, &mut batch_out)
-        .expect("batch");
+    batch_plan.apply_batch_into(&packed, 33, 1, &mut batch_out);
     // Output row 0 is C(31,31)·a_31 = a_31; row 1 is C(32,31)·a_32 = 32·a_32 mod p.
     assert_eq!(
         <Mersenne31 as fgf::FieldBuffer>::decode(&batch_out[..4]),
@@ -733,7 +717,7 @@ fn prepared_convolution_matches_naive_and_validates() {
             );
         }
         // Wrong left length names the buffer.
-        panics_with("prepared left operand rows", || {
+        panics_with("multiply_rows_into", || {
             let _ = multiply_rows_into::<F>(
                 &mut output,
                 &[0_u8; 3],
@@ -746,7 +730,7 @@ fn prepared_convolution_matches_naive_and_validates() {
             );
         });
         // Oversized operands exceed the prepared capacity.
-        panics_with("prepared left operand rows", || {
+        panics_with("multiply_rows_into", || {
             let _ = multiply_rows_into::<F>(
                 &mut output,
                 &pack::<F>(&left),
@@ -786,7 +770,7 @@ fn alekhnovich_accessors_rejections_and_agreement() {
     let mut scratch = AlekhnovichScratch::<Gf16>::new();
     assert_eq!(
         alekhnovich_roots(&[], 2, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial(
+        Err(AlekhnovichError::ZeroBivariatePolynomial(
             ZeroBivariatePolynomialError
         ))
     );

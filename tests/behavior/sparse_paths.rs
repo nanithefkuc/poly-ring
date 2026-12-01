@@ -7,29 +7,13 @@
 //! terms or an independent scalar sum.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, Field};
 use poly_ring::{
     poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex, poly::Polynomial,
     poly::SparsePolynomial, poly::Term,
 };
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)

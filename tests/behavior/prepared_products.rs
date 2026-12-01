@@ -5,28 +5,12 @@
 //! Prepared products behavior and error boundaries.
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{poly::ConvolutionScratch, poly::multiply_rows_into};
 
 use crate::oracles;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];

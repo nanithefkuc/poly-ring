@@ -31,40 +31,25 @@ impl<const N: usize> MultiIndex<N> {
         &self.0
     }
 
-    /// The componentwise sum.
-    ///
-    /// # Panics
-    ///
-    /// Panics when any component sum exceeds `usize`.
+    /// The componentwise sum, or `None` when any component sum exceeds
+    /// `usize`.
     #[must_use]
-    pub fn checked_add(&self, rhs: &Self) -> Self {
+    pub fn checked_add(&self, rhs: &Self) -> Option<Self> {
         let mut summed = [0_usize; N];
         for (index, (low, high)) in self.0.iter().zip(rhs.0.iter()).enumerate() {
-            summed[index] = low.checked_add(*high).unwrap_or_else(|| {
-                panic!(
-                    "MultiIndex::checked_add: multivariate exponent sum exceeds the address space"
-                )
-            });
+            summed[index] = low.checked_add(*high)?;
         }
-        Self(summed)
+        Some(Self(summed))
     }
 
     /// The sum of all exponents: the total degree of the monomial.
     ///
-    /// # Panics
-    ///
-    /// Panics when the sum exceeds `usize`.
+    /// The sum is computed in `u128`, so it is exact for every representable
+    /// exponent vector; `N` entries cannot exceed the `u128` range because
+    /// the array itself must fit in the address space.
     #[must_use]
-    pub fn total_degree(&self) -> usize {
-        let mut total = 0_usize;
-        for exponent in &self.0 {
-            total = total.checked_add(*exponent).unwrap_or_else(|| {
-                panic!(
-                    "MultiIndex::total_degree: multivariate total degree exceeds the address space"
-                )
-            });
-        }
-        total
+    pub fn total_degree(&self) -> u128 {
+        self.0.iter().map(|&exponent| exponent as u128).sum()
     }
 }
 
@@ -98,9 +83,11 @@ impl<const N: usize> MonomialOrder<N> {
     /// Rank `a` against `b`: [`Ordering::Greater`] means `a` is the larger
     /// monomial under this order.
     ///
-    /// # Panics
-    ///
-    /// Panics when a weighted degree or a total degree cannot be represented.
+    /// Total degrees are computed exactly in `u128`. A weighted dot product
+    /// that does not fit `u128` saturates at `u128::MAX` before the
+    /// reverse-exponent tie-break, so ranking never panics on representable
+    /// exponents; such a weight vector names a degree no polynomial can
+    /// carry.
     pub(crate) fn compare(&self, a: &MultiIndex<N>, b: &MultiIndex<N>) -> Ordering {
         match self {
             Self::Lex => a.exponents().cmp(b.exponents()),
@@ -112,8 +99,8 @@ impl<const N: usize> MonomialOrder<N> {
                     .then_with(|| a.exponents().cmp(b.exponents()))
             }
             Self::Weighted(weights) => {
-                let a_degree = weighted_degree(a, weights);
-                let b_degree = weighted_degree(b, weights);
+                let a_degree = weighted_degree(a, weights).unwrap_or(u128::MAX);
+                let b_degree = weighted_degree(b, weights).unwrap_or(u128::MAX);
                 a_degree
                     .cmp(&b_degree)
                     .then_with(|| a.exponents().iter().rev().cmp(b.exponents().iter().rev()))
@@ -122,18 +109,16 @@ impl<const N: usize> MonomialOrder<N> {
     }
 }
 
-/// The checked dot product `weights · exponents`.
-fn weighted_degree<const N: usize>(exponents: &MultiIndex<N>, weights: &[usize; N]) -> usize {
-    let mut total = 0_usize;
+/// The dot product `weights · exponents`, or `None` when it exceeds `u128`.
+fn weighted_degree<const N: usize>(
+    exponents: &MultiIndex<N>,
+    weights: &[usize; N],
+) -> Option<u128> {
+    let mut total = 0_u128;
     for (weight, exponent) in weights.iter().zip(exponents.exponents()) {
-        total = weight
-            .checked_mul(*exponent)
-            .and_then(|product| total.checked_add(product))
-            .unwrap_or_else(|| {
-                panic!("MonomialOrder::compare: weighted monomial degree exceeds the address space")
-            });
+        total = total.checked_add((*weight as u128).checked_mul(*exponent as u128)?)?;
     }
-    total
+    Some(total)
 }
 
 /// Embed the integer `n` into the field by double-and-add over `ONE`.

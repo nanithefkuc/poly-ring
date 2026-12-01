@@ -9,26 +9,10 @@
 //! every failing call leaves the caller's output untouched.
 
 use crate::fields::{Gf8B, Goldilocks, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::{CoefficientCapacityError, jet::JetPlan};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
+use poly_ring::jet::JetPlan;
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -54,8 +38,8 @@ fn scalar_output_length_is_checked_first() {
     let mut scratch = plan.scratch(1).expect("scratch");
     let coefficients = [Elem::<Gf8B>::from_raw(1); 4];
     let mut output = [Elem::<Gf8B>::from_raw(9); 2];
-    panics_with("", || {
-        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut output);
+    panics_with("JetPlan::validate_batch: output", || {
+        plan.evaluate_into(&coefficients, &mut scratch, &mut output);
     });
     assert_eq!(output, [Elem::<Gf8B>::from_raw(9); 2]);
 }
@@ -65,13 +49,17 @@ fn scalar_output_length_is_checked_first() {
 #[test]
 fn scalar_staging_rejects_an_oversized_input() {
     let plan = make_plan(1, 3, 8);
-    let narrow = make_plan(2, 3, 2);
+    let narrow = make_plan(1, 3, 2);
     let mut scratch = narrow.scratch(1).expect("scratch");
     let coefficients = [Elem::<Gf8B>::from_raw(1); 4];
     let mut output = [Elem::<Gf8B>::from_raw(0); 3];
-    panics_with("", || {
-        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut output);
+    panics_with("scalar-input staging", || {
+        plan.evaluate_into(&coefficients, &mut scratch, &mut output);
     });
+    // The rejected call left the scratch reusable for an in-capacity input.
+    let mut valid = [b(9); 3];
+    narrow.evaluate_into(&[b(1), b(1)], &mut scratch, &mut valid);
+    assert_eq!(valid, [b(0), b(1), b(0)]);
 }
 
 /// A scratch multiplicity mismatch fails the whole scalar call without
@@ -83,8 +71,8 @@ fn scalar_call_writes_nothing_on_a_scratch_mismatch() {
     let mut scratch = other.scratch(1).expect("scratch");
     let coefficients = [Elem::<Gf8B>::from_raw(1); 2];
     let mut output = [Elem::<Gf8B>::from_raw(7); 3];
-    panics_with("", || {
-        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut output);
+    panics_with("scratch multiplicity", || {
+        plan.evaluate_into(&coefficients, &mut scratch, &mut output);
     });
     assert_eq!(output, [Elem::<Gf8B>::from_raw(7); 3]);
 }
@@ -98,29 +86,24 @@ fn batch_validation_names_each_violation() {
     let input = [0_u8; 4];
     let mut output = [0_u8; 3];
 
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&input, 4, 2, &mut scratch, &mut output);
+    panics_with("lane capacity", || {
+        plan.evaluate_batch_into(&input, 4, 2, &mut scratch, &mut output);
     });
 
     // Sixteen rows exceed the prepared capacity of eight.
     let big = [0_u8; 16];
-    assert_eq!(
-        plan.evaluate_batch_into(&big, 16, 1, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(CoefficientCapacityError {
-            maximum: 8,
-            actual: 16
-        })
-    );
+    panics_with("coefficients need", || {
+        plan.evaluate_batch_into(&big, 16, 1, &mut scratch, &mut output);
+    });
 
     // Three bytes cannot hold four one-lane rows.
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&[0_u8; 3], 4, 1, &mut scratch, &mut output);
+    panics_with("JetPlan::validate_batch: coefficients", || {
+        plan.evaluate_batch_into(&[0_u8; 3], 4, 1, &mut scratch, &mut output);
     });
 
     // Two output bytes cannot hold three one-lane rows.
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&input, 4, 1, &mut scratch, &mut output[..2]);
+    panics_with("JetPlan::validate_batch: output", || {
+        plan.evaluate_batch_into(&input, 4, 1, &mut scratch, &mut output[..2]);
     });
     assert_eq!(output, [0_u8; 3]);
 }
@@ -130,8 +113,7 @@ fn batch_validation_names_each_violation() {
 fn empty_batch_geometry_succeeds() {
     let plan = make_plan(1, 3, 8);
     let mut scratch = plan.scratch(1).expect("scratch");
-    plan.evaluate_batch_into(&[], 0, 0, &mut scratch, &mut [])
-        .expect("empty geometry");
+    plan.evaluate_batch_into(&[], 0, 0, &mut scratch, &mut []);
 }
 
 /// Equal multiplicity and capacity do not make a scratch reusable: a
@@ -147,15 +129,15 @@ fn cross_plan_scratch_is_rejected_by_layout() {
     // reserved: caught at the slot check.
     let wide = [0_u8; 16];
     let mut output = [0_u8; 3];
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&wide, 16, 1, &mut scratch, &mut output);
+    panics_with("scratch recursion slots", || {
+        plan.evaluate_batch_into(&wide, 16, 1, &mut scratch, &mut output);
     });
 
     // Four rows need six recursion levels while the scratch holds three:
     // caught at the slot check, output untouched.
     let narrow = [0_u8; 4];
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&narrow, 4, 1, &mut scratch, &mut output);
+    panics_with("scratch recursion slots", || {
+        plan.evaluate_batch_into(&narrow, 4, 1, &mut scratch, &mut output);
     });
     assert_eq!(output, [0_u8; 3]);
 }
@@ -168,21 +150,20 @@ fn batch_scratch_multiplicity_mismatch_is_caught_first() {
     let mut scratch = other.scratch(1).expect("scratch");
     let input = [0_u8; 2];
     let mut output = [0_u8; 3];
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&input, 2, 1, &mut scratch, &mut output);
+    panics_with("scratch multiplicity", || {
+        plan.evaluate_batch_into(&input, 2, 1, &mut scratch, &mut output);
     });
 }
 
-/// An unrepresentable staging size is an allocation failure, never a
-/// wrapped buffer: the scalar staging for `2^63` coefficients cannot
-/// exist on a 64-bit host.
+/// An unrepresentable staging size is a geometry panic in every feature
+/// configuration: the scalar staging for `2^63` coefficients cannot exist
+/// on a 64-bit host.
 #[test]
-fn unrepresentable_staging_is_an_allocation_failure() {
+fn unrepresentable_staging_panics() {
     let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::from_raw(1), 3, 1 << 63).expect("plan");
-    assert_eq!(
-        plan.scratch(1).map(|_| ()).map_err(|error| error.context),
-        Err("jet scalar input")
-    );
+    panics_with("jet scalar input", || {
+        let _ = plan.scratch(1);
+    });
 }
 
 /// The zero-point truncation copies the low coefficients, so an aliased raw
@@ -205,10 +186,8 @@ fn zero_point_translation_canonicalizes_alias_lanes() {
     }
     let mut raw_output = vec![0_u8; 2 * Mersenne31::BYTES];
     let mut clean_output = vec![0_u8; 2 * Mersenne31::BYTES];
-    plan.evaluate_batch_into(&raw, 2, 1, &mut scratch, &mut raw_output)
-        .expect("raw");
-    plan.evaluate_batch_into(&clean, 2, 1, &mut scratch, &mut clean_output)
-        .expect("clean");
+    plan.evaluate_batch_into(&raw, 2, 1, &mut scratch, &mut raw_output);
+    plan.evaluate_batch_into(&clean, 2, 1, &mut scratch, &mut clean_output);
     assert_eq!(raw_output, clean_output);
 
     let plan = JetPlan::<Goldilocks>::new(Elem::<Goldilocks>::ZERO, 2, 8).expect("plan");
@@ -223,10 +202,8 @@ fn zero_point_translation_canonicalizes_alias_lanes() {
     }
     let mut raw_output = vec![0_u8; 2 * Goldilocks::BYTES];
     let mut clean_output = vec![0_u8; 2 * Goldilocks::BYTES];
-    plan.evaluate_batch_into(&raw, 2, 1, &mut scratch, &mut raw_output)
-        .expect("raw");
-    plan.evaluate_batch_into(&clean, 2, 1, &mut scratch, &mut clean_output)
-        .expect("clean");
+    plan.evaluate_batch_into(&raw, 2, 1, &mut scratch, &mut raw_output);
+    plan.evaluate_batch_into(&clean, 2, 1, &mut scratch, &mut clean_output);
     assert_eq!(raw_output, clean_output);
 }
 
@@ -240,8 +217,7 @@ fn zero_point_binary_jet_needs_no_staging_buffer() {
     let narrow = JetPlan::<Gf8B>::new(Elem::<Gf8B>::ZERO, 2, 1).expect("narrow");
     let mut scratch = narrow.scratch(1).expect("scratch");
     let mut output = [0_u8; 2];
-    plan.evaluate_batch_into(&[7, 9], 2, 1, &mut scratch, &mut output)
-        .expect("zero-point truncation");
+    plan.evaluate_batch_into(&[7, 9], 2, 1, &mut scratch, &mut output);
     assert_eq!(output, [7, 9]);
 }
 
@@ -253,8 +229,7 @@ fn batch_lanes_agree_with_the_scalar_translation() {
     let coefficients = [b(1), b(0), b(1)];
     let mut scalar = [b(0); 3];
     let mut scratch = plan.scratch(2).expect("scratch");
-    plan.evaluate_into(&coefficients, &mut scratch, &mut scalar)
-        .expect("scalar");
+    plan.evaluate_into(&coefficients, &mut scratch, &mut scalar);
     assert_eq!(scalar, [b(0), b(0), b(1)]);
 
     // Two lanes: lane 0 holds f, lane 1 holds 1 + X + X². At a = 1 the
@@ -267,8 +242,7 @@ fn batch_lanes_agree_with_the_scalar_translation() {
         }
     }
     let mut output = [0_u8; 6];
-    plan.evaluate_batch_into(&packed, 3, 2, &mut scratch, &mut output)
-        .expect("batch");
+    plan.evaluate_batch_into(&packed, 3, 2, &mut scratch, &mut output);
     let expected = [[0_u8, 0, 1], [1, 1, 1]];
     for (degree, slot) in output.as_chunks::<2>().0.iter().enumerate() {
         for (lane, row) in expected.iter().enumerate() {

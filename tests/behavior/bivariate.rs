@@ -5,29 +5,13 @@
 //! a prime field, so a copied binary parity shortcut cannot survive here.
 
 use crate::fields::{Gf8B, Gf12, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{poly::BivariatePolynomial, poly::Polynomial, poly::WeightedTerm, poly::binomial};
 
 #[cfg(feature = "fft")]
 use poly_ring::poly::PolynomialProductScratch;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -184,13 +168,17 @@ fn weighted_order_and_geometry_hold() {
         })
     );
 
-    // A weighted degree that cannot be represented is an error, never a
-    // wrapped value: a row above Y^0 scales by the huge weight.
+    // A huge weight is exact in `u128`, never a wrapped value.
     let huge = rows::<Mersenne31>(&[&[], &[], &[m31(1)]]);
     let overflow = (usize::MAX / 2) + 2;
-    panics_with("", || {
-        let _ = huge.weighted_leading_term(overflow);
-    });
+    assert_eq!(
+        huge.weighted_leading_term(overflow),
+        Some(WeightedTerm {
+            x_degree: 0,
+            y_degree: 2,
+            weighted_degree: 2 * overflow as u128,
+        })
+    );
 
     // Setting the top row to zero re-normalizes; the zero polynomial has
     // no rows.
@@ -283,7 +271,7 @@ fn packed_row_ingress_holds_its_contract() {
     let mut intact = rows::<Mersenne31>(&[&[m31(1)]]);
     let partial = vec![0_u8; element - 1];
     let before = intact.clone();
-    panics_with("", || {
+    panics_with("assign_y_coefficients_packed", || {
         let _ = intact.assign_y_coefficients_packed([&partial[..]].into_iter());
     });
     assert_eq!(intact, before);

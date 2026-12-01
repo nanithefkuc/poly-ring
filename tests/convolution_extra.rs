@@ -17,26 +17,10 @@ use fgf::{Elem, FieldElem};
 use fields::Gf8B;
 #[cfg(feature = "fft")]
 use fields::{Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::{AllocationError, poly::ConvolutionScratch, poly::multiply_rows_into};
+use poly_ring::{poly::ConvolutionScratch, poly::multiply_rows_into};
 
 mod oracles;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
+use oracles::panics_with;
 
 fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
@@ -93,7 +77,7 @@ fn product_row_overflow_is_a_checked_failure() {
     // `usize::MAX` the lane product `count * batch` overflows, naming the
     // left-operand-rows context; a buffer can never match it, so the
     // length check reports expected `usize::MAX` vs actual 0.
-    panics_with("prepared left operand rows", || {
+    panics_with("multiply_rows_into: left operand", || {
         let _ = multiply_rows_into::<Gf8B>(&mut [], &[], 1, &[], 1, usize::MAX, 1, &mut scratch);
     });
     // Scratch still multiplies exactly afterwards (fresh caps).
@@ -121,14 +105,9 @@ fn product_row_overflow_is_a_checked_failure() {
 /// context with the byte count.
 #[test]
 fn scratch_construction_reports_lane_geometry_overflow() {
-    assert_eq!(
-        ConvolutionScratch::<Gf8B>::new(usize::MAX, 1, 1).map(|_| ()),
-        Err(AllocationError {
-            context: "prepared operand lanes",
-            elements: usize::MAX,
-            element_size: 1,
-        })
-    );
+    panics_with("prepared operand lanes", || {
+        let _ = ConvolutionScratch::<Gf8B>::new(usize::MAX, 1, 1);
+    });
 }
 
 /// Lane-buffer growth reports its reservation failure with the lane context;
@@ -193,7 +172,7 @@ fn transform_work_sizing_overflow_stays_exact_afterwards() {
     // Without `internals` there is no forced route; the `Auto` path with
     // an oversized batch fails at the operand-row validation with the
     // left-operand context (expected bytes overflow vs actual).
-    panics_with("prepared left operand rows", || {
+    panics_with("multiply_rows_into: left operand", || {
         let _ = multiply_rows_into::<Goldilocks>(
             &mut [],
             &pack::<Goldilocks>(&left),
@@ -289,7 +268,7 @@ fn undersized_cached_transform_buffers_are_an_error() {
     let huge_batch = usize::MAX / Goldilocks::BYTES;
     // Without `internals` the forced route is unavailable; drive the same
     // overflow through the `Auto` path, which fails at operand validation.
-    panics_with("prepared left operand rows", || {
+    panics_with("multiply_rows_into: left operand", || {
         let _ = multiply_rows_into::<Goldilocks>(
             &mut [],
             &pack::<Goldilocks>(&left),

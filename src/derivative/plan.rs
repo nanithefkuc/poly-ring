@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use fgf::ops::{self, Coeff};
 use fgf::{Elem, FieldElem};
 
-use crate::error::{AllocationError, CoefficientCapacityError};
+use crate::error::AllocationError;
 use crate::fields::characteristic;
 use crate::poly::monomial::embed_integer;
 use crate::poly::{PolynomialField, binomial_odd};
@@ -81,50 +81,36 @@ impl<F: PolynomialField> DerivativePlan<F> {
     /// The output coefficient count for an input of `input_coefficients`
     /// coefficients.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// Returns [`CoefficientCapacityError`] when the input exceeds the
-    /// prepared bound — the output length is a capacity fact, not a pure
-    /// function.
-    pub fn output_coefficients(
-        &self,
-        input_coefficients: usize,
-    ) -> Result<usize, CoefficientCapacityError> {
-        if input_coefficients > self.max_coefficients {
-            return Err(CoefficientCapacityError {
-                maximum: self.max_coefficients,
-                actual: input_coefficients,
-            });
-        }
-        Ok(input_coefficients.saturating_sub(self.order))
+    /// Panics when the input exceeds the prepared bound — the caller knows
+    /// both the input length and the plan capacity.
+    #[must_use]
+    pub fn output_coefficients(&self, input_coefficients: usize) -> usize {
+        assert!(
+            input_coefficients <= self.max_coefficients,
+            "DerivativePlan::output_coefficients: input coefficients need {input_coefficients}, the plan holds {}",
+            self.max_coefficients
+        );
+        input_coefficients.saturating_sub(self.order)
     }
 
     /// Apply the derivative to scalar coefficients, low degree first.
     ///
-    /// # Errors
-    ///
-    /// Returns [`CoefficientCapacityError`] when the input exceeds the
-    /// prepared bound.
-    ///
     /// # Panics
     ///
-    /// Panics when `output` does not hold exactly
+    /// Panics when the input exceeds the prepared bound, or when `output`
+    /// does not hold exactly
     /// [`Self::output_coefficients`](DerivativePlan::output_coefficients)
     /// elements; `output` is untouched.
-    pub fn apply_into(
-        &self,
-        coefficients: &[Elem<F>],
-        output: &mut [Elem<F>],
-    ) -> Result<(), CoefficientCapacityError> {
+    pub fn apply_into(&self, coefficients: &[Elem<F>], output: &mut [Elem<F>]) {
         let count = coefficients.len();
-        if count > self.max_coefficients {
-            return Err(CoefficientCapacityError {
-                maximum: self.max_coefficients,
-                actual: count,
-            });
-        }
-        let output_count = self.output_coefficients(count)?;
-        crate::geometry::require_len("DerivativePlan::apply_into", output_count, output.len());
+        let output_count = self.output_coefficients(count);
+        crate::geometry::require_len(
+            "DerivativePlan::apply_into: output",
+            output_count,
+            output.len(),
+        );
         if characteristic::<F>() == 2 {
             for (output_degree, destination) in output.iter_mut().enumerate() {
                 let source = output_degree + self.order;
@@ -140,7 +126,6 @@ impl<F: PolynomialField> DerivativePlan<F> {
                     coefficients[output_degree + self.order].mul(factor.value());
             }
         }
-        Ok(())
     }
 
     /// Apply the derivative to coefficient-major batched lane rows.
@@ -149,53 +134,44 @@ impl<F: PolynomialField> DerivativePlan<F> {
     /// output receives `Self::output_coefficients` rows in the same layout.
     /// Batch zero with empty buffers is a valid empty geometry.
     ///
-    /// # Errors
-    ///
-    /// Returns the same errors as [`DerivativePlan::apply_into`].
-    ///
     /// # Panics
     ///
-    /// Panics for a mis-sized input or output buffer or an unrepresentable
-    /// byte length; nothing is mutated.
+    /// Panics when the input exceeds the prepared bound, for a mis-sized
+    /// input or output buffer, or for an unrepresentable byte length;
+    /// nothing is mutated.
     pub fn apply_batch_into(
         &self,
         coefficients: &[u8],
         coefficient_count: usize,
         batch: usize,
         output: &mut [u8],
-    ) -> Result<(), CoefficientCapacityError> {
+    ) {
         let input_bytes = checked_len(
-            "DerivativePlan::apply_batch_into derivative input bytes",
+            "DerivativePlan::apply_batch_into: input bytes",
             checked_len(
-                "DerivativePlan::apply_batch_into derivative input bytes",
+                "DerivativePlan::apply_batch_into: input bytes",
                 coefficient_count,
                 batch,
             ),
             F::BYTES,
         );
-        crate::geometry::require_len(
-            "DerivativePlan::apply_batch_into derivative coefficients",
+        crate::geometry::require_bytes(
+            "DerivativePlan::apply_batch_into: coefficients",
             input_bytes,
             coefficients.len(),
         );
-        if coefficient_count > self.max_coefficients {
-            return Err(CoefficientCapacityError {
-                maximum: self.max_coefficients,
-                actual: coefficient_count,
-            });
-        }
-        let output_count = self.output_coefficients(coefficient_count)?;
+        let output_count = self.output_coefficients(coefficient_count);
         let output_bytes = checked_len(
-            "DerivativePlan::apply_batch_into derivative output bytes",
+            "DerivativePlan::apply_batch_into: output bytes",
             checked_len(
-                "DerivativePlan::apply_batch_into derivative output bytes",
+                "DerivativePlan::apply_batch_into: output bytes",
                 output_count,
                 batch,
             ),
             F::BYTES,
         );
-        crate::geometry::require_len(
-            "DerivativePlan::apply_batch_into derivative output",
+        crate::geometry::require_bytes(
+            "DerivativePlan::apply_batch_into: output",
             output_bytes,
             output.len(),
         );
@@ -225,7 +201,6 @@ impl<F: PolynomialField> DerivativePlan<F> {
                 ops::mul_assign_with::<F>(output_row, factor);
             }
         }
-        Ok(())
     }
 
     /// The factor `C(j + order, order)` for every output position `j`, as
@@ -235,6 +210,7 @@ impl<F: PolynomialField> DerivativePlan<F> {
         max_coefficients: usize,
     ) -> Result<Vec<Coeff<F>>, AllocationError> {
         let count = max_coefficients.saturating_sub(order);
+        crate::geometry::checked_capacity::<Coeff<F>>("derivative factor table", count);
         let mut factors = Vec::new();
         factors
             .try_reserve_exact(count)

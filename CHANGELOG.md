@@ -46,27 +46,43 @@ All notable changes to this project are documented in this file.
   representable-size checks panic before writing; allocation refusal is
   `AllocationError`; data-dependent outcomes keep values.
 
-  | Old variant | New type or behaviour |
+  | Old variant | New type or behavior |
   | --- | --- |
   | `ConfigError::AllocationFailed` | `AllocationError` |
   | `ConfigError::GeometryOverflow`, `BufferLength`, `ScratchTooSmall`, `ZeroParameter` | panic |
+  | `PolynomialError::Config` | panic |
   | `PolynomialError::DivisionByZero`, `NonExactDivision` | `DivisionError::{DivisionByZero, NonExactDivision}` |
   | `PolynomialError::ConstantModulus` | `ModulusError::ConstantModulus` |
   | `PolynomialError::NotInvertibleModulo` | `InverseError::NotInvertible` |
   | `PolynomialError::ZeroConstantTerm` | `SeriesError::ZeroConstantTerm` |
-  | `FactorizationError::{ZeroPolynomial, ZeroFactorDegree, NotSquareFree, NotEqualDegree, Invariant}` | the same variant wrapping `ZeroPolynomialError`, `ZeroFactorDegreeError`, `NotSquareFreeError`, `NotEqualDegreeError`, `FactorizationInvariantError`; `Polynomial` becomes `Allocation` |
-  | `ProductError::{Config(allocation), Plan}` | `ProductError::{Allocation, PlanCapacity}` |
-  | `RootError::{Polynomial(allocation), Product(allocation), ZeroBivariatePolynomial, NotLinearized, ResourceLimitExceeded, FactorizationInvariant}` | `RootError::{Allocation, ZeroBivariatePolynomial, NotLinearized, ResourceLimit, Invariant}` |
-  | `DomainError::{Config(allocation), DuplicatePoint, NotSubspace, TransformPlan, Config(FieldCapacityExceeded)}` | `ArbitraryDomainError::{Allocation, DuplicatePoint, FieldCapacity}` and `SubspaceDomainError::{Allocation, NotSubspace, PlanCapacity, FieldCapacity}` |
+  | `FactorizationError::{ZeroPolynomial, ZeroFactorDegree, NotSquareFree, NotEqualDegree, Invariant}` | `SquareFreeFactorizationError::{ZeroPolynomial, Allocation}`, `DistinctDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, Allocation}`, `EqualDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, NotEqualDegree, Allocation}`, and `FactorizationError::{ZeroPolynomial, Allocation}`; a zero factor degree panics and internal identities are assertions |
+  | `ProductError::{Config(allocation), Polynomial, Transform, Ntt, Plan}` | `ProductError::{Allocation, PlanCapacity}`; only a forced transform route reports the plan cap |
+  | `RootError::{Polynomial(allocation), Product(allocation), Factorization, ZeroBivariatePolynomial, NotLinearized, ResourceLimitExceeded, Invariant}` | `RothRuckensteinError` and `AlekhnovichError` for lifting, `LinearizedRootError` for the linearized solver, and `AllocationError` for Chien and base-field roots |
+  | `DomainError::{Config(allocation), DuplicatePoint, NotSubspace, TransformPlan, Config(FieldCapacityExceeded)}` | `ArbitraryDomainError::{Allocation, DuplicatePoint}` and `SubspaceDomainError::{Allocation, DependentBasis}`; a non-power-of-two size, short basis, field capacity, and transform plan cap panic |
   | `DomainError::LengthMismatch`, `EvalError` | panic for lengths; evaluation paths return `AllocationError` |
   | `HermiteError::{Config, Polynomial, Hasse, LengthMismatch, DuplicatePoint}` | `HermiteError::{Allocation, DuplicatePoint}`; lengths panic |
-  | `HasseError::{GeometryOverflow, LengthMismatch, ScratchMismatch, BatchCapacityExceeded, AllocationFailed}` | panic, except allocation → `AllocationError` |
+  | `HasseError::{GeometryOverflow, LengthMismatch, ScratchMismatch, BatchCapacityExceeded, AllocationFailed, CoefficientCapacityExceeded, Polynomial, Product}` | panic, except allocation → `AllocationError` |
 
-  Migration: match the specific struct or family variant, treat length,
-  geometry, scratch, and capacity mismatches as panics, and replace
-  `?`/`unwrap` on the removed conversion arms with direct propagation of
-  `AllocationError` or `CoefficientCapacityError`.
+  Migration: match the specific struct or operation-family variant, treat
+  length, geometry, scratch, and caller-knowable capacity mismatches as
+  panics, and replace `?`/`unwrap` on the removed conversion arms with
+  direct propagation of `AllocationError`.
   [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
+- **Breaking:** Capacity checks moved from values to panics and the
+  degree/error signatures changed:
+  `RemainderTree::remainders_into`, `JetPlan::evaluate_into`,
+  `JetPlan::evaluate_batch_into`, `DerivativePlan::apply_into`,
+  `DerivativePlan::apply_batch_into`, `DerivativePlan::output_coefficients`,
+  and `MultiplicityPlan::evaluate_into` / `evaluate_batch_into` no longer
+  return a capacity error; remove the `?`/`unwrap` that handled it.
+  `RemainderTree::new` returns `DivisionError`.
+  `MultiIndex::checked_add` returns `Option<Self>`;
+  `MultiIndex::total_degree`, `BivariatePolynomial::weighted_degree`, and
+  `WeightedTerm::weighted_degree` return `u128`; `leading_term` no longer
+  panics on a saturated weighted degree.
+  `HasseError` is removed; `MultiplicityError`, `CoefficientCapacityError`,
+  `ZeroFactorDegreeError`, `FieldCapacityError`, `NotSubspaceError`, and the
+  invariant errors are removed. [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
 - **Breaking:** The crate pins `fgf =4.1.0` and `butterfly-fft =2.0.0`, and
   the crate version moves to 2.0.0 because `fgf` field types are part of the
   public API. Migration: pin `fgf =4.1.0`, `butterfly-fft =2.0.0`, and

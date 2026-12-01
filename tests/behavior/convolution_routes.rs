@@ -9,28 +9,12 @@
 use crate::fields::{Gf8B, Gf8D, Gf16};
 #[cfg(feature = "fft")]
 use crate::fields::{Goldilocks, Mersenne31, QuadMersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{poly::ConvolutionScratch, poly::Polynomial};
 
 use crate::oracles::{naive_multiply, noise, noise_poly};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 #[cfg(feature = "fft")]
 #[test]
@@ -287,7 +271,7 @@ fn short_output_reports_buffer_length() {
             .expect("scratch");
     let full = left.coefficient_count() + right.coefficient_count() - 1;
     let mut output = vec![0_u8; full * batch * Gf8B::BYTES - 1];
-    panics_with("prepared output rows", || {
+    panics_with("multiply_rows_into: output", || {
         let _ = poly_ring::poly::multiply_rows_into(
             &mut output,
             &rows(&left, left.coefficient_count(), batch),

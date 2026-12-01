@@ -5,26 +5,10 @@
 //! at and above the characteristic, over binary and prime fields.
 
 use crate::fields::{Gf8B, Goldilocks, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldElem as _;
 use poly_ring::{derivative::DerivativePlan, eval::MultiplicityPlan, jet::JetPlan};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn m31(n: u64) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(n as u32)
@@ -44,7 +28,7 @@ fn binary_fixture_matches_the_taylor_definition() {
     let mut scratch = plan.scratch(1).expect("scratch");
     let mut output = [Elem::<Gf8B>::ZERO; 7];
     plan.evaluate_into(&f, &mut scratch, &mut output)
-        .expect("evaluate");
+        .expect("multiplicity");
     assert_eq!(
         output,
         [
@@ -69,7 +53,7 @@ fn prime_fixture_matches_the_taylor_definition() {
     let mut scratch = plan.scratch(1).expect("scratch");
     let mut output = [m31(0); 6];
     plan.evaluate_into(&f_m31, &mut scratch, &mut output)
-        .expect("evaluate");
+        .expect("multiplicity");
     assert_eq!(output, [m31(1), m31(2), m31(49), m31(62), m31(27), m31(4)]);
 
     let f_goldi = [goldi(1), goldi(2), goldi(3), goldi(4)];
@@ -78,7 +62,7 @@ fn prime_fixture_matches_the_taylor_definition() {
     let mut scratch = plan.scratch(1).expect("scratch");
     let mut output = [goldi(0); 6];
     plan.evaluate_into(&f_goldi, &mut scratch, &mut output)
-        .expect("evaluate");
+        .expect("multiplicity");
     assert_eq!(
         output,
         [
@@ -100,13 +84,13 @@ fn order_two_derivative_is_three_twelve_not_six_twentyfour() {
     let plan = DerivativePlan::<Mersenne31>::new(2, 8).expect("plan");
     let f = [m31(1), m31(2), m31(3), m31(4)];
     let mut output = [m31(0); 2];
-    plan.apply_into(&f, &mut output).expect("apply");
+    plan.apply_into(&f, &mut output);
     assert_eq!(output, [m31(3), m31(12)]);
 
     let plan = DerivativePlan::<Goldilocks>::new(2, 8).expect("plan");
     let f = [goldi(1), goldi(2), goldi(3), goldi(4)];
     let mut output = [goldi(0); 2];
-    plan.apply_into(&f, &mut output).expect("apply");
+    plan.apply_into(&f, &mut output);
     assert_eq!(output, [goldi(3), goldi(12)]);
 
     // The batch form agrees row for row.
@@ -120,8 +104,7 @@ fn order_two_derivative_is_three_twelve_not_six_twentyfour() {
         }
     }
     let mut batch_output = [0_u8; 2 * 3 * 4];
-    plan.apply_batch_into(&packed, 4, 3, &mut batch_output)
-        .expect("batch apply");
+    plan.apply_batch_into(&packed, 4, 3, &mut batch_output);
     for lane in 0..3 {
         let mut scalar = [m31(0); 4];
         for (degree, slot) in scalar.iter_mut().enumerate() {
@@ -129,7 +112,7 @@ fn order_two_derivative_is_three_twelve_not_six_twentyfour() {
             *slot = <Mersenne31 as fgf::FieldBuffer>::decode(&packed[offset..offset + 4]);
         }
         let mut scalar_output = [m31(0); 2];
-        plan.apply_into(&scalar, &mut scalar_output).expect("apply");
+        plan.apply_into(&scalar, &mut scalar_output);
         for (degree, expected) in scalar_output.iter().enumerate() {
             let offset = (degree * 3 + lane) * 4;
             assert_eq!(
@@ -155,8 +138,7 @@ fn small_characteristic_orders_survive_the_binomial() {
         Elem::<Gf8B>::ONE,
     ];
     let mut output = [Elem::<Gf8B>::ZERO; 5];
-    plan.evaluate_into(&f, &mut scratch, &mut output)
-        .expect("jet");
+    plan.evaluate_into(&f, &mut scratch, &mut output);
     assert_eq!(
         output,
         [
@@ -194,8 +176,7 @@ fn truncated_translation_matches_the_oracle_across_the_recursion() {
                 let plan = JetPlan::<F>::new(point, multiplicity, count + 7).expect("plan");
                 let mut scratch = plan.scratch(1).expect("scratch");
                 let mut output = vec![Elem::<F>::ZERO; multiplicity];
-                plan.evaluate_into(&coefficients, &mut scratch, &mut output)
-                    .expect("jet");
+                plan.evaluate_into(&coefficients, &mut scratch, &mut output);
                 let mut oracle = vec![Elem::<F>::ZERO; multiplicity];
                 horner_scalar(&coefficients, point, multiplicity, &mut oracle);
                 assert_eq!(output, oracle, "count={count} s={multiplicity}");
@@ -232,12 +213,11 @@ fn degenerate_jet_inputs_hold_their_contracts() {
         let plan = JetPlan::<Gf8B>::new(point, 4, 8).expect("plan");
         let mut scratch = plan.scratch(1).expect("scratch");
         let mut output = [Elem::<Gf8B>::ONE; 4];
-        plan.evaluate_into(&[], &mut scratch, &mut output)
-            .expect("jet");
+        plan.evaluate_into(&[], &mut scratch, &mut output);
         assert!(output.iter().all(|value| value.is_zero()));
     }
     // An oversized multiplicity is a geometry error, not a panic.
-    panics_with("", || {
+    panics_with("jet translation power rows", || {
         let _ = JetPlan::<Goldilocks>::new(goldi(1), usize::MAX / 8 + 1, 2);
     });
 }

@@ -8,7 +8,7 @@ use fgf::Elem;
 use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
 use poly_ring::{
-    ResourceLimitError, RootError, poly::Polynomial, roots::AlekhnovichLimits,
+    AlekhnovichError, ResourceLimitError, poly::Polynomial, roots::AlekhnovichLimits,
     roots::AlekhnovichScratch, roots::RothRuckensteinLimits, roots::alekhnovich_roots,
     roots::alekhnovich_roots_into, roots::roth_ruckenstein_roots,
 };
@@ -99,7 +99,7 @@ fn tiny_work_budget_names_resource_and_counts() {
             &mut scratch,
         )
         .map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich work items",
             required: 1,
             limit: 0,
@@ -123,7 +123,7 @@ fn tiny_coefficient_budget_fails_up_front() {
             &mut scratch,
         )
         .map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich coefficients",
             required: 14,
             limit: 1,
@@ -166,7 +166,7 @@ fn zero_output_budget_fails_materialization() {
             &mut scratch,
         )
         .map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich output roots",
             required: 1,
             limit: 0,
@@ -189,7 +189,7 @@ fn zero_family_budget_fails_the_first_insert() {
             &mut scratch,
         )
         .map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich intermediate families",
             required: 1,
             limit: 0,

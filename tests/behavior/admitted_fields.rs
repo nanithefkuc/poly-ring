@@ -19,6 +19,7 @@ use crate::fields::{
     QuadMersenne31,
 };
 use crate::oracles;
+use crate::oracles::panics_with;
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::{
     derivative::DerivativePlan, eval::HermitePlan, eval::MultiplicityPlan, jet::JetPlan,
@@ -34,23 +35,6 @@ use poly_ring::{
 
 /// Whether this build has transform routes at all.
 const FFT: bool = cfg!(feature = "fft");
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 /// Lanes in every packed-row case.
 const LANES: usize = 2;
@@ -383,15 +367,13 @@ fn check_hasse_plans<F: PolynomialField>() {
     let plan = JetPlan::<F>::new(points[2], 4, 6).expect("jet plan");
     let mut scratch = plan.scratch(1).expect("jet scratch");
     let mut jet = vec![Elem::<F>::ZERO; plan.multiplicity()];
-    plan.evaluate_into(&coefficients, &mut scratch, &mut jet)
-        .expect("jet");
+    plan.evaluate_into(&coefficients, &mut scratch, &mut jet);
     assert_eq!(jet, oracles::naive_hasse_jet(&coefficients, points[2], 4));
 
     // The fixed order-two Hasse derivative.
     let plan = DerivativePlan::<F>::new(2, 6).expect("derivative plan");
-    let mut derivative = vec![Elem::<F>::ZERO; plan.output_coefficients(6).expect("output")];
-    plan.apply_into(&coefficients, &mut derivative)
-        .expect("derivative");
+    let mut derivative = vec![Elem::<F>::ZERO; plan.output_coefficients(6)];
+    plan.apply_into(&coefficients, &mut derivative);
     assert_eq!(
         derivative,
         oracles::naive_hasse_derivative(&coefficients, 2)

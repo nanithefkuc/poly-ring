@@ -12,9 +12,11 @@
 //! production path.
 
 mod fields;
+mod oracles;
 use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use oracles::panics_with;
 use poly_ring::{
     derivative::DerivativePlan, eval::HermitePlan, eval::MultiplicityPlan, eval::MultipointScratch,
     eval::RemainderTree, eval::evaluate_multipoint, eval::evaluate_multipoint_into,
@@ -22,23 +24,6 @@ use poly_ring::{
     poly::Polynomial, poly::PolynomialField, poly::SparsePolynomial, poly::Term,
     roots::ChienScratch, roots::chien_roots, roots::chien_roots_into, roots::linearized_roots,
 };
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 // ---------------------------------------------------------------------------
 // Shared scalar oracles and generators.
@@ -240,8 +225,7 @@ fn jet_case<F: PolynomialField>(multiplicity: usize, count: usize, seed: u64) {
         let plan = JetPlan::<F>::new(point, multiplicity, count).expect("jet plan");
         let mut scratch = plan.scratch(3).expect("jet scratch");
         let mut output = vec![Elem::<F>::ZERO; multiplicity];
-        plan.evaluate_into(&coefficients, &mut scratch, &mut output)
-            .expect("scalar jet");
+        plan.evaluate_into(&coefficients, &mut scratch, &mut output);
         assert_eq!(output, horner_jet::<F>(&coefficients, point, multiplicity));
 
         // Three distinct polynomials as lanes, then a warmed second run
@@ -254,8 +238,7 @@ fn jet_case<F: PolynomialField>(multiplicity: usize, count: usize, seed: u64) {
         let packed = pack_lanes::<F>(&lanes);
         let live = lanes.iter().map(Vec::len).max().unwrap();
         let mut batched = vec![0_u8; multiplicity * 3 * F::BYTES];
-        plan.evaluate_batch_into(&packed, live, 3, &mut scratch, &mut batched)
-            .expect("batched jet");
+        plan.evaluate_batch_into(&packed, live, 3, &mut scratch, &mut batched);
         for (lane, lane_coefficients) in lanes.iter().enumerate() {
             let expected = horner_jet::<F>(lane_coefficients, point, multiplicity);
             for (order, &want) in expected.iter().enumerate() {
@@ -264,8 +247,7 @@ fn jet_case<F: PolynomialField>(multiplicity: usize, count: usize, seed: u64) {
                 assert_eq!(value, want, "lane {lane} order {order}");
             }
         }
-        plan.evaluate_batch_into(&packed, live, 3, &mut scratch, &mut batched)
-            .expect("warmed batched jet");
+        plan.evaluate_batch_into(&packed, live, 3, &mut scratch, &mut batched);
     }
 }
 
@@ -495,7 +477,7 @@ fn derivative_case<F: PolynomialField>(seed: u64) {
         };
         let expected: Vec<Elem<F>> = (0..count - order).map(factor).collect();
         let mut output = vec![Elem::<F>::ZERO; count - order];
-        plan.apply_into(&coefficients, &mut output).expect("apply");
+        plan.apply_into(&coefficients, &mut output);
         assert_eq!(output, expected, "order {order}");
 
         // Batched lanes through the same prepared factors.
@@ -508,8 +490,7 @@ fn derivative_case<F: PolynomialField>(seed: u64) {
         let live = lanes.iter().map(Vec::len).max().unwrap();
         let out_rows = lanes.iter().map(|l| l.len() - order).max().unwrap();
         let mut batched = vec![0_u8; out_rows * 3 * F::BYTES];
-        plan.apply_batch_into(&packed, live, 3, &mut batched)
-            .expect("batched apply");
+        plan.apply_batch_into(&packed, live, 3, &mut batched);
         for (lane, lane_coefficients) in lanes.iter().enumerate() {
             let lane_factor = |degree: usize| -> Elem<F> {
                 lane_coefficients[degree + order]
@@ -662,11 +643,11 @@ fn bivariate_case<F: FieldBuffer>(seed: u64) {
     // degree among the table's nonzero coefficients.
     let y_weight = 2;
     let leading = left.weighted_leading_term(y_weight);
-    let mut best: Option<usize> = None;
+    let mut best: Option<u128> = None;
     for (j, row) in rows.iter().enumerate() {
         for (i, &c) in row.iter().enumerate() {
             if !c.is_zero() {
-                let weighted = i + j * y_weight;
+                let weighted = i as u128 + j as u128 * y_weight as u128;
                 if best.is_none_or(|current| weighted > current) {
                     best = Some(weighted);
                 }
@@ -1390,35 +1371,34 @@ fn reservation_case<F: PolynomialField>(seed: u64) {
     let mut scratch = plan.scratch(3).expect("scratch");
     let coefficients = noise::<F>(8, seed ^ 0x4);
     let mut short = vec![Elem::<F>::ZERO; plan.total_weight() - 1];
-    panics_with("multipoint output", || {
+    panics_with("MultiplicityPlan::evaluate_into: output", || {
         let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut short);
     });
     let packed = pack_lanes::<F>(&[coefficients.clone(), coefficients.clone(), coefficients]);
     let mut batched = vec![0_u8; plan.total_weight() * 3 * F::BYTES];
-    assert!(matches!(
-        plan.evaluate_batch_into(&packed, 33, 3, &mut scratch, &mut batched),
-        Err(poly_ring::MultiplicityError::CoefficientCapacity(_))
-    ));
-    panics_with("batch lane capacity", || {
+    panics_with("coefficients need", || {
+        let _ = plan.evaluate_batch_into(&packed, 33, 3, &mut scratch, &mut batched);
+    });
+    panics_with("lane capacity", || {
         let _ = plan.evaluate_batch_into(&packed, 8, 4, &mut scratch, &mut batched);
     });
     let mut mis_sized = vec![0_u8; plan.total_weight() * 3 * F::BYTES - 1];
-    panics_with("multipoint output", || {
+    panics_with("evaluate_batch_into: output", || {
         let _ = plan.evaluate_batch_into(&packed, 8, 3, &mut scratch, &mut mis_sized);
     });
 
     // The jet entry points name the same violations per instance.
     let mut jet_scratch = jet.scratch(3).expect("jet scratch");
     let mut jet_output = vec![0_u8; 5 * 3 * F::BYTES - 1];
-    panics_with("jet output", || {
-        let _ = jet.evaluate_batch_into(&packed, 8, 3, &mut jet_scratch, &mut jet_output);
+    panics_with("JetPlan::validate_batch: output", || {
+        jet.evaluate_batch_into(&packed, 8, 3, &mut jet_scratch, &mut jet_output);
     });
     let mut jet_long = vec![0_u8; 5 * 3 * F::BYTES];
-    panics_with("jet coefficients", || {
-        let _ = jet.evaluate_batch_into(&packed, 33, 3, &mut jet_scratch, &mut jet_long);
+    panics_with("JetPlan::validate_batch: coefficients", || {
+        jet.evaluate_batch_into(&packed, 33, 3, &mut jet_scratch, &mut jet_long);
     });
-    panics_with("batch lane capacity", || {
-        let _ = jet.evaluate_batch_into(&packed, 8, 4, &mut jet_scratch, &mut jet_long);
+    panics_with("lane capacity", || {
+        jet.evaluate_batch_into(&packed, 8, 4, &mut jet_scratch, &mut jet_long);
     });
 
     // Hermite interpolation rejects short value vectors per instance.
@@ -1517,18 +1497,14 @@ fn prepared_forms_render_through_debug_over_every_field() {
 #[test]
 fn api_errors_format_through_every_display_arm() {
     use poly_ring::{
-        ArbitraryDomainError, DuplicatePointError, FieldCapacityError, HermiteError,
-        eval::interpolate_newton,
+        ArbitraryDomainError, DuplicatePointError, HermiteError, eval::interpolate_newton,
     };
 
-    // A support beyond the field order names the capacity.
+    // A support beyond the field order is caller-known geometry and panics.
     let too_many = noise::<Gf8B>(300, 0x121);
-    let oversized = interpolate_newton::<Gf8B>(&too_many, &too_many).expect_err("oversized");
-    assert!(matches!(
-        oversized,
-        ArbitraryDomainError::FieldCapacity(FieldCapacityError { .. })
-    ));
-    let _ = format!("{oversized}");
+    panics_with("field capacity", || {
+        let _ = interpolate_newton::<Gf8B>(&too_many, &too_many);
+    });
 
     // Duplicate points name both indices through the Lagrange path.
     let duplicate_points = distinct_points::<Gf8B>(3, 0x122);

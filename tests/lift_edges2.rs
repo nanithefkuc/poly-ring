@@ -14,10 +14,11 @@ use std::cell::Cell;
 
 use crate::fields::Gf8B;
 #[cfg(feature = "fft")]
-use poly_ring::ResourceLimitError;
+use poly_ring::{AlekhnovichError, ResourceLimitError};
 use poly_ring::{
-    RootError, poly::Polynomial, roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
-    roots::roth_ruckenstein_roots, roots::roth_ruckenstein_roots_into,
+    RothRuckensteinError, poly::Polynomial, roots::RothRuckensteinLimits,
+    roots::RothRuckensteinScratch, roots::roth_ruckenstein_roots,
+    roots::roth_ruckenstein_roots_into,
 };
 
 #[cfg(feature = "fft")]
@@ -352,7 +353,7 @@ fn alekhnovich_coefficient_budget_binds_at_leaf_charge() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 0, strict, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich coefficients",
             required: 18,
             limit: 17,
@@ -375,7 +376,7 @@ fn alekhnovich_work_item_budget_binds_during_traversal() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 2, strict, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich work items",
             required: 6,
             limit: 5,
@@ -397,7 +398,7 @@ fn alekhnovich_family_budget_binds_at_tail_insertion() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 2, strict, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich intermediate families",
             required: 6,
             limit: 5,
@@ -443,7 +444,7 @@ fn alekhnovich_scratch_byte_budget_binds_during_traversal() {
     let mut probe = AlekhnovichScratch::<Gf8B>::new();
     assert_eq!(
         alekhnovich_roots(&rows, 2, strict, &mut probe).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich scratch bytes",
             required: minimal,
             limit: minimal - 1,
@@ -458,11 +459,25 @@ fn alekhnovich_scratch_byte_budget_binds_during_traversal() {
     );
 }
 
-fn is_reservation_failure(error: &RootError) -> bool {
-    matches!(
-        error,
-        RootError::Allocation(poly_ring::AllocationError { .. })
-    )
+trait ReservationFailure {
+    fn is_reservation_failure(&self) -> bool;
+}
+
+impl ReservationFailure for RothRuckensteinError {
+    fn is_reservation_failure(&self) -> bool {
+        matches!(self, Self::Allocation(_))
+    }
+}
+
+#[cfg(feature = "fft")]
+impl ReservationFailure for AlekhnovichError {
+    fn is_reservation_failure(&self) -> bool {
+        matches!(self, Self::Allocation(_))
+    }
+}
+
+fn is_reservation_failure<E: ReservationFailure>(error: &E) -> bool {
+    error.is_reservation_failure()
 }
 
 /// Allocation refusal anywhere in the prefix lift reports a reservation

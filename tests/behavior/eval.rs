@@ -2,37 +2,18 @@
 //! agreeing.
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
+use crate::oracles;
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
+use oracles::{naive_evaluate, noise, noise_poly};
 use poly_ring::{
     DuplicatePointError, eval::DomainScratch, eval::EvaluationDomain, eval::MultipointScratch,
     eval::NewtonBasis, eval::interpolate_lagrange, eval::interpolate_newton,
     internals::MULTIPOINT_LANE_STEP_CROSSOVER, poly::Polynomial,
 };
-#[cfg(feature = "fft")]
-use poly_ring::{NotSubspaceError, SubspaceDomainError};
-
-use crate::oracles;
-use oracles::{naive_evaluate, noise, noise_poly};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn assert_multipoint<F: FieldBuffer>() {
     for len in [1, 2, 5, 8, 16, 17, 31, 40] {
@@ -106,7 +87,7 @@ fn assert_newton_basis_reuse<F: FieldBuffer>() {
         assert!(basis.vanishing().evaluate(*point).is_zero());
     }
     // Value length mismatch names expected and found.
-    panics_with("", || {
+    panics_with("NewtonBasis::interpolate_into: values", || {
         let _ = basis.interpolate_into(&noise::<F>(3, 0x3700), &mut output);
     });
 }
@@ -159,14 +140,10 @@ fn assert_domain_paths<F: BinaryField + FieldBuffer>() {
         }
     }
 
-    // A non-power-of-two size names the size and the limit.
-    assert_eq!(
-        EvaluationDomain::<F>::additive_subspace(24).map(|_| ()),
-        Err(SubspaceDomainError::NotSubspace(NotSubspaceError {
-            size: 24,
-            limit: F::ORDER.min(usize::MAX as u128) as usize
-        }))
-    );
+    // A non-power-of-two size is caller-known geometry and panics.
+    panics_with("not a power of two", || {
+        let _ = EvaluationDomain::<F>::additive_subspace(24);
+    });
     // A duplicate in an arbitrary support is rejected.
     let mut duplicated = points.clone();
     duplicated.push(points[0]);
@@ -177,7 +154,7 @@ fn assert_domain_paths<F: BinaryField + FieldBuffer>() {
         ))
     ));
     // Value length mismatch on interpolation.
-    panics_with("", || {
+    panics_with("interpolate_arbitrary: values", || {
         let _ = domain.interpolate(&noise::<F>(2, 0x3950), &mut scratch);
     });
 }

@@ -6,6 +6,7 @@
 
 #[cfg(feature = "internals")]
 use crate::fields::{Gf8B, Gf8D, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use crate::oracles::panics_with;
 #[cfg(feature = "internals")]
 use fgf::FieldBuffer;
 #[cfg(feature = "internals")]
@@ -17,23 +18,6 @@ use poly_ring::{
 
 #[cfg(feature = "internals")]
 use crate::oracles;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 #[cfg(feature = "internals")]
 fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
@@ -245,7 +229,7 @@ fn forced_routes_validate_buffers_and_capacities() {
     let mut scratch = ConvolutionScratch::<Gf8B>::new(5, 7, 1).expect("scratch");
     let mut output = vec![0_u8; full];
     // Short left buffer names expected vs actual.
-    panics_with("prepared left operand rows", || {
+    panics_with("multiply_rows_into: left operand", || {
         let _ = multiply_rows_route_into::<Gf8B>(
             &mut output,
             &[0_u8; 2],
@@ -259,7 +243,7 @@ fn forced_routes_validate_buffers_and_capacities() {
         );
     });
     // Short right buffer names expected vs actual.
-    panics_with("prepared right operand rows", || {
+    panics_with("multiply_rows_into: right operand", || {
         let _ = multiply_rows_route_into::<Gf8B>(
             &mut output,
             &pack::<Gf8B>(&left),
@@ -273,7 +257,7 @@ fn forced_routes_validate_buffers_and_capacities() {
         );
     });
     // Short output buffer names expected vs actual.
-    panics_with("prepared output rows", || {
+    panics_with("multiply_rows_into: output", || {
         let _ = multiply_rows_route_into::<Gf8B>(
             &mut [0_u8; 2],
             &pack::<Gf8B>(&left),
@@ -287,10 +271,11 @@ fn forced_routes_validate_buffers_and_capacities() {
         );
     });
     // Oversized operands exceed the prepared capacity.
-    panics_with("prepared left operand rows", || {
+    panics_with("prepared operand coefficient capacity", || {
+        let wide_left = vec![0_u8; 500];
         let _ = multiply_rows_route_into::<Gf8B>(
             &mut output,
-            &pack::<Gf8B>(&left),
+            &wide_left,
             500,
             &pack::<Gf8B>(&right),
             7,
@@ -302,12 +287,14 @@ fn forced_routes_validate_buffers_and_capacities() {
     });
     // Oversized lanes exceed the prepared lane capacity.
     let mut wide_output = vec![0_u8; full * 4];
-    panics_with("prepared left operand rows", || {
+    panics_with("prepared lane capacity", || {
+        let wide_left = vec![0_u8; 5 * 4];
+        let wide_right = vec![0_u8; 7 * 4];
         let _ = multiply_rows_route_into::<Gf8B>(
             &mut wide_output,
-            &pack::<Gf8B>(&left),
+            &wide_left,
             5,
-            &pack::<Gf8B>(&right),
+            &wide_right,
             7,
             4,
             full,

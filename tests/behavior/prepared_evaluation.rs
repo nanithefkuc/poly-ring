@@ -1,33 +1,17 @@
 //! Prepared evaluation behavior and error boundaries.
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    ArbitraryDomainError, CoefficientCapacityError, DivisionByZeroError, DuplicatePointError,
-    HermiteError, eval::EvaluationDomain, eval::HermitePlan, eval::MultiplicityPlan,
-    eval::NewtonBasis, poly::Polynomial,
+    ArbitraryDomainError, DivisionByZeroError, DuplicatePointError, HermiteError,
+    eval::EvaluationDomain, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
+    poly::Polynomial,
 };
 
 use crate::oracles;
 use oracles::{noise, noise_poly};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -62,7 +46,7 @@ fn newton_into_rejects_mismatched_values() {
     let values = noise::<Gf8B>(3, 0xC202);
     let mut output = noise_poly::<Gf8B>(5, 0xC203);
     let before = output.clone();
-    panics_with("", || {
+    panics_with("NewtonBasis::interpolate_into: values", || {
         let _ = basis.interpolate_into(&values, &mut output);
     });
     assert_eq!(output, before);
@@ -105,7 +89,7 @@ fn interpolation_rejects_duplicate_supports() {
     // A length mismatch names both lengths on both paths.
     let short = noise::<Gf8B>(2, 0xC206);
     let good = distinct_points::<Gf8B>(4, 0xC207);
-    panics_with("", || {
+    panics_with("NewtonBasis::interpolate_into: values", || {
         let _ = poly_ring::eval::interpolate_newton::<Gf8B>(&good, &short);
     });
 }
@@ -221,21 +205,21 @@ fn remainder_validation_names_each_violation() {
     let mut output = vec![0_u8; 1];
 
     // Coefficient buffer too short for the claimed count.
-    panics_with("remainder coefficients", || {
+    panics_with("remainders_into: coefficients", || {
         tree.remainders_into(&[0_u8; 2], 4, 1, &mut scratch, &mut output);
     });
     // Nine rows exceed the prepared capacity of six.
-    panics_with("remainder coefficient capacity", || {
+    panics_with("remainders_into: coefficient capacity", || {
         tree.remainders_into(&[0_u8; 9], 9, 1, &mut scratch, &mut output);
     });
     // Two lanes exceed a one-lane scratch.
-    panics_with("remainder lane capacity", || {
+    panics_with("remainders_into: lane capacity", || {
         tree.remainders_into(&[0_u8; 4], 2, 2, &mut scratch, &mut output);
     });
     // Two output bytes cannot hold one one-lane row contract: build the
     // exact-size failure with an undersized buffer on a valid call.
     let good_input = vec![0_u8; 3];
-    panics_with("remainder output", || {
+    panics_with("remainders_into: output", || {
         tree.remainders_into(&good_input, 3, 1, &mut scratch, &mut []);
     });
     // Cross-tree scratch is rejected: same capacities, different geometry.
@@ -244,7 +228,7 @@ fn remainder_validation_names_each_violation() {
         [Polynomial::<Gf8B>::from_coefficients(&[b(2), b(3), b(1)]).expect("quadratic")];
     let other = RemainderTree::new(&other_moduli, 6).expect("other");
     let mut other_scratch = other.scratch(1).expect("other scratch");
-    panics_with("remainder scratch geometry", || {
+    panics_with("remainders_into: scratch geometry", || {
         tree.remainders_into(&good_input, 3, 1, &mut other_scratch, &mut output);
     });
 }
@@ -253,7 +237,7 @@ fn remainder_validation_names_each_violation() {
 /// points; interpolation rejects short value vectors.
 #[test]
 fn hermite_construction_rejects_mismatches_and_conflicts() {
-    panics_with("", || {
+    panics_with("HermitePlan::new: multiplicities", || {
         let _ = HermitePlan::<Gf8B>::new(&[b(0), b(1)], &[1]);
     });
     // Two positive weights on the same point conflict and name both entries.
@@ -268,7 +252,7 @@ fn hermite_construction_rejects_mismatches_and_conflicts() {
     let plan = HermitePlan::<Gf8B>::new(&[b(3), b(3)], &[1, 0]).expect("plan");
     assert_eq!(plan.total_weight(), 1);
     // Short value vectors name the total weight.
-    panics_with("", || {
+    panics_with("HermitePlan::interpolate: values", || {
         let _ = plan.interpolate(&[]);
     });
 }
@@ -315,17 +299,14 @@ fn jet_accessors_and_degenerate_translations() {
     // Multiplicity zero writes nothing and succeeds on empty scratch.
     let mut scratch = plan.scratch(1).expect("scratch");
     let mut output: [Elem<Gf8B>; 0] = [];
-    plan.evaluate_into(&[b(1), b(2)], &mut scratch, &mut output)
-        .expect("empty jet");
+    plan.evaluate_into(&[b(1), b(2)], &mut scratch, &mut output);
 
     // Zero-point translation is truncation: low rows copy, rest zero-pad.
     let zero_plan = JetPlan::<Gf8B>::new(b(0), 4, 8).expect("plan");
     let mut scratch = zero_plan.scratch(1).expect("scratch");
     let input = [b(1), b(2)];
     let mut output = [b(9); 4];
-    zero_plan
-        .evaluate_into(&input, &mut scratch, &mut output)
-        .expect("truncate");
+    zero_plan.evaluate_into(&input, &mut scratch, &mut output);
     assert_eq!(output, [b(1), b(2), b(0), b(0)]);
 
     // The default scratch matches a fresh one on a real translation.
@@ -335,10 +316,8 @@ fn jet_accessors_and_degenerate_translations() {
     let input = [b(1), b(2), b(3), b(4)];
     let mut out_fresh = [b(0); 3];
     let mut out_default = [b(0); 3];
-    real.evaluate_into(&input, &mut fresh, &mut out_fresh)
-        .expect("fresh");
-    real.evaluate_into(&input, &mut defaulted, &mut out_default)
-        .expect("defaulted");
+    real.evaluate_into(&input, &mut fresh, &mut out_fresh);
+    real.evaluate_into(&input, &mut defaulted, &mut out_default);
     assert_eq!(out_fresh, out_default);
 }
 
@@ -352,22 +331,17 @@ fn jet_batch_validation_names_each_violation() {
     let mut scratch = plan.scratch(1).expect("scratch");
     let input = [0_u8; 6];
     let mut output = [0_u8; 3];
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&input, 6, 2, &mut scratch, &mut output);
+    panics_with("lane capacity", || {
+        plan.evaluate_batch_into(&input, 6, 2, &mut scratch, &mut output);
     });
-    assert_eq!(
-        plan.evaluate_batch_into(&[0_u8; 7], 7, 1, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(CoefficientCapacityError {
-            maximum: 6,
-            actual: 7
-        })
-    );
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&[0_u8; 3], 6, 1, &mut scratch, &mut output);
+    panics_with("coefficients need", || {
+        plan.evaluate_batch_into(&[0_u8; 7], 7, 1, &mut scratch, &mut output);
     });
-    panics_with("", || {
-        let _ = plan.evaluate_batch_into(&input, 6, 1, &mut scratch, &mut [0_u8; 2]);
+    panics_with("JetPlan::validate_batch: coefficients", || {
+        plan.evaluate_batch_into(&[0_u8; 3], 6, 1, &mut scratch, &mut output);
+    });
+    panics_with("JetPlan::validate_batch: output", || {
+        plan.evaluate_batch_into(&input, 6, 1, &mut scratch, &mut [0_u8; 2]);
     });
 }
 
@@ -386,7 +360,7 @@ fn multiplicity_accessors_and_scalar_errors() {
     assert_eq!(uniform.total_weight(), 4);
 
     // Length mismatch names both lengths.
-    panics_with("", || {
+    panics_with("MultiplicityPlan::new: multiplicities", || {
         let _ = MultiplicityPlan::<Gf8B>::new(&[b(0)], &[1, 2], 8);
     });
 
@@ -394,7 +368,7 @@ fn multiplicity_accessors_and_scalar_errors() {
     let mut scratch = plan.scratch(1).expect("scratch");
     let coefficients = [b(1); 4];
     let mut output = [b(7); 2];
-    panics_with("", || {
+    panics_with("MultiplicityPlan::evaluate_into: output", || {
         let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut output);
     });
     assert_eq!(output, [b(7); 2]);
@@ -494,14 +468,12 @@ fn odd_characteristic_batch_jets_match_scalar() {
         <Mersenne31 as fgf::FieldBuffer>::encode(&mut packed[(degree * 2 + 1) * 4..][..4], *b);
     }
     let mut output = vec![0_u8; 4 * 2 * 4];
-    plan.evaluate_batch_into(&packed, 5, 2, &mut scratch, &mut output)
-        .expect("batch");
+    plan.evaluate_batch_into(&packed, 5, 2, &mut scratch, &mut output);
     // Each lane matches its scalar jet.
     let mut scalar_scratch = plan.scratch(1).expect("scratch");
     for (lane, coefficients) in [lane0, lane1].iter().enumerate() {
         let mut expected = [m31(0); 4];
-        plan.evaluate_into(coefficients, &mut scalar_scratch, &mut expected)
-            .expect("scalar");
+        plan.evaluate_into(coefficients, &mut scalar_scratch, &mut expected);
         for (order, want) in expected.iter().enumerate() {
             let offset = (order * 2 + lane) * 4;
             assert_eq!(

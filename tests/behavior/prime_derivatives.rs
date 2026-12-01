@@ -23,8 +23,7 @@ fn odd_characteristic_batches_match_scalar() {
         }
     }
     let mut batch_output = vec![0_u8; 38 * 2 * 4];
-    plan.apply_batch_into(&packed, 40, 2, &mut batch_output)
-        .expect("batch");
+    plan.apply_batch_into(&packed, 40, 2, &mut batch_output);
     for lane in 0..2 {
         let mut scalar = vec![m31(0); 40];
         for (degree, slot) in scalar.iter_mut().enumerate() {
@@ -32,7 +31,7 @@ fn odd_characteristic_batches_match_scalar() {
             *slot = <Mersenne31 as fgf::FieldBuffer>::decode(&packed[offset..offset + 4]);
         }
         let mut scalar_output = vec![m31(0); 38];
-        plan.apply_into(&scalar, &mut scalar_output).expect("apply");
+        plan.apply_into(&scalar, &mut scalar_output);
         for (degree, expected) in scalar_output.iter().enumerate() {
             let offset = (degree * 2 + lane) * 4;
             assert_eq!(
@@ -59,7 +58,7 @@ fn prime_power_valuation_recurrence_matches_definition() {
     // 2^31-1, so every small binomial is its integer value).
     let input = [m31(1); 33];
     let mut output = [m31(0); 2];
-    plan.apply_into(&input, &mut output).expect("apply");
+    plan.apply_into(&input, &mut output);
     let mut expected = [m31(0); 2];
     for (j, slot) in expected.iter_mut().enumerate() {
         *slot = poly_ring::poly::binomial::<Mersenne31>(j + 31, 31);

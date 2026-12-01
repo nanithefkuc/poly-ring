@@ -3,33 +3,17 @@
 #[cfg(feature = "fft")]
 use crate::fields::Goldilocks;
 use crate::fields::{Gf8B, Gf16, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 #[cfg(feature = "fft")]
 use poly_ring::eval::RemainderTree;
 use poly_ring::{
-    AllocationError, DivisionByZeroError, DivisionError, FieldCapacityError, eval::HermitePlan,
-    eval::MultiplicityPlan, eval::NewtonBasis, poly::BivariatePolynomial, poly::Polynomial,
+    AllocationError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
+    poly::BivariatePolynomial, poly::Polynomial,
 };
 
 use crate::oracles;
 use oracles::noise_poly;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn distinct_points<F: poly_ring::poly::PolynomialField>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
@@ -48,7 +32,7 @@ fn distinct_points<F: poly_ring::poly::PolynomialField>(len: usize, seed: u64) -
 
 /// Newton basis reservation for `2^62` points cannot exist on a 64-bit host.
 #[test]
-fn newton_basis_huge_support_is_an_allocation_failure() {
+fn newton_basis_huge_support_is_a_geometry_panic() {
     // Build a support the length check passes but the reservation fails:
     // over Gf16 the field holds 65536 points, so 2^62 points pass... no —
     // the capacity check rejects first. Instead drive the distributivity
@@ -60,16 +44,9 @@ fn newton_basis_huge_support_is_an_allocation_failure() {
     let overfull: Vec<Elem<Gf8B>> = (0..300)
         .map(|i| Elem::<Gf8B>::from_raw((i % 251) as u8))
         .collect();
-    assert_eq!(
-        NewtonBasis::<Gf8B>::new(&overfull).map(|_| ()),
-        Err(poly_ring::ArbitraryDomainError::FieldCapacity(
-            FieldCapacityError {
-                points: 300,
-                field_order: 256,
-            }
-        ))
-    );
-    let _ = DivisionError::DivisionByZero(DivisionByZeroError);
+    panics_with("field capacity", || {
+        let _ = NewtonBasis::<Gf8B>::new(&overfull);
+    });
 }
 
 /// Bivariate row-count reservation for `2^62` rows cannot exist.
@@ -129,16 +106,18 @@ fn multipoint_huge_evaluation_is_an_allocation_failure() {
     }
 }
 
-/// Multiplicity scratch for an extreme batch cannot be reserved.
+/// Multiplicity scratch for an unrepresentable batch panics.
 #[test]
-fn multiplicity_huge_batch_is_an_allocation_failure() {
+fn multiplicity_huge_batch_is_a_geometry_panic() {
     let plan = MultiplicityPlan::<Gf8B>::new(
         &[Elem::<Gf8B>::from_raw(0), Elem::<Gf8B>::from_raw(1)],
         &[1, 2],
         8,
     )
     .expect("plan");
-    assert!(plan.scratch(1 << 60).is_err());
+    panics_with("MultiplicityPlan::scratch", || {
+        let _ = plan.scratch(1 << 63);
+    });
 }
 
 /// Jet scratch for an extreme batch cannot be reserved.
@@ -157,7 +136,7 @@ fn jet_huge_batch_is_an_allocation_failure() {
 /// additive transform whose work buffers cannot be represented reports its
 /// checked geometry or allocation error instead.
 #[test]
-fn convolution_huge_maxima_are_an_allocation_failure() {
+fn convolution_huge_maxima_report_geometry_and_allocation() {
     use poly_ring::poly::ConvolutionScratch;
 
     assert_eq!(
@@ -170,14 +149,9 @@ fn convolution_huge_maxima_are_an_allocation_failure() {
     );
     #[cfg(feature = "fft")]
     {
-        assert_eq!(
-            ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62).map(|_| ()),
-            Err(AllocationError {
-                context: "prepared transform operands",
-                elements: 1 << 63,
-                element_size: 1,
-            })
-        );
+        panics_with("prepared transform operands", || {
+            let _ = ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62);
+        });
         panics_with("AFFT operand row bytes", || {
             let _ = ConvolutionScratch::<Gf16>::new(8, 8, 1 << 62);
         });

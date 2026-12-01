@@ -10,7 +10,7 @@ use poly_ring::poly::PolynomialProductScratch;
 use poly_ring::poly::{ConvolutionScratch, Polynomial};
 use poly_ring::{
     AllocationError, DivisionByZeroError, DivisionError, DuplicatePointError, HermiteError,
-    ProductError, RootError, ZeroBivariatePolynomialError,
+    ProductError, RothRuckensteinError, ZeroBivariatePolynomialError,
 };
 use std::fmt::{self, Debug, Write};
 
@@ -68,7 +68,7 @@ fn wrapped_error_diagnostics_propagate_writer_failure() {
         elements: 1,
         element_size: 1,
     };
-    fails(RootError::Allocation(allocation));
+    fails(RothRuckensteinError::Allocation(allocation));
     fails(ProductError::Allocation(allocation));
     fails(DivisionError::DivisionByZero(DivisionByZeroError));
     fails(HermiteError::Allocation(allocation));
@@ -76,7 +76,7 @@ fn wrapped_error_diagnostics_propagate_writer_failure() {
         first: 0,
         second: 1,
     }));
-    fails(RootError::ZeroBivariatePolynomial(
+    fails(RothRuckensteinError::ZeroBivariatePolynomial(
         ZeroBivariatePolynomialError,
     ));
 }

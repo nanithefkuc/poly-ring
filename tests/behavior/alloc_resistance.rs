@@ -225,9 +225,7 @@ fn equal_degree_reports_factor_stack_allocation_failure() {
         assert!(
             matches!(
                 poly_ring::roots::base_field_roots(&polynomial),
-                Err(poly_ring::RootError::Allocation(
-                    poly_ring::AllocationError { .. }
-                ))
+                Err(poly_ring::AllocationError { .. })
             ),
             "equal-degree factorization must surface the reservation failure"
         );
@@ -439,7 +437,9 @@ fn linearized_zero_polynomial_reports_enumeration_failure() {
                 &Polynomial::<Gf8B>::zero(),
                 Elem::<Gf8B>::from_raw(0)
             ),
-            Err(poly_ring::RootError::Allocation(AllocationError { .. }))
+            Err(poly_ring::LinearizedRootError::Allocation(
+                AllocationError { .. }
+            ))
         ));
     });
     assert_eq!(
@@ -794,11 +794,13 @@ fn lift_prefix_reports_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::RootError::Allocation(AllocationError {
-            context: "Roth–Ruckenstein coefficient prefix",
-            elements: 3,
-            element_size: 1,
-        }))
+        Err(poly_ring::RothRuckensteinError::Allocation(
+            AllocationError {
+                context: "Roth–Ruckenstein coefficient prefix",
+                elements: 3,
+                element_size: 1,
+            }
+        ))
     );
     poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
@@ -833,11 +835,13 @@ fn lift_pooled_rows_report_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::RootError::Allocation(AllocationError {
-            context: "lifting rows",
-            elements: 2,
-            element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-        }))
+        Err(poly_ring::RothRuckensteinError::Allocation(
+            AllocationError {
+                context: "lifting rows",
+                elements: 2,
+                element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
+            }
+        ))
     );
     poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
@@ -872,7 +876,9 @@ fn lift_frame_stack_reports_allocation_failure() {
     });
     assert!(matches!(
         result,
-        Err(poly_ring::RootError::Allocation(AllocationError { .. }))
+        Err(poly_ring::RothRuckensteinError::Allocation(
+            AllocationError { .. }
+        ))
     ));
     poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
@@ -914,7 +920,7 @@ fn alekhnovich_quotient_reports_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::RootError::Allocation(AllocationError {
+        Err(poly_ring::AlekhnovichError::Allocation(AllocationError {
             context: "bivariate X-power quotient",
             elements: 2,
             element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
@@ -948,10 +954,7 @@ fn equal_degree_factor_stack_reports_allocation_failure() {
     let result = with_threshold(48, || {
         binary_field_roots_into(&mut roots, &polynomial, &mut scratch).map(|_| ())
     });
-    assert!(matches!(
-        result,
-        Err(poly_ring::RootError::Allocation(AllocationError { .. }))
-    ));
+    assert!(matches!(result, Err(poly_ring::AllocationError { .. })));
     let mut scratch = BinaryRootScratch::<Gf16>::new();
     let mut roots = Vec::new();
     poly_ring::roots::binary_field_roots_into(&mut roots, &polynomial, &mut scratch)
@@ -1101,7 +1104,9 @@ fn linearized_root_output_reservation_is_fallible() {
     });
     assert!(matches!(
         result,
-        Err(poly_ring::RootError::Allocation(AllocationError { .. }))
+        Err(poly_ring::LinearizedRootError::Allocation(
+            AllocationError { .. }
+        ))
     ));
     assert_eq!(
         poly_ring::roots::linearized_roots(&polynomial, b(0)).unwrap(),
@@ -1137,8 +1142,7 @@ fn jet_scratch_late_reservations_leave_plan_usable() {
         let mut scratch = plan.scratch(1).unwrap();
         let input = [b(5), b(7)];
         let mut output = [b(0)];
-        plan.evaluate_into(&input, &mut scratch, &mut output)
-            .unwrap();
+        plan.evaluate_into(&input, &mut scratch, &mut output);
         assert_eq!(output, [b(5).add(b(7).mul(b(3)))]);
     }
 }
@@ -1152,8 +1156,7 @@ fn jet_power_reservation_failure_is_recoverable() {
     let plan = poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 1, 17).unwrap();
     let mut scratch = plan.scratch(1).unwrap();
     let mut output = [b(0)];
-    plan.evaluate_into(&[b(5), b(7)], &mut scratch, &mut output)
-        .unwrap();
+    plan.evaluate_into(&[b(5), b(7)], &mut scratch, &mut output);
     assert_eq!(output, [b(5).add(b(7).mul(b(3)))]);
 }
 
@@ -1272,7 +1275,7 @@ fn derivative_factor_reservation_failure_is_recoverable() {
     let plan = poly_ring::derivative::DerivativePlan::<Mersenne31>::new(1, 3).unwrap();
     let m = Elem::<Mersenne31>::from_raw;
     let mut output = [m(0); 2];
-    plan.apply_into(&[m(2), m(3), m(4)], &mut output).unwrap();
+    plan.apply_into(&[m(2), m(3), m(4)], &mut output);
     assert_eq!(output, [m(3), m(8)]);
 }
 

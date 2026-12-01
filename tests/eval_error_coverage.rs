@@ -6,16 +6,16 @@
 //! reservation failures that surface only once every earlier table fits.
 
 mod fields;
+mod oracles;
 use fgf::Elem;
 use fields::{Gf8B, Mersenne31};
+use oracles::panics_with;
 use poly_ring::{
-    AllocationError, ArbitraryDomainError, CoefficientCapacityError, ConstantModulusError,
-    DuplicatePointError, FactorizationError, FactorizationInvariantError, InverseError,
-    ModulusError, NotEqualDegreeError, NotInvertibleError, NotLinearizedError, NotSquareFreeError,
-    ResourceLimitError, RootError, RootInvariantError, ZeroFactorDegreeError, ZeroPolynomialError,
-    derivative::DerivativePlan, eval::MultiplicityPlan, eval::MultipointScratch,
-    eval::RemainderTree, eval::evaluate_multipoint_into, eval::interpolate_lagrange,
-    internals::MULTIPOINT_LANE_STEP_CROSSOVER, jet::JetPlan, poly::ModulusPlan, poly::Polynomial,
+    AllocationError, ArbitraryDomainError, ConstantModulusError, InverseError, ModulusError,
+    NotInvertibleError, derivative::DerivativePlan, eval::MultiplicityPlan,
+    eval::MultipointScratch, eval::RemainderTree, eval::evaluate_multipoint_into,
+    eval::interpolate_lagrange, internals::MULTIPOINT_LANE_STEP_CROSSOVER, jet::JetPlan,
+    poly::ModulusPlan, poly::Polynomial,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -127,90 +127,6 @@ fn quotient_ring_rejects_constant_modulus_and_noninvertible_residue() {
     assert!(format!("{error}").contains("invertible"));
 }
 
-/// Every factorization error type renders its single condition.
-#[test]
-fn factorization_errors_render_their_conditions() {
-    let not_equal_degree =
-        FactorizationError::NotEqualDegree(NotEqualDegreeError { factor_degree: 7 });
-    let invariant = FactorizationError::Invariant(FactorizationInvariantError {
-        reason: "synthetic identity",
-    });
-    let allocation = FactorizationError::Allocation(AllocationError {
-        context: "factor table",
-        elements: 8,
-        element_size: 1,
-    });
-    let rendered = [
-        format!(
-            "{}",
-            FactorizationError::ZeroPolynomial(ZeroPolynomialError)
-        ),
-        format!(
-            "{}",
-            FactorizationError::ZeroFactorDegree(ZeroFactorDegreeError)
-        ),
-        format!("{}", FactorizationError::NotSquareFree(NotSquareFreeError)),
-        format!("{not_equal_degree}"),
-        format!("{invariant}"),
-        format!("{allocation}"),
-    ];
-    assert!(rendered[3].contains('7'));
-    assert!(rendered[4].contains("synthetic identity"));
-    assert!(rendered[5].contains("factor table"));
-    let mut distinct = rendered.to_vec();
-    distinct.sort();
-    distinct.dedup();
-    assert_eq!(distinct.len(), rendered.len());
-}
-
-/// Root error types render their single conditions.
-#[test]
-fn root_errors_render_their_conditions() {
-    let limit = RootError::ResourceLimit(ResourceLimitError {
-        resource: "lift budget",
-        required: 12,
-        limit: 8,
-    });
-    let rendered = format!("{limit}");
-    assert!(rendered.contains("12") && rendered.contains("8"));
-
-    let not_linearized = RootError::NotLinearized(NotLinearizedError { degree: 3 });
-    assert!(format!("{not_linearized}").contains('3'));
-
-    let invariant = RootError::Invariant(RootInvariantError {
-        reason: "synthetic identity",
-    });
-    assert!(format!("{invariant}").contains("synthetic identity"));
-
-    let allocation = RootError::Allocation(AllocationError {
-        context: "root output",
-        elements: 4,
-        element_size: 1,
-    });
-    assert!(format!("{allocation}").contains("root output"));
-    assert_ne!(format!("{allocation}"), format!("{invariant}"));
-}
-
-/// Allocation and arbitrary-domain errors render their payloads.
-#[test]
-fn allocation_and_domain_errors_render_the_payload() {
-    let allocation = AllocationError {
-        context: "lane capacity probe",
-        elements: 9,
-        element_size: 1,
-    };
-    let rendered = format!("{allocation}");
-    assert!(rendered.contains("lane capacity probe") && rendered.contains('9'));
-
-    let duplicate = ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
-        first: 1,
-        second: 2,
-    });
-    let rendered = format!("{duplicate}");
-    assert!(rendered.contains('1') && rendered.contains('2'));
-    assert_ne!(rendered, format!("{allocation}"));
-}
-
 // ── Odd-characteristic derivative factor table ───────────────────────────────
 
 /// An order one below the Mersenne prime makes the recurrence factor
@@ -224,18 +140,14 @@ fn prime_derivative_plan_zeroes_the_prime_multiple_factor() {
     let plan = DerivativePlan::<Mersenne31>::new(PRIME - 1, PRIME + 1).expect("plan");
     assert_eq!(plan.order(), PRIME - 1);
     assert_eq!(plan.max_coefficients(), PRIME + 1);
-    assert_eq!(plan.output_coefficients(PRIME - 1), Ok(0));
-    assert_eq!(plan.output_coefficients(PRIME + 1), Ok(2));
+    assert_eq!(plan.output_coefficients(PRIME - 1), 0);
+    assert_eq!(plan.output_coefficients(PRIME + 1), 2);
     // Applying to real inputs would need `p` coefficients, so the observable
     // contract of this plan is its checked geometry: two output rows in
-    // capacity, an error one row beyond it.
-    assert_eq!(
-        plan.output_coefficients(PRIME + 2),
-        Err(CoefficientCapacityError {
-            maximum: PRIME + 1,
-            actual: PRIME + 2,
-        })
-    );
+    // capacity, and a panic one row beyond it.
+    panics_with("DerivativePlan::output_coefficients", || {
+        let _ = plan.output_coefficients(PRIME + 2);
+    });
 }
 
 // ── Scratch reservation failures past earlier tables ─────────────────────────

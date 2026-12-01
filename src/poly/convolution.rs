@@ -44,7 +44,7 @@ use crate::fields::{
 };
 #[cfg(feature = "fft")]
 use crate::geometry::MAX_VEC_BYTES;
-use crate::geometry::{checked_product, require_len};
+use crate::geometry::{checked_buffer_len, checked_product, require_bytes};
 
 use super::karatsuba::{KARATSUBA_CROSSOVER, KaratsubaScratch, karatsuba_into, schoolbook_into};
 
@@ -722,6 +722,7 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
         let lane_bytes =
             |context: &'static str, count: usize| -> Result<Vec<u8>, AllocationError> {
                 let bytes = checked_product(context, count, F::BYTES);
+                checked_buffer_len(context, bytes);
                 let mut buffer = Vec::new();
                 buffer
                     .try_reserve_exact(bytes)
@@ -830,6 +831,7 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             return Ok(());
         }
         let grow = |buffer: &mut Vec<u8>, required: usize, context: &'static str| {
+            checked_buffer_len(context, required);
             if buffer.len() < required {
                 buffer
                     .try_reserve_exact(required - buffer.len())
@@ -1033,29 +1035,23 @@ fn multiply_rows_route<F: PolynomialField>(
 ) -> Result<(), ProductError> {
     // Structural validation, in full, before any mutation.
     let expected = |count: usize, context: &'static str| -> usize {
-        checked_product(context, checked_product(context, count, batch), F::BYTES)
+        let bytes = checked_product(context, checked_product(context, count, batch), F::BYTES);
+        checked_buffer_len(context, bytes);
+        bytes
     };
-    let left_bytes = expected(left_count, "prepared left operand rows");
-    require_len(
-        "multiply_rows_into prepared left operand rows",
-        left_bytes,
-        left.len(),
-    );
-    let right_bytes = expected(right_count, "prepared right operand rows");
-    require_len(
-        "multiply_rows_into prepared right operand rows",
+    let left_bytes = expected(left_count, "multiply_rows_into: left operand bytes");
+    require_bytes("multiply_rows_into: left operand", left_bytes, left.len());
+    let right_bytes = expected(right_count, "multiply_rows_into: right operand bytes");
+    require_bytes(
+        "multiply_rows_into: right operand",
         right_bytes,
         right.len(),
     );
     let out_rows = output_rows(left_count, right_count, precision).unwrap_or_else(|| {
         panic!("multiply_rows_into: prepared product rows exceeds the address space")
     });
-    let output_bytes = expected(out_rows, "prepared output rows");
-    require_len(
-        "multiply_rows_into prepared output rows",
-        output_bytes,
-        output.len(),
-    );
+    let output_bytes = expected(out_rows, "multiply_rows_into: output bytes");
+    require_bytes("multiply_rows_into: output", output_bytes, output.len());
     assert!(
         left_count <= scratch.max_left && right_count <= scratch.max_right,
         "multiply_rows_into: prepared operand coefficient capacity needs {}, scratch holds {}",

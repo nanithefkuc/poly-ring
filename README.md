@@ -182,10 +182,10 @@ terms, sorted and merged. Conversions between the dense and sparse forms
 are explicit and lossless.
 
 The crate forbids unsafe Rust; the architecture-specific kernels are
-supplied by its dependencies. Invalid geometry, domains, and configurations
-return typed errors at the crate root (`PolynomialError`, `ProductError`,
-`EvalError`, `FactorizationError`, `RootError`, and their peers). Safe
-memory access does not imply constant-time execution.
+supplied by its dependencies. Invalid geometry, buffer lengths, scratch
+capacities, caller-knowable capacity limits, and representable-size overflows
+panic with the operation name; data-dependent outcomes return typed errors at
+the crate root. Safe memory access does not imply constant-time execution.
 
 ## Performance
 

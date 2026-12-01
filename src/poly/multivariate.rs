@@ -159,7 +159,11 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
         for left in &self.terms {
             for right in &rhs.terms {
                 products.push(Term {
-                    exponents: left.exponents.checked_add(&right.exponents),
+                    exponents: left.exponents.checked_add(&right.exponents).unwrap_or_else(|| {
+                        panic!(
+                            "SparsePolynomial::multiply: multivariate exponent sum exceeds the address space"
+                        )
+                    }),
                     coefficient: left.coefficient.mul(right.coefficient),
                 });
             }
@@ -272,8 +276,6 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     /// This is an ordered derivative buffer, not a claim that arbitrary
     /// requested orders form a quotient algebra. Empty requests succeed.
     ///
-    /// # Errors
-    ///
     /// # Panics
     ///
     /// Panics when `output` does not hold exactly `orders.len()` elements;
@@ -286,7 +288,7 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     ) {
         assert!(
             output.len() == orders.len(),
-            "evaluate_jet_into: multivariate jet output expects {} elements, found {}",
+            "SparsePolynomial::evaluate_jet_into: output expects {} elements, found {}",
             orders.len(),
             output.len()
         );
@@ -297,12 +299,9 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
 
     /// The leading term under `order`, if any term exists.
     ///
-    /// Storage order is untouched; only the answer is ranked.
-    ///
-    /// # Panics
-    ///
-    /// Panics when a weighted or total degree comparison cannot be
-    /// represented.
+    /// Storage order is untouched; only the answer is ranked. Total degrees
+    /// are exact in `u128`; an unrepresentable weighted dot product
+    /// saturates before the order's tie-break.
     #[must_use]
     pub fn leading_term(&self, order: &MonomialOrder<N>) -> Option<&Term<F, N>> {
         let mut leading: Option<&Term<F, N>> = None;

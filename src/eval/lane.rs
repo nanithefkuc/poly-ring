@@ -77,8 +77,8 @@ impl<F: FieldBuffer> LaneScratch<F> {
         let coefficient_bytes = coefficient_count.checked_mul(F::BYTES).unwrap_or_else(|| {
             panic!("LaneScratch::horner: lane evaluation coefficients exceeds the address space")
         });
-        crate::geometry::require_len(
-            "LaneScratch::horner lane evaluation coefficients",
+        crate::geometry::require_bytes(
+            "LaneScratch::horner: coefficients",
             coefficient_bytes,
             coefficients.len(),
         );
@@ -133,7 +133,7 @@ pub(crate) fn evaluate_lane_into<F: FieldBuffer>(
     points: &[Elem<F>],
     scratch: &mut LaneScratch<F>,
 ) -> Result<(), AllocationError> {
-    crate::geometry::require_len("evaluate_lane_into", points.len(), values.len());
+    crate::geometry::require_len("evaluate_lane_into: values", points.len(), values.len());
     scratch.horner(coefficients, coefficient_count, points)?;
     let lane_bytes = lane_bytes::<F>(points.len());
     let accumulator = scratch.values(lane_bytes);
@@ -164,7 +164,11 @@ pub(crate) fn evaluate_lane_packed_into<F: FieldBuffer>(
     scratch: &mut LaneScratch<F>,
 ) -> Result<(), AllocationError> {
     let lane_bytes = lane_bytes::<F>(points.len());
-    crate::geometry::require_len("evaluate_lane_packed_into", lane_bytes, values.len());
+    crate::geometry::require_bytes(
+        "evaluate_lane_packed_into: values",
+        lane_bytes,
+        values.len(),
+    );
     scratch.horner(coefficients, coefficient_count, points)?;
     let accumulator = scratch.values(lane_bytes);
     values.copy_from_slice(accumulator);
@@ -173,9 +177,11 @@ pub(crate) fn evaluate_lane_packed_into<F: FieldBuffer>(
 
 /// The packed byte length of `count` field lanes.
 fn lane_bytes<F: FieldBuffer>(count: usize) -> usize {
-    count
+    let bytes = count
         .checked_mul(F::BYTES)
-        .unwrap_or_else(|| panic!("lane evaluation points exceeds the address space"))
+        .unwrap_or_else(|| panic!("lane evaluation points exceeds the address space"));
+    crate::geometry::checked_buffer_len("lane evaluation points", bytes);
+    bytes
 }
 
 /// Reserve a byte buffer up to `required` without shrinking it.

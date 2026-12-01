@@ -15,14 +15,16 @@ use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use fields::{FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8D, Gf16, Goldilocks, QuadMersenne31};
 use poly_ring::{
-    AllocationError, ConstantModulusError, DivisionByZeroError, FactorizationError, InverseError,
-    ModulusError, NotEqualDegreeError, NotInvertibleError, NotSquareFreeError, SeriesError,
-    ZeroConstantTermError, ZeroFactorDegreeError, ZeroPolynomialError, poly::DistinctDegreeFactor,
-    poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial, poly::SquareFreeFactor,
-    poly::series_divide, poly::truncated_eea,
+    AllocationError, ConstantModulusError, DistinctDegreeFactorizationError, DivisionByZeroError,
+    EqualDegreeFactorizationError, FactorizationError, InverseError, ModulusError,
+    NotEqualDegreeError, NotInvertibleError, NotSquareFreeError, SeriesError,
+    SquareFreeFactorizationError, ZeroConstantTermError, ZeroPolynomialError,
+    poly::DistinctDegreeFactor, poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial,
+    poly::SquareFreeFactor, poly::series_divide, poly::truncated_eea,
 };
 
 mod oracles;
+use oracles::panics_with;
 
 // A test-only allocator both records and refuses chosen allocations, so the
 // prepared and Euclidean routes exercise their `try_reserve` failure
@@ -277,7 +279,9 @@ fn square_free_multiplicities_recover_for<F: FieldBuffer + PartialEq + fgf::HasG
     );
     assert_eq!(
         Polynomial::<F>::zero().square_free_factorization(),
-        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
+        Err(SquareFreeFactorizationError::ZeroPolynomial(
+            ZeroPolynomialError
+        ))
     );
 }
 
@@ -382,7 +386,9 @@ fn distinct_degree_groups_recover_for<F: FieldBuffer + PartialEq + fgf::HasGener
 
     assert_eq!(
         Polynomial::<F>::zero().distinct_degree_factorization(),
-        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
+        Err(DistinctDegreeFactorizationError::ZeroPolynomial(
+            ZeroPolynomialError
+        ))
     );
     assert!(
         poly::<F>(&[element::<F>(9)])
@@ -392,7 +398,9 @@ fn distinct_degree_groups_recover_for<F: FieldBuffer + PartialEq + fgf::HasGener
     );
     assert_eq!(
         power(&linears[0], 2).distinct_degree_factorization(),
-        Err(FactorizationError::NotSquareFree(NotSquareFreeError))
+        Err(DistinctDegreeFactorizationError::NotSquareFree(
+            NotSquareFreeError
+        ))
     );
 }
 
@@ -451,12 +459,13 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
 
     assert_eq!(
         Polynomial::<F>::zero().equal_degree_factorization(1),
-        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
+        Err(EqualDegreeFactorizationError::ZeroPolynomial(
+            ZeroPolynomialError
+        ))
     );
-    assert_eq!(
-        linear_pair.equal_degree_factorization(0),
-        Err(FactorizationError::ZeroFactorDegree(ZeroFactorDegreeError))
-    );
+    panics_with("factor degree must be positive", || {
+        let _ = linear_pair.equal_degree_factorization(0);
+    });
     assert!(
         Polynomial::<F>::one()
             .expect("one")
@@ -467,15 +476,15 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
     let mixed = first.multiply(&quadratics[0]).expect("mixed degrees");
     assert_eq!(
         mixed.equal_degree_factorization(1),
-        Err(FactorizationError::NotEqualDegree(NotEqualDegreeError {
-            factor_degree: 1
-        }))
+        Err(EqualDegreeFactorizationError::NotEqualDegree(
+            NotEqualDegreeError { factor_degree: 1 }
+        ))
     );
     assert_eq!(
         quadratics[0].equal_degree_factorization(3),
-        Err(FactorizationError::NotEqualDegree(NotEqualDegreeError {
-            factor_degree: 3
-        }))
+        Err(EqualDegreeFactorizationError::NotEqualDegree(
+            NotEqualDegreeError { factor_degree: 3 }
+        ))
     );
 }
 
@@ -1165,7 +1174,9 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     mixed.distinct_degree_factorization(),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
+                    Err(DistinctDegreeFactorizationError::Allocation(
+                        AllocationError { .. }
+                    ))
                 ),
                 "distinct-degree grouping reports the refused allocation"
             );
@@ -1188,10 +1199,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
     ] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    quadratics[0].is_irreducible(),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
-                ),
+                matches!(quadratics[0].is_irreducible(), Err(AllocationError { .. })),
                 "irreducibility testing reports the refused allocation"
             );
         });
@@ -1215,7 +1223,9 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     repeated.square_free_factorization(),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
+                    Err(SquareFreeFactorizationError::Allocation(
+                        AllocationError { .. }
+                    ))
                 ),
                 "square-free decomposition reports the refused allocation"
             );
@@ -1240,7 +1250,9 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     pair.equal_degree_factorization(2),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
+                    Err(EqualDegreeFactorizationError::Allocation(
+                        AllocationError { .. }
+                    ))
                 ),
                 "equal-degree splitting reports the refused allocation"
             );
@@ -1477,7 +1489,9 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     mixed.distinct_degree_factorization(),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
+                    Err(DistinctDegreeFactorizationError::Allocation(
+                        AllocationError { .. }
+                    ))
                 ),
                 "distinct-degree grouping reports the refused allocation"
             );
@@ -1500,10 +1514,7 @@ fn gf8d_routes_report_refused_allocations() {
     ] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    quadratics[0].is_irreducible(),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
-                ),
+                matches!(quadratics[0].is_irreducible(), Err(AllocationError { .. })),
                 "irreducibility testing reports the refused allocation"
             );
         });
@@ -1527,7 +1538,9 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     repeated.square_free_factorization(),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
+                    Err(SquareFreeFactorizationError::Allocation(
+                        AllocationError { .. }
+                    ))
                 ),
                 "square-free decomposition reports the refused allocation"
             );
@@ -1552,7 +1565,9 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     pair.equal_degree_factorization(2),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
+                    Err(EqualDegreeFactorizationError::Allocation(
+                        AllocationError { .. }
+                    ))
                 ),
                 "equal-degree splitting reports the refused allocation"
             );

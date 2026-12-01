@@ -16,33 +16,17 @@
 //! documented as gated invariants.
 
 use crate::fields::{Gf8B, Gf16};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    ResourceLimitError, RootError, poly::Polynomial, roots::RothRuckensteinLimits,
+    ResourceLimitError, RothRuckensteinError, poly::Polynomial, roots::RothRuckensteinLimits,
     roots::RothRuckensteinScratch, roots::roth_ruckenstein_roots,
     roots::roth_ruckenstein_roots_into,
 };
 
 use crate::oracles;
 use oracles::noise;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -188,7 +172,7 @@ fn into_form_recycles_and_reuses_capacity() {
 #[test]
 fn max_degree_overflow_is_geometry_error() {
     let rows = bivariate_with_roots::<Gf8B>(&[&[b(1)]]);
-    panics_with("", || {
+    panics_with("coefficient count exceeds", || {
         let _ = roth_ruckenstein_roots(&rows, usize::MAX, limits());
     });
 }
@@ -239,7 +223,7 @@ fn zero_work_budget_names_resource_and_counts() {
     let rows = bivariate_with_roots::<Gf8B>(&[&[b(3)]]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(0, 64)).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 1,
             limit: 0,
@@ -252,7 +236,7 @@ fn zero_output_budget_names_resource_and_counts() {
     let rows = bivariate_with_roots::<Gf8B>(&[&[b(5)]]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 0, RothRuckensteinLimits::new(100_000, 0)).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein output roots",
             required: 1,
             limit: 0,
@@ -267,7 +251,7 @@ fn child_frame_push_hitting_work_limit_names_the_resource() {
     let rows = bivariate_with_roots::<Gf8B>(&[&a, &bb]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 3, RothRuckensteinLimits::new(1, 64)).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 2,
             limit: 1,

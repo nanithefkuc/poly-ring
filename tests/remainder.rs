@@ -2,6 +2,8 @@
 //! oracle, plus its steady-state zero-allocation proof.
 
 mod fields;
+mod oracles;
+use oracles::panics_with;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,23 +12,6 @@ use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::{DivisionByZeroError, DivisionError, eval::RemainderTree, poly::Polynomial};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 // ---------------------------------------------------------------------------
 // Independent oracle: long division by hand over scalar elements.
@@ -365,18 +350,18 @@ fn zero_modulus_is_rejected_and_geometry_errors_preserve_output() {
 
     // Wrong output length leaves the sentinel untouched.
     let mut short = vec![0xAB_u8; 3];
-    panics_with("remainder output", || {
+    panics_with("remainders_into: output", || {
         tree.remainders_into(&packed, 5, 2, &mut scratch, &mut short);
     });
     assert!(short.iter().all(|byte| *byte == 0xAB));
 
     // Coefficient capacity and lane capacity violations.
-    panics_with("remainder coefficients", || {
+    panics_with("remainders_into: coefficients", || {
         tree.remainders_into(&packed, 9, 2, &mut scratch, &mut output);
     });
     let wide = vec![0_u8; 5 * 4 * Gf8B::BYTES];
     let mut wide_output = vec![0_u8; 4 * Gf8B::BYTES];
-    panics_with("remainder lane capacity", || {
+    panics_with("remainders_into: lane capacity", || {
         tree.remainders_into(&wide, 5, 4, &mut scratch, &mut wide_output);
     });
 
@@ -440,7 +425,7 @@ fn incompatible_scratch_is_rejected_before_any_mutation() {
     let tree = RemainderTree::new(&[linear], 4).expect("tree");
     let mut scratch = empty.scratch(1).expect("foreign scratch");
     let mut output = vec![0xAB_u8; Gf8B::BYTES];
-    panics_with("remainder scratch geometry", || {
+    panics_with("remainders_into: scratch geometry", || {
         tree.remainders_into(&[1], 1, 1, &mut scratch, &mut output);
     });
     assert!(output.iter().all(|byte| *byte == 0xAB));
@@ -634,4 +619,20 @@ impl<F: poly_ring::poly::PolynomialField> WriteValue for F {
         F::encode(&mut bytes, total);
         bytes
     }
+}
+
+/// The descent's byte arithmetic panics on a layout it cannot represent:
+/// lane bytes and coefficient rows each overflow `usize` before any buffer
+/// is touched.
+#[test]
+fn remainder_geometry_overflow_panics() {
+    let linear16 = poly::<Gf16>(&[Elem::<Gf16>::ZERO, Elem::<Gf16>::ONE]);
+    let tree16 = RemainderTree::<Gf16>::new(&[linear16], 4).expect("tree");
+    let mut scratch16 = tree16.scratch(1).expect("scratch");
+    panics_with("lane bytes exceeds", || {
+        tree16.remainders_into(&[], 0, usize::MAX, &mut scratch16, &mut []);
+    });
+    panics_with("coefficient rows exceeds", || {
+        tree16.remainders_into(&[], usize::MAX, 1, &mut scratch16, &mut []);
+    });
 }

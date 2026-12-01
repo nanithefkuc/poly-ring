@@ -9,6 +9,8 @@
 #[cfg(feature = "fft")]
 use crate::fields::{Gf8B, Gf16};
 #[cfg(feature = "fft")]
+use crate::oracles::panics_with;
+#[cfg(feature = "fft")]
 use butterfly_fft::transform::TransformPlan;
 #[cfg(feature = "fft")]
 use fgf::Elem;
@@ -21,23 +23,6 @@ use poly_ring::{eval::TransformScratch, eval::evaluate_coset_into, poly::Polynom
 use crate::oracles;
 #[cfg(feature = "fft")]
 use oracles::noise_poly;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 #[cfg(feature = "fft")]
 fn check_subspace_long_reduction() {

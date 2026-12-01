@@ -2,6 +2,7 @@
 //! oracle: structurally unrelated to the production path (scalar element
 //! loops only, no binomials, no translation powers, no remainder tree).
 
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
@@ -9,23 +10,6 @@ use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::eval::MultiplicityPlan;
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 /// The independent oracle: Taylor translation by the Horner recurrence on
 /// jets, one scalar element operation at a time.
@@ -312,31 +296,28 @@ fn errors_reject_before_mutating_and_scratch_survives() {
     let mut scratch = plan.scratch(2).expect("scratch");
 
     // Mismatched request lengths.
-    panics_with("", || {
+    panics_with("MultiplicityPlan::new: multiplicities", || {
         let _ = MultiplicityPlan::<Gf8B>::new(&points, &[2], 8);
     });
     // Capacity violations.
     let small_plan = MultiplicityPlan::<Gf8B>::new(&points, &[2, 2], 4).unwrap();
     let mut four = [Elem::<Gf8B>::ZERO; 4];
-    assert!(matches!(
-        small_plan.evaluate_into(&coefficients, &mut scratch, &mut four),
-        Err(poly_ring::MultiplicityError::CoefficientCapacity(
-            poly_ring::CoefficientCapacityError { .. }
-        ))
-    ));
+    panics_with("coefficients need", || {
+        let _ = small_plan.evaluate_into(&coefficients, &mut scratch, &mut four);
+    });
     let mut short = [Elem::<Gf8B>::ZERO; 3];
-    panics_with("", || {
+    panics_with("MultiplicityPlan::evaluate_into: output", || {
         let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut short);
     });
     // Batch beyond capacity.
     let packed = vec![0_u8; 5 * 4 * Gf8B::BYTES];
     let mut batched = vec![0_u8; 4 * 4 * Gf8B::BYTES];
-    panics_with("", || {
+    panics_with("lane capacity", || {
         let _ = plan.evaluate_batch_into(&packed, 5, 4, &mut scratch, &mut batched);
     });
     // Destination sentinels survive a wrong-length output.
     let mut sentinel = vec![0xAB_u8; 5 * 2 * Gf8B::BYTES];
-    panics_with("", || {
+    panics_with("evaluate_batch_into: output", || {
         let _ = plan.evaluate_batch_into(&packed[..5 * 2], 5, 2, &mut scratch, &mut sentinel);
     });
     assert!(sentinel.iter().all(|byte| *byte == 0xAB));

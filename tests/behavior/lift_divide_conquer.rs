@@ -10,10 +10,12 @@
 #[cfg(feature = "fft")]
 use crate::fields::Gf8B;
 #[cfg(feature = "fft")]
+use crate::oracles::panics_with;
+#[cfg(feature = "fft")]
 use fgf::Elem;
 #[cfg(feature = "fft")]
 use poly_ring::{
-    ResourceLimitError, RootError, ZeroBivariatePolynomialError, poly::Polynomial,
+    AlekhnovichError, ResourceLimitError, ZeroBivariatePolynomialError, poly::Polynomial,
     roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::alekhnovich_roots,
 };
 
@@ -45,7 +47,7 @@ fn zero_output_budget_fails_materialization() {
     let mut scratch = AlekhnovichScratch::<Gf8B>::new();
     assert_eq!(
         alekhnovich_roots(&rows, 10, forced_limits(0), &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich output roots",
             required: 1,
             limit: 0,
@@ -63,7 +65,7 @@ fn zero_family_budget_fails_scalar_materialization() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich intermediate families",
             required: 1,
             limit: 0,
@@ -137,12 +139,12 @@ fn zero_rows_skip_weighted_degree_and_verify() {
 #[cfg(feature = "fft")]
 #[test]
 fn empty_and_y_free_inputs_take_early_exits() {
-    use poly_ring::RootError;
+    use poly_ring::AlekhnovichError;
 
     let mut scratch = AlekhnovichScratch::<Gf8B>::new();
     assert_eq!(
         alekhnovich_roots(&[], 2, forced_limits(256), &mut scratch).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial(
+        Err(AlekhnovichError::ZeroBivariatePolynomial(
             ZeroBivariatePolynomialError
         ))
     );
@@ -165,7 +167,7 @@ fn empty_and_y_free_inputs_take_early_exits() {
 #[cfg(feature = "fft")]
 #[test]
 fn unit_work_budget_fails_the_first_coarse_split() {
-    use poly_ring::RootError;
+    use poly_ring::AlekhnovichError;
 
     let rows = single_root_rows();
     let mut scratch = AlekhnovichScratch::<Gf8B>::new();
@@ -173,7 +175,7 @@ fn unit_work_budget_fails_the_first_coarse_split() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich work items",
             required: 2,
             limit: 1,
@@ -186,7 +188,7 @@ fn unit_work_budget_fails_the_first_coarse_split() {
 #[cfg(feature = "fft")]
 #[test]
 fn exact_coefficient_budget_fails_the_coarse_charge() {
-    use poly_ring::RootError;
+    use poly_ring::AlekhnovichError;
 
     // Single-root rows at max_degree 4: weighted size 10 fits exactly.
     let rows = single_root_rows();
@@ -195,7 +197,7 @@ fn exact_coefficient_budget_fails_the_coarse_charge() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich coefficients",
             required: 16,
             limit: 10,
@@ -214,6 +216,21 @@ fn narrow_tail_enumeration_verifies_the_root() {
     assert_eq!(found.len(), 1);
     let expected = Polynomial::<Gf8B>::from_coefficients(&[b(3), b(5)]).expect("f");
     assert_eq!(found[0], expected);
+}
+
+/// A weighted input size that overflows `usize` is a geometry panic before
+/// any frame is pushed.
+#[cfg(feature = "fft")]
+#[test]
+fn weighted_size_overflow_panics() {
+    let rows = vec![
+        Polynomial::<Gf8B>::one().expect("row"),
+        Polynomial::<Gf8B>::one().expect("row"),
+    ];
+    let mut scratch = AlekhnovichScratch::<Gf8B>::new();
+    panics_with("Alekhnovich weighted input size", || {
+        let _ = alekhnovich_roots(&rows, usize::MAX / 2, forced_limits(64), &mut scratch);
+    });
 }
 
 /// Constant planted roots complete without tail work: the substituted

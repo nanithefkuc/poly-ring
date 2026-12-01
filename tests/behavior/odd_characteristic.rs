@@ -117,8 +117,7 @@ fn assert_hasse_matches_binomials<F: PolynomialField>(point: Elem<F>, seed: u64)
         .map(|degree| polynomial.coefficient(degree))
         .collect();
     let mut output = vec![Elem::<F>::ZERO; 9];
-    plan.apply_into(&coefficients, &mut output)
-        .expect("derivative");
+    plan.apply_into(&coefficients, &mut output);
     for (output_degree, slot) in output.iter().enumerate() {
         let source = output_degree + order;
         let expected = coefficients[source].mul(binomial::<F>(source, order));

@@ -255,16 +255,17 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         output: &mut Polynomial<F>,
     ) -> Result<(), InverseError> {
         scratch.r_old.assign_from(&self.modulus);
-        value.div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.r)?;
+        value
+            .div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.r)
+            .map_err(DivisionError::into_allocation)?;
         scratch.s_old.set_zero();
         scratch.s.assign_coefficients(&[Elem::<F>::ONE])?;
 
         while !scratch.r.is_zero() {
-            scratch.r_old.div_rem_into(
-                &scratch.r,
-                &mut scratch.quotient,
-                &mut scratch.remainder,
-            )?;
+            scratch
+                .r_old
+                .div_rem_into(&scratch.r, &mut scratch.quotient, &mut scratch.remainder)
+                .map_err(DivisionError::into_allocation)?;
             scratch
                 .quotient
                 .multiply_into(&scratch.s, &mut scratch.product)?;
@@ -283,7 +284,8 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         scratch.s_old.scale_assign(unit.inv());
         scratch
             .s_old
-            .div_rem_into(&self.modulus, &mut scratch.quotient, output)?;
+            .div_rem_into(&self.modulus, &mut scratch.quotient, output)
+            .map_err(DivisionError::into_allocation)?;
         Ok(())
     }
 

@@ -1,3 +1,4 @@
 /target
 /Cargo.lock
 /bench-records
+__pycache__/

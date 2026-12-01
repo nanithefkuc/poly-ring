@@ -11,9 +11,7 @@
 
 use alloc::vec::Vec;
 
-use crate::error::{
-    AllocationError, CoefficientCapacityError, DivisionError, DuplicatePointError, HermiteError,
-};
+use crate::error::{AllocationError, DivisionError, DuplicatePointError, HermiteError};
 use crate::jet::JetPlan;
 use crate::poly::{Polynomial, PolynomialField};
 use fgf::{Elem, FieldElem};
@@ -67,7 +65,11 @@ impl<F: PolynomialField> HermitePlan<F> {
     /// Panics when the slices disagree in length or the total weight cannot
     /// be represented, before any mutation.
     pub fn new(points: &[Elem<F>], multiplicities: &[usize]) -> Result<Self, HermiteError> {
-        crate::geometry::require_len("HermitePlan::new", points.len(), multiplicities.len());
+        crate::geometry::require_len(
+            "HermitePlan::new: multiplicities",
+            points.len(),
+            multiplicities.len(),
+        );
 
         // Store the points once: they are the field values every modulus
         // and point comparison reads.
@@ -216,7 +218,11 @@ impl<F: PolynomialField> HermitePlan<F> {
     ///
     /// Panics when `values` does not hold exactly the total weight.
     pub fn interpolate(&self, values: &[Elem<F>]) -> Result<Polynomial<F>, AllocationError> {
-        crate::geometry::require_len("HermitePlan::interpolate", self.total_weight, values.len());
+        crate::geometry::require_len(
+            "HermitePlan::interpolate: values",
+            self.total_weight,
+            values.len(),
+        );
         if self.total_weight == 0 {
             return Ok(Polynomial::zero());
         }
@@ -232,13 +238,11 @@ impl<F: PolynomialField> HermitePlan<F> {
             let translation = &self.translations[slot];
             let mut scratch = translation.scratch(1)?;
             let mut translated = alloc::vec![Elem::<F>::ZERO; weight];
-            translation
-                .evaluate_into(
-                    &values[offset..offset + weight],
-                    &mut scratch,
-                    &mut translated,
-                )
-                .map_err(CoefficientCapacityError::into_allocation)?;
+            translation.evaluate_into(
+                &values[offset..offset + weight],
+                &mut scratch,
+                &mut translated,
+            );
             let local = Polynomial::from_coefficients(&translated)?;
             result = result.add(
                 &local

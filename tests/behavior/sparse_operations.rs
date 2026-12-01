@@ -1,6 +1,7 @@
 //! Sparse operations behavior and error boundaries.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use poly_ring::{
@@ -10,23 +11,6 @@ use poly_ring::{
 
 use crate::oracles;
 use oracles::{noise, noise_poly};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -106,7 +90,7 @@ fn jet_output_validation_reports_byte_counts() {
     let _unit = core::mem::size_of::<Elem<Mersenne31>>();
     // One slot short: expected 2 units, actual 1.
     let mut short = [m31(0); 1];
-    panics_with("multivariate jet output", || {
+    panics_with("SparsePolynomial::evaluate_jet_into", || {
         p.evaluate_jet_into(&point, &orders, &mut short);
     });
     assert_eq!(short, [m31(0)]);
@@ -130,12 +114,16 @@ fn degree_overflows_are_checked_and_empty_has_no_leading_term() {
         term([2, 0], m31(1)),
         term([0, 1], m31(1)),
     ]);
-    panics_with("MonomialOrder::compare", || {
-        let _ = p.leading_term(&MonomialOrder::Weighted([usize::MAX, 1]));
-    });
-    panics_with("MonomialOrder::compare", || {
-        let _ = p.leading_term(&MonomialOrder::Weighted([usize::MAX, 0]));
-    });
+    // A saturated weighted dot product ranks without panicking.
+    for weights in [[usize::MAX, 1], [usize::MAX, 0]] {
+        assert_eq!(
+            p.leading_term(&MonomialOrder::Weighted(weights))
+                .expect("nonzero")
+                .exponents
+                .exponents(),
+            &[2, 0]
+        );
+    }
     assert!(
         SparsePolynomial::<Mersenne31, 2>::zero()
             .leading_term(&MonomialOrder::Lex)

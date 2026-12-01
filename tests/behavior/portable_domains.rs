@@ -3,6 +3,7 @@
 #[cfg(feature = "fft")]
 use crate::fields::Gf16;
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::eval::{DomainScratch, EvaluationDomain};
@@ -10,23 +11,6 @@ use poly_ring::internals::{EvaluationBackend, evaluation_backend};
 
 use crate::oracles;
 use oracles::{noise, noise_poly};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn distinct_points<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
@@ -116,24 +100,23 @@ fn transform_free_cosets_shift_the_span() {
 #[test]
 fn transform_free_subspace_validation() {
     let short = noise::<Gf8B>(1, 0xE102);
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short).map(|_| ()),
-        Err(poly_ring::SubspaceDomainError::NotSubspace(
-            poly_ring::NotSubspaceError { size: 8, limit: 8 }
-        ))
-    );
+    panics_with("basis holds", || {
+        let _ = EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short);
+    });
     let generator = Elem::<Gf8B>::GENERATOR;
     assert_eq!(
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(4, &[generator, generator])
             .map(|_| ()),
-        Err(poly_ring::SubspaceDomainError::NotSubspace(
-            poly_ring::NotSubspaceError { size: 4, limit: 4 }
+        Err(poly_ring::SubspaceDomainError::DependentBasis(
+            poly_ring::DependentBasisError { size: 4 }
         ))
     );
-    assert!(
-        EvaluationDomain::<Gf8B>::additive_subspace(512).is_err()
-            && EvaluationDomain::<Gf8B>::affine_coset(512, generator).is_err()
-    );
+    panics_with("field capacity", || {
+        let _ = EvaluationDomain::<Gf8B>::additive_subspace(512);
+    });
+    panics_with("field capacity", || {
+        let _ = EvaluationDomain::<Gf8B>::affine_coset(512, generator);
+    });
 }
 
 /// With the transform, subspace and coset domains evaluate and interpolate

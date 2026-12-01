@@ -2,36 +2,21 @@
 //! inconsistent affine systems, multi-dimensional kernels, and the
 //! enumeration/error boundaries.
 //!
-//! Enumeration overflow is typed: `Gf64` has order `2^64`, which does not
-//! fit `usize`, so the zero linearized polynomial returns
-//! `ConfigError::GeometryOverflow` instead of enumerating the field. The
-//! allocator-gated refusal of the root vector is covered in
-//! `alloc_resistance.rs`.
+//! Enumeration overflow is a geometry panic: `Gf64` has order `2^64`, which
+//! does not fit `usize`, so the zero linearized polynomial panics instead of
+//! enumerating the field. The allocator-gated refusal of the root vector is
+//! covered in `alloc_resistance.rs`.
 
 use crate::fields::{Gf8B, Gf8Normal, Gf12, Gf16, Gf64};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::Field;
 use fgf::FieldBuffer;
 use fgf::FieldElem;
 use fgf::binary::BinaryField;
-use poly_ring::{NotLinearizedError, RootError, poly::Polynomial, roots::linearized_roots};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
+use poly_ring::{
+    LinearizedRootError, NotLinearizedError, poly::Polynomial, roots::linearized_roots,
+};
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -184,7 +169,9 @@ fn non_linearized_coefficient_names_the_offending_degree() {
             b(0)
         )
         .map(|_| ()),
-        Err(RootError::NotLinearized(NotLinearizedError { degree: 0 }))
+        Err(LinearizedRootError::NotLinearized(NotLinearizedError {
+            degree: 0
+        }))
     );
     assert_eq!(
         linearized_roots(
@@ -192,7 +179,9 @@ fn non_linearized_coefficient_names_the_offending_degree() {
             b(0)
         )
         .map(|_| ()),
-        Err(RootError::NotLinearized(NotLinearizedError { degree: 3 }))
+        Err(LinearizedRootError::NotLinearized(NotLinearizedError {
+            degree: 3
+        }))
     );
 }
 

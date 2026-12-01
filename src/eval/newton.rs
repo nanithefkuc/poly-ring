@@ -12,9 +12,7 @@ use alloc::vec::Vec;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
-use crate::error::{
-    AllocationError, ArbitraryDomainError, DuplicatePointError, FieldCapacityError,
-};
+use crate::error::{AllocationError, ArbitraryDomainError, DuplicatePointError};
 use crate::poly::Polynomial;
 
 /// Point count at or below which incremental Newton interpolation wins over
@@ -38,23 +36,24 @@ impl<F: FieldBuffer> NewtonBasis<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ArbitraryDomainError`] for a support larger than the field
-    /// or duplicate points.
+    /// Returns [`ArbitraryDomainError::DuplicatePoint`] for duplicate
+    /// points, and [`ArbitraryDomainError::Allocation`] when a basis buffer
+    /// cannot be reserved.
     ///
     /// # Panics
     ///
-    /// Panics when the support is empty.
+    /// Panics when the support is empty or larger than the field.
     pub fn new(points: &[Elem<F>]) -> Result<Self, ArbitraryDomainError> {
         assert!(
             !points.is_empty(),
             "NewtonBasis::new: interpolation support must be nonzero"
         );
-        if points.len() as u128 > F::ORDER {
-            return Err(ArbitraryDomainError::FieldCapacity(FieldCapacityError {
-                points: points.len(),
-                field_order: F::ORDER,
-            }));
-        }
+        assert!(
+            points.len() as u128 <= F::ORDER,
+            "NewtonBasis::new: {} points exceed the field capacity of {} elements",
+            points.len(),
+            F::ORDER
+        );
         let mut partials = Vec::new();
         let mut denominators = Vec::new();
         partials
@@ -141,7 +140,11 @@ impl<F: FieldBuffer> NewtonBasis<F> {
         values: &[Elem<F>],
         output: &mut Polynomial<F>,
     ) -> Result<(), AllocationError> {
-        crate::geometry::require_len("NewtonBasis::interpolate_into", self.len(), values.len());
+        crate::geometry::require_len(
+            "NewtonBasis::interpolate_into: values",
+            self.len(),
+            values.len(),
+        );
         output.set_zero();
         for (((value, point), denominator), partial) in values
             .iter()

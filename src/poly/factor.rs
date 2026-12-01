@@ -6,8 +6,9 @@ use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 
 use crate::error::{
-    AllocationError, DivisionError, FactorizationError, FactorizationInvariantError,
-    NotEqualDegreeError, NotSquareFreeError, ZeroFactorDegreeError, ZeroPolynomialError,
+    AllocationError, DistinctDegreeFactorizationError, DivisionError,
+    EqualDegreeFactorizationError, FactorizationError, NotEqualDegreeError, NotSquareFreeError,
+    SquareFreeFactorizationError, ZeroPolynomialError,
 };
 use crate::fields::characteristic;
 use crate::geometry::try_zeroed;
@@ -50,13 +51,15 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`FactorizationError::ZeroPolynomial`] for zero, or propagates
-    /// checked arithmetic and allocation failures.
+    /// Returns [`SquareFreeFactorizationError::ZeroPolynomial`] for zero, or
+    /// propagates checked arithmetic and allocation failures.
     pub fn square_free_factorization(
         &self,
-    ) -> Result<Vec<SquareFreeFactor<F>>, FactorizationError> {
+    ) -> Result<Vec<SquareFreeFactor<F>>, SquareFreeFactorizationError> {
         if self.is_zero() {
-            return Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError));
+            return Err(SquareFreeFactorizationError::ZeroPolynomial(
+                ZeroPolynomialError,
+            ));
         }
         let mut factors = Vec::new();
         square_free_recursive(&self.monic(), 1, &mut factors)?;
@@ -71,18 +74,20 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`FactorizationError::ZeroPolynomial`] for zero and
-    /// [`FactorizationError::NotSquareFree`] when the input has a repeated
-    /// irreducible factor.
+    /// Returns [`DistinctDegreeFactorizationError::ZeroPolynomial`] for zero
+    /// and [`DistinctDegreeFactorizationError::NotSquareFree`] when the
+    /// input has a repeated irreducible factor.
     ///
     /// # Panics
     ///
     /// Panics when a factor index or multiplicity is not representable.
     pub fn distinct_degree_factorization(
         &self,
-    ) -> Result<Vec<DistinctDegreeFactor<F>>, FactorizationError> {
+    ) -> Result<Vec<DistinctDegreeFactor<F>>, DistinctDegreeFactorizationError> {
         if self.is_zero() {
-            return Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError));
+            return Err(DistinctDegreeFactorizationError::ZeroPolynomial(
+                ZeroPolynomialError,
+            ));
         }
         let mut remaining = self.monic();
         if remaining.degree().is_none_or(|degree| degree == 0) {
@@ -127,11 +132,9 @@ impl<F: FieldBuffer> Polynomial<F> {
         }
 
         if !remaining.is_one() {
-            let degree = remaining.degree().ok_or(FactorizationError::Invariant(
-                FactorizationInvariantError {
-                    reason: "a remaining distinct-degree factor was zero",
-                },
-            ))?;
+            let degree = remaining
+                .degree()
+                .expect("a nonzero remaining distinct-degree factor has a degree");
             push_group(&mut groups, remaining, degree)?;
         }
         Ok(groups)
@@ -153,41 +156,46 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`FactorizationError::ZeroFactorDegree`] when `factor_degree`
-    /// is zero, [`FactorizationError::NotSquareFree`] for repeated factors,
-    /// and [`FactorizationError::NotEqualDegree`] when an irreducible factor
-    /// has a different degree.
+    /// Returns [`EqualDegreeFactorizationError::NotSquareFree`] for repeated
+    /// factors and [`EqualDegreeFactorizationError::NotEqualDegree`] when an
+    /// irreducible factor has a different degree.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `factor_degree` is zero.
     pub fn equal_degree_factorization(
         &self,
         factor_degree: usize,
-    ) -> Result<Vec<Polynomial<F>>, FactorizationError> {
-        if factor_degree == 0 {
-            return Err(FactorizationError::ZeroFactorDegree(ZeroFactorDegreeError));
-        }
+    ) -> Result<Vec<Polynomial<F>>, EqualDegreeFactorizationError> {
+        assert!(
+            factor_degree != 0,
+            "Polynomial::equal_degree_factorization: factor degree must be positive"
+        );
         if self.is_zero() {
-            return Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError));
+            return Err(EqualDegreeFactorizationError::ZeroPolynomial(
+                ZeroPolynomialError,
+            ));
         }
         let monic = self.monic();
         if monic.is_one() {
             return Ok(Vec::new());
         }
 
-        let groups = monic.distinct_degree_factorization()?;
+        let groups = monic
+            .distinct_degree_factorization()
+            .map_err(DistinctDegreeFactorizationError::into_equal_degree)?;
         if groups.len() != 1
             || groups[0].factor_degree != factor_degree
             || groups[0].factor != monic
         {
-            return Err(FactorizationError::NotEqualDegree(NotEqualDegreeError {
-                factor_degree,
-            }));
+            return Err(EqualDegreeFactorizationError::NotEqualDegree(
+                NotEqualDegreeError { factor_degree },
+            ));
         }
 
-        let input_degree =
-            monic
-                .degree()
-                .ok_or(FactorizationError::Invariant(FactorizationInvariantError {
-                    reason: "a validated equal-degree input was zero",
-                }))?;
+        let input_degree = monic
+            .degree()
+            .expect("a validated equal-degree input is nonzero");
         let factor_count = input_degree / factor_degree;
         let mut pending = Vec::new();
         let mut output = Vec::new();
@@ -196,11 +204,9 @@ impl<F: FieldBuffer> Polynomial<F> {
         pending.push(monic);
 
         while let Some(factor) = pending.pop() {
-            let degree = factor.degree().ok_or(FactorizationError::Invariant(
-                FactorizationInvariantError {
-                    reason: "the equal-degree factor stack contained zero",
-                },
-            ))?;
+            let degree = factor
+                .degree()
+                .expect("the equal-degree factor stack contains only nonzero polynomials");
             if degree == factor_degree {
                 output.push(factor);
                 continue;
@@ -226,13 +232,20 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Returns [`FactorizationError::ZeroPolynomial`] for zero, or propagates
     /// checked arithmetic and allocation failures.
     pub fn factor(&self) -> Result<Vec<IrreducibleFactor<F>>, FactorizationError> {
-        let square_free = self.square_free_factorization()?;
+        let square_free = self
+            .square_free_factorization()
+            .map_err(SquareFreeFactorizationError::into_factorization)?;
         let mut output = Vec::new();
         for component in square_free {
-            for group in component.factor.distinct_degree_factorization()? {
+            for group in component
+                .factor
+                .distinct_degree_factorization()
+                .map_err(DistinctDegreeFactorizationError::into_allocation)?
+            {
                 for factor in group
                     .factor
-                    .equal_degree_factorization(group.factor_degree)?
+                    .equal_degree_factorization(group.factor_degree)
+                    .map_err(EqualDegreeFactorizationError::into_allocation)?
                 {
                     reserve_one(&mut output, "irreducible factors")?;
                     output.push(IrreducibleFactor {
@@ -258,9 +271,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`FactorizationError`] when supporting polynomial arithmetic or
+    /// Returns [`AllocationError`] when supporting polynomial arithmetic or
     /// storage fails.
-    pub fn is_irreducible(&self) -> Result<bool, FactorizationError> {
+    pub fn is_irreducible(&self) -> Result<bool, AllocationError> {
         let Some(degree) = self.degree() else {
             return Ok(false);
         };
@@ -272,7 +285,9 @@ impl<F: FieldBuffer> Polynomial<F> {
         if derivative.is_zero() || !monic.gcd(&derivative)?.is_one() {
             return Ok(false);
         }
-        let groups = monic.distinct_degree_factorization()?;
+        let groups = monic
+            .distinct_degree_factorization()
+            .map_err(DistinctDegreeFactorizationError::into_allocation)?;
         Ok(groups.len() == 1 && groups[0].factor_degree == degree && groups[0].factor == monic)
     }
 }
@@ -281,7 +296,7 @@ fn square_free_recursive<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
     multiplicity_scale: usize,
     output: &mut Vec<SquareFreeFactor<F>>,
-) -> Result<(), FactorizationError> {
+) -> Result<(), SquareFreeFactorizationError> {
     if polynomial.degree().is_none_or(|degree| degree == 0) {
         return Ok(());
     }
@@ -338,15 +353,12 @@ fn square_free_recursive<F: FieldBuffer>(
 
 fn characteristic_root<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
-) -> Result<Polynomial<F>, FactorizationError> {
+) -> Result<Polynomial<F>, SquareFreeFactorizationError> {
     let characteristic = characteristic::<F>();
     let step = characteristic_usize::<F>();
-    let degree =
-        polynomial
-            .degree()
-            .ok_or(FactorizationError::Invariant(FactorizationInvariantError {
-                reason: "a characteristic root was requested for zero",
-            }))?;
+    let degree = polynomial
+        .degree()
+        .expect("a characteristic root was requested for a nonzero polynomial");
     let count = degree / step + 1;
     let mut coefficients = try_zeroed::<Elem<F>>("characteristic-root coefficients", count)?;
     // The exponent stays in `u128` end to end: `ORDER / p` can exceed the
@@ -365,10 +377,12 @@ fn characteristic_root<F: FieldBuffer>(
 
 fn ensure_square_free<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
-) -> Result<(), FactorizationError> {
+) -> Result<(), DistinctDegreeFactorizationError> {
     let derivative = polynomial.formal_derivative()?;
     if derivative.is_zero() || !polynomial.gcd(&derivative)?.is_one() {
-        Err(FactorizationError::NotSquareFree(NotSquareFreeError))
+        Err(DistinctDegreeFactorizationError::NotSquareFree(
+            NotSquareFreeError,
+        ))
     } else {
         Ok(())
     }
@@ -384,7 +398,7 @@ type Split<F> = (Polynomial<F>, Polynomial<F>);
 fn split_equal_degree<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<Split<F>, FactorizationError> {
+) -> Result<Split<F>, EqualDegreeFactorizationError> {
     if characteristic::<F>() == 2 {
         split_binary_equal_degree(factor, irreducible_degree)
     } else {
@@ -399,13 +413,10 @@ fn split_with_candidate<F: FieldBuffer>(
     factor: &Polynomial<F>,
     candidate: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<Option<Split<F>>, FactorizationError> {
-    let factor_degree =
-        factor
-            .degree()
-            .ok_or(FactorizationError::Invariant(FactorizationInvariantError {
-                reason: "equal-degree splitting received zero",
-            }))?;
+) -> Result<Option<Split<F>>, EqualDegreeFactorizationError> {
+    let factor_degree = factor
+        .degree()
+        .expect("equal-degree splitting received a nonzero factor");
     let direct = factor.gcd(candidate)?;
     if is_proper_factor(&direct, factor_degree) {
         let quotient = factor
@@ -445,13 +456,10 @@ fn split_with_candidate<F: FieldBuffer>(
 fn split_binary_equal_degree<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<Split<F>, FactorizationError> {
-    let factor_degree =
-        factor
-            .degree()
-            .ok_or(FactorizationError::Invariant(FactorizationInvariantError {
-                reason: "equal-degree splitting received zero",
-            }))?;
+) -> Result<Split<F>, EqualDegreeFactorizationError> {
+    let factor_degree = factor
+        .degree()
+        .expect("equal-degree splitting received a nonzero factor");
     let extension_degree = usize::try_from(F::DEGREE).expect("field extension degree fits usize");
     for monomial_degree in 1..factor_degree {
         for unit in 0..extension_degree {
@@ -461,16 +469,14 @@ fn split_binary_equal_degree<F: FieldBuffer>(
             }
         }
     }
-    Err(FactorizationError::Invariant(FactorizationInvariantError {
-        reason: "the trace basis exhausted without an equal-degree separator",
-    }))
+    unreachable!("the trace basis exhausts only after separating every equal-degree factor")
 }
 
 /// The monomial `from_index(1 << unit) · X^degree`.
 fn basis_monomial<F: FieldBuffer>(
     unit: usize,
     monomial_degree: usize,
-) -> Result<Polynomial<F>, FactorizationError> {
+) -> Result<Polynomial<F>, EqualDegreeFactorizationError> {
     let mut coefficients = try_zeroed::<Elem<F>>("factorization candidate", monomial_degree + 1)?;
     coefficients[monomial_degree] =
         Elem::<F>::from_index(1_u128 << unit).expect("a unit index below the field order");
@@ -492,7 +498,7 @@ fn basis_monomial<F: FieldBuffer>(
 fn split_odd_equal_degree<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<Split<F>, FactorizationError> {
+) -> Result<Split<F>, EqualDegreeFactorizationError> {
     if let Some(split) = pseudorandom_split(factor, irreducible_degree)? {
         return Ok(split);
     }
@@ -506,13 +512,10 @@ fn split_odd_equal_degree<F: FieldBuffer>(
 fn pseudorandom_split<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<Option<Split<F>>, FactorizationError> {
-    let factor_degree =
-        factor
-            .degree()
-            .ok_or(FactorizationError::Invariant(FactorizationInvariantError {
-                reason: "equal-degree splitting received zero",
-            }))?;
+) -> Result<Option<Split<F>>, EqualDegreeFactorizationError> {
+    let factor_degree = factor
+        .degree()
+        .expect("equal-degree splitting received a nonzero factor");
     let mut stream = CandidateStream::new();
     for _ in 0..PSEUDORANDOM_DRAWS {
         let candidate = stream_candidate::<F>(&mut stream, factor_degree)?;
@@ -534,13 +537,10 @@ fn pseudorandom_split<F: FieldBuffer>(
 fn split_by_sweep<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<Split<F>, FactorizationError> {
-    let factor_degree =
-        factor
-            .degree()
-            .ok_or(FactorizationError::Invariant(FactorizationInvariantError {
-                reason: "equal-degree splitting received zero",
-            }))?;
+) -> Result<Split<F>, EqualDegreeFactorizationError> {
+    let factor_degree = factor
+        .degree()
+        .expect("equal-degree splitting received a nonzero factor");
     let mut digits = try_zeroed::<u128>("factorization candidate digits", factor_degree)?;
     loop {
         for candidate_degree in 1..=factor_degree {
@@ -561,7 +561,7 @@ fn split_by_sweep<F: FieldBuffer>(
 fn stream_candidate<F: FieldBuffer>(
     stream: &mut CandidateStream,
     coefficient_count: usize,
-) -> Result<Polynomial<F>, FactorizationError> {
+) -> Result<Polynomial<F>, EqualDegreeFactorizationError> {
     let mut coefficients = try_zeroed::<Elem<F>>("factorization candidate", coefficient_count)?;
     for coefficient in &mut coefficients {
         *coefficient = stream.element::<F>();
@@ -600,7 +600,7 @@ impl CandidateStream {
 fn candidate_polynomial<F: FieldBuffer>(
     digits: &[u128],
     degree: usize,
-) -> Result<Polynomial<F>, FactorizationError> {
+) -> Result<Polynomial<F>, EqualDegreeFactorizationError> {
     let mut coefficients = try_zeroed::<Elem<F>>("factorization candidate", degree + 1)?;
     for (coefficient, &digit) in coefficients[..degree].iter_mut().zip(digits) {
         *coefficient = digit_element::<F>(digit);
@@ -650,7 +650,7 @@ fn absolute_trace<F: FieldBuffer>(
     candidate: &Polynomial<F>,
     modulus: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<Polynomial<F>, FactorizationError> {
+) -> Result<Polynomial<F>, EqualDegreeFactorizationError> {
     let rounds = usize::try_from(F::ORDER.trailing_zeros())
         .ok()
         .and_then(|extension| extension.checked_mul(irreducible_degree))
@@ -674,7 +674,7 @@ fn quadratic_character<F: FieldBuffer>(
     candidate: &Polynomial<F>,
     modulus: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<Polynomial<F>, FactorizationError> {
+) -> Result<Polynomial<F>, EqualDegreeFactorizationError> {
     let half_base_order = (F::ORDER - 1) / 2;
     let mut term = candidate
         .pow_mod(half_base_order, modulus)
@@ -709,7 +709,7 @@ fn push_square_free<F: FieldBuffer>(
     output: &mut Vec<SquareFreeFactor<F>>,
     factor: Polynomial<F>,
     multiplicity: usize,
-) -> Result<(), FactorizationError> {
+) -> Result<(), SquareFreeFactorizationError> {
     reserve_one(output, "square-free factors")?;
     output.push(SquareFreeFactor {
         factor,
@@ -722,7 +722,7 @@ fn push_group<F: FieldBuffer>(
     output: &mut Vec<DistinctDegreeFactor<F>>,
     factor: Polynomial<F>,
     factor_degree: usize,
-) -> Result<(), FactorizationError> {
+) -> Result<(), DistinctDegreeFactorizationError> {
     reserve_one(output, "distinct-degree factors")?;
     output.push(DistinctDegreeFactor {
         factor,
@@ -735,28 +735,28 @@ fn reserve_polynomials<F: FieldBuffer>(
     values: &mut Vec<Polynomial<F>>,
     capacity: usize,
     context: &'static str,
-) -> Result<(), FactorizationError> {
+) -> Result<(), AllocationError> {
     if values.capacity() < capacity {
+        let additional = capacity - values.capacity();
+        crate::geometry::checked_capacity::<Polynomial<F>>(context, capacity);
         values
-            .try_reserve_exact(capacity - values.capacity())
-            .map_err(|_| {
-                FactorizationError::Allocation(AllocationError {
-                    context,
-                    elements: capacity,
-                    element_size: core::mem::size_of::<Polynomial<F>>(),
-                })
+            .try_reserve_exact(additional)
+            .map_err(|_| AllocationError {
+                context,
+                elements: capacity,
+                element_size: core::mem::size_of::<Polynomial<F>>(),
             })?;
     }
     Ok(())
 }
 
-fn reserve_one<T>(values: &mut Vec<T>, context: &'static str) -> Result<(), FactorizationError> {
-    values.try_reserve(1).map_err(|_| {
-        FactorizationError::Allocation(AllocationError {
-            context,
-            elements: values.len().saturating_add(1),
-            element_size: core::mem::size_of::<T>(),
-        })
+fn reserve_one<T>(values: &mut Vec<T>, context: &'static str) -> Result<(), AllocationError> {
+    let elements = values.len().saturating_add(1);
+    crate::geometry::checked_capacity::<T>(context, elements);
+    values.try_reserve(1).map_err(|_| AllocationError {
+        context,
+        elements,
+        element_size: core::mem::size_of::<T>(),
     })?;
     Ok(())
 }

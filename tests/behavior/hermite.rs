@@ -5,28 +5,12 @@
 //! plan under test alone.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
     DuplicatePointError, HermiteError, eval::HermitePlan, eval::interpolate_lagrange,
     poly::Polynomial,
 };
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -135,11 +119,11 @@ fn degenerate_requests_hold_their_contracts() {
     ));
 
     // Length mismatch on construction and on interpolation.
-    panics_with("", || {
+    panics_with("HermitePlan::new: multiplicities", || {
         let _ = HermitePlan::<Mersenne31>::new(&[m31(1)], &[]);
     });
     let plan = HermitePlan::<Mersenne31>::new(&[m31(1)], &[3]).expect("plan");
-    panics_with("", || {
+    panics_with("HermitePlan::interpolate: values", || {
         let _ = plan.interpolate(&[m31(1), m31(2)]);
     });
 }

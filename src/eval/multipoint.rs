@@ -167,7 +167,7 @@ pub fn interpolate_lagrange<F: FieldBuffer>(
     points: &[Elem<F>],
     values: &[Elem<F>],
 ) -> Result<Polynomial<F>, ArbitraryDomainError> {
-    crate::geometry::require_len("interpolate_lagrange", points.len(), values.len());
+    crate::geometry::require_len("interpolate_lagrange: values", points.len(), values.len());
     if let Some((first, second)) = super::duplicate::find_duplicate::<F>(points) {
         return Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
             first,

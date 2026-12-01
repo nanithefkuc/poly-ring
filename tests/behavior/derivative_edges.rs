@@ -10,25 +10,9 @@
 //! live here, each against hand-expanded binomial values.
 
 use crate::fields::{Gf8B, Goldilocks, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::{Elem, FieldBuffer};
-use poly_ring::{CoefficientCapacityError, derivative::DerivativePlan};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
+use poly_ring::derivative::DerivativePlan;
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -45,10 +29,10 @@ fn binary_scalar_derivative_applies_the_parity_mask() {
     let plan = DerivativePlan::<Gf8B>::new(1, 8).expect("plan");
     assert_eq!(plan.order(), 1);
     assert_eq!(plan.max_coefficients(), 8);
-    assert_eq!(plan.output_coefficients(4).expect("output"), 3);
+    assert_eq!(plan.output_coefficients(4), 3);
     let input = [gf8b(1), gf8b(1), gf8b(1), gf8b(1)];
     let mut output = [gf8b(0); 3];
-    plan.apply_into(&input, &mut output).expect("apply");
+    plan.apply_into(&input, &mut output);
     assert_eq!(output, [gf8b(1), gf8b(0), gf8b(1)]);
 }
 
@@ -57,32 +41,24 @@ fn binary_scalar_derivative_applies_the_parity_mask() {
 #[test]
 fn capacity_contracts_hold() {
     let plan = DerivativePlan::<Mersenne31>::new(8, 8).expect("plan");
-    assert_eq!(plan.output_coefficients(8).expect("output"), 0);
-    assert_eq!(plan.output_coefficients(3).expect("output"), 0);
-    assert_eq!(
-        plan.output_coefficients(9).map(|_| ()),
-        Err(CoefficientCapacityError {
-            maximum: 8,
-            actual: 9
-        })
-    );
+    assert_eq!(plan.output_coefficients(8), 0);
+    assert_eq!(plan.output_coefficients(3), 0);
+    panics_with("DerivativePlan::output_coefficients", || {
+        let _ = plan.output_coefficients(9);
+    });
 
     let input = [m31(1); 9];
     let mut output = [m31(0); 1];
-    assert_eq!(
-        plan.apply_into(&input, &mut output).map(|_| ()),
-        Err(CoefficientCapacityError {
-            maximum: 8,
-            actual: 9
-        })
-    );
+    panics_with("DerivativePlan::output_coefficients", || {
+        plan.apply_into(&input, &mut output);
+    });
 
     // A short output is rejected before any write happens.
     let plan = DerivativePlan::<Mersenne31>::new(2, 8).expect("plan");
     let input = [m31(1), m31(2), m31(3), m31(4)];
     let mut output = [m31(0); 1];
-    panics_with("", || {
-        let _ = plan.apply_into(&input, &mut output);
+    panics_with("DerivativePlan::apply_into: output", || {
+        plan.apply_into(&input, &mut output);
     });
     assert_eq!(output, [m31(0)]);
 }
@@ -100,8 +76,7 @@ fn binary_batch_rows_match_the_scalar_parity_rule() {
         }
     }
     let mut output = [0_u8; 6];
-    plan.apply_batch_into(&packed, 4, 2, &mut output)
-        .expect("batch");
+    plan.apply_batch_into(&packed, 4, 2, &mut output);
     let expected: [[u8; 3]; 2] = [[1, 0, 1], [0, 0, 0]];
     for (degree, slot) in output.as_chunks::<2>().0.iter().enumerate() {
         for (lane, row) in expected.iter().enumerate() {
@@ -134,14 +109,12 @@ fn prime_batch_derivative_canonicalizes_alias_lanes() {
     for word in clean_words {
         clean.extend_from_slice(&word.to_le_bytes());
     }
-    let output_count = plan.output_coefficients(4).expect("output");
+    let output_count = plan.output_coefficients(4);
 
     let mut raw_output = vec![0_u8; output_count * Mersenne31::BYTES];
     let mut clean_output = vec![0_u8; output_count * Mersenne31::BYTES];
-    plan.apply_batch_into(&raw, 4, 1, &mut raw_output)
-        .expect("raw");
-    plan.apply_batch_into(&clean, 4, 1, &mut clean_output)
-        .expect("clean");
+    plan.apply_batch_into(&raw, 4, 1, &mut raw_output);
+    plan.apply_batch_into(&clean, 4, 1, &mut clean_output);
     assert_eq!(raw_output, clean_output);
 
     let plan = DerivativePlan::<Goldilocks>::new(1, 4).expect("plan");
@@ -157,10 +130,8 @@ fn prime_batch_derivative_canonicalizes_alias_lanes() {
     }
     let mut raw_output = vec![0_u8; output_count * Goldilocks::BYTES];
     let mut clean_output = vec![0_u8; output_count * Goldilocks::BYTES];
-    plan.apply_batch_into(&raw, 4, 1, &mut raw_output)
-        .expect("raw");
-    plan.apply_batch_into(&clean, 4, 1, &mut clean_output)
-        .expect("clean");
+    plan.apply_batch_into(&raw, 4, 1, &mut raw_output);
+    plan.apply_batch_into(&clean, 4, 1, &mut clean_output);
     assert_eq!(raw_output, clean_output);
 }
 
@@ -171,21 +142,16 @@ fn batch_geometry_errors_name_the_buffer() {
     let mut output = [0_u8; 6];
 
     // Three bytes cannot hold four one-lane rows.
-    panics_with("", || {
-        let _ = plan.apply_batch_into(&[0_u8; 3], 4, 1, &mut output);
+    panics_with("DerivativePlan::apply_batch_into: coefficients", || {
+        plan.apply_batch_into(&[0_u8; 3], 4, 1, &mut output);
     });
     // Five rows exceed the prepared capacity of four.
-    assert_eq!(
-        plan.apply_batch_into(&[0_u8; 5], 5, 1, &mut output)
-            .map(|_| ()),
-        Err(CoefficientCapacityError {
-            maximum: 4,
-            actual: 5
-        })
-    );
+    panics_with("DerivativePlan::output_coefficients", || {
+        plan.apply_batch_into(&[0_u8; 5], 5, 1, &mut output);
+    });
     // Two output bytes cannot hold three one-lane rows.
-    panics_with("", || {
-        let _ = plan.apply_batch_into(&[0_u8; 4], 4, 1, &mut output[..2]);
+    panics_with("DerivativePlan::apply_batch_into: output", || {
+        plan.apply_batch_into(&[0_u8; 4], 4, 1, &mut output[..2]);
     });
     assert_eq!(output, [0_u8; 6]);
 }

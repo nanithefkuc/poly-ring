@@ -22,9 +22,10 @@ use core::cmp::Ordering;
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldBuffer, FieldElem};
 
+#[cfg(feature = "fft")]
+use crate::error::AlekhnovichError;
 use crate::error::{
-    AllocationError, ResourceLimitError, RootError, RootInvariantError,
-    ZeroBivariatePolynomialError,
+    AllocationError, ResourceLimitError, RothRuckensteinError, ZeroBivariatePolynomialError,
 };
 use crate::poly::Polynomial;
 #[cfg(feature = "fft")]
@@ -167,13 +168,13 @@ impl<F: FieldBuffer> Frame<F> {
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when supporting arithmetic fails, the rows are
-/// empty, or a caller-provided limit is reached.
+/// Returns [`RothRuckensteinError`] when supporting arithmetic fails, the
+/// rows are empty, or a caller-provided limit is reached.
 pub fn roth_ruckenstein_roots<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: RothRuckensteinLimits,
-) -> Result<Vec<Polynomial<F>>, RootError> {
+) -> Result<Vec<Polynomial<F>>, RothRuckensteinError> {
     let mut scratch = RothRuckensteinScratch::new();
     let mut output = Vec::new();
     roth_ruckenstein_roots_into(&mut output, rows, max_degree, limits, &mut scratch)?;
@@ -188,13 +189,14 @@ pub fn roth_ruckenstein_roots<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when supporting arithmetic fails, the rows are
-/// empty, or a caller-provided limit is reached.
+/// Returns [`RothRuckensteinError`] when supporting arithmetic fails, the
+/// rows are empty, or a caller-provided limit is reached.
 ///
 /// # Panics
 ///
-/// The internal frame-stack expectations hold for the geometry this
-/// function constructs itself.
+/// Panics before mutating `output` or `scratch` when `max_degree + 1` is not
+/// representable. The internal frame-stack expectations hold for the
+/// geometry this function constructs itself.
 // A faithful lift of gs-engine's iterative prefix lifting; the explicit
 // frame loop reads as one traversal.
 #[allow(clippy::too_many_lines)]
@@ -204,30 +206,28 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
     max_degree: usize,
     limits: RothRuckensteinLimits,
     scratch: &mut RothRuckensteinScratch<F>,
-) -> Result<(), RootError> {
-    scratch.recycle_frames();
-    while let Some(mut candidate) = output.pop() {
-        candidate.set_zero();
-        scratch.candidate_pool.push(candidate);
-    }
-    if rows.is_empty() {
-        return Err(RootError::ZeroBivariatePolynomial(
-            ZeroBivariatePolynomialError,
-        ));
-    }
+) -> Result<(), RothRuckensteinError> {
+    // Validate the caller's request before draining `output` or recycling
+    // scratch, so a rejected call leaves both unchanged.
     let coefficient_count = max_degree.checked_add(1).unwrap_or_else(|| {
         panic!(
             "roth_ruckenstein_roots_into: Roth–Ruckenstein coefficient count exceeds the address space"
         )
     });
-    let y_degree = rows
-        .len()
-        .checked_sub(1)
-        .ok_or(RootError::ZeroBivariatePolynomial(
+    if rows.is_empty() {
+        return Err(RothRuckensteinError::ZeroBivariatePolynomial(
             ZeroBivariatePolynomialError,
-        ))?;
+        ));
+    }
+    let y_degree = rows.len() - 1;
     if y_degree == 0 {
+        output.clear();
         return Ok(());
+    }
+    scratch.recycle_frames();
+    while let Some(mut candidate) = output.pop() {
+        candidate.set_zero();
+        scratch.candidate_pool.push(candidate);
     }
     enforce_limit("Roth–Ruckenstein work items", 1, limits.max_work_items)?;
 
@@ -243,9 +243,9 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
         scratch.prefix.resize(coefficient_count, Elem::<F>::ZERO);
     }
     scratch.prefix[..coefficient_count].fill(Elem::<F>::ZERO);
-    let initial_valuation = rows_x_valuation(rows).ok_or(RootError::ZeroBivariatePolynomial(
-        ZeroBivariatePolynomialError,
-    ))?;
+    let initial_valuation = rows_x_valuation(rows).ok_or(
+        RothRuckensteinError::ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
+    )?;
     let mut initial = scratch.frame_pool.pop().unwrap_or_else(Frame::empty);
     rows_divide_by_x_power_into(
         rows,
@@ -345,10 +345,8 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
             &mut scratch.row_pool,
             &mut scratch.shifted,
         )?;
-        let valuation =
-            rows_x_valuation(&scratch.shifted).ok_or(RootError::Invariant(RootInvariantError {
-                reason: "a nonzero Y substitution produced zero",
-            }))?;
+        let valuation = rows_x_valuation(&scratch.shifted)
+            .expect("a nonzero Y substitution produces a nonzero row set");
         let mut child = scratch.frame_pool.pop().unwrap_or_else(Frame::empty);
         rows_divide_by_x_power_into(
             &scratch.shifted,
@@ -386,7 +384,7 @@ fn fill_frame_roots<F: BinaryField + FieldBuffer>(
     constant_y: &mut Polynomial<F>,
     field_roots: &mut BinaryRootScratch<F>,
     roots: &mut Vec<Elem<F>>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     constant_y_polynomial_into(transformed, coeffs, constant_y)?;
     let all_roots = binary_field_roots_into(roots, constant_y, field_roots)?;
     debug_assert!(!all_roots);
@@ -398,7 +396,7 @@ fn constant_y_polynomial_into<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     coeffs: &mut Vec<Elem<F>>,
     out: &mut Polynomial<F>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     coeffs.clear();
     let count = rows.len();
     if coeffs.capacity() < count {
@@ -414,13 +412,11 @@ fn constant_y_polynomial_into<F: FieldBuffer>(
         coeffs.push(row.coefficient(0));
     }
     out.assign_coefficients(coeffs)?;
-    if out.is_zero() {
-        Err(RootError::Invariant(RootInvariantError {
-            reason: "an X-normalized polynomial yielded a zero constant-X polynomial",
-        }))
-    } else {
-        Ok(())
-    }
+    assert!(
+        !out.is_zero(),
+        "constant_y_polynomial_into: an X-normalized row set yielded a zero constant-X polynomial"
+    );
+    Ok(())
 }
 
 /// Order polynomial candidates deterministically: lexicographically by
@@ -447,13 +443,13 @@ pub(super) fn enforce_limit(
     resource: &'static str,
     required: usize,
     limit: usize,
-) -> Result<(), RootError> {
+) -> Result<(), ResourceLimitError> {
     if required > limit {
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(ResourceLimitError {
             resource,
             required,
             limit,
-        }))
+        })
     } else {
         Ok(())
     }
@@ -485,9 +481,10 @@ fn prepare_rows<F: FieldBuffer>(
     rows: &mut Vec<Polynomial<F>>,
     count: usize,
     pool: &mut Vec<Polynomial<F>>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     recycle_rows(rows, pool);
     if rows.capacity() < count {
+        crate::geometry::checked_capacity::<Polynomial<F>>("lifting rows", count);
         rows.try_reserve(count).map_err(|_| AllocationError {
             context: "lifting rows",
             elements: count,
@@ -532,10 +529,12 @@ fn rows_divide_by_x_power_into<F: FieldBuffer>(
     power: usize,
     pool: &mut Vec<Polynomial<F>>,
     out: &mut Vec<Polynomial<F>>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     prepare_rows(out, rows.len(), pool)?;
     for (destination, source) in out.iter_mut().zip(rows) {
-        source.divide_by_x_power_into(power, destination)?;
+        source
+            .divide_by_x_power_into(power, destination)
+            .map_err(crate::error::DivisionError::into_allocation)?;
     }
     normalize_rows(out, pool);
     Ok(())
@@ -548,7 +547,7 @@ fn rows_substitute_y_linear_into<F: FieldBuffer>(
     powers: &mut Vec<Elem<F>>,
     pool: &mut Vec<Polynomial<F>>,
     out: &mut Vec<Polynomial<F>>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     let Some(y_degree) = rows.len().checked_sub(1) else {
         recycle_rows(out, pool);
         return Ok(());
@@ -597,7 +596,7 @@ fn rows_has_root_with<F: FieldBuffer>(
     candidate: &Polynomial<F>,
     accumulator: &mut Polynomial<F>,
     product: &mut Polynomial<F>,
-) -> Result<bool, RootError> {
+) -> Result<bool, AllocationError> {
     accumulator.set_zero();
     for coefficient in rows.iter().rev() {
         accumulator.multiply_into(candidate, product)?;
@@ -804,15 +803,15 @@ impl<F: BinaryField + FieldBuffer> Default for AlekhnovichScratch<F> {
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when supporting arithmetic fails, the rows are
-/// empty, or a caller-provided limit is reached.
+/// Returns [`AlekhnovichError`] when supporting arithmetic fails, the rows
+/// are empty, or a caller-provided limit is reached.
 #[cfg(feature = "fft")]
 pub fn alekhnovich_roots<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: AlekhnovichLimits,
     scratch: &mut AlekhnovichScratch<F>,
-) -> Result<Vec<Polynomial<F>>, RootError> {
+) -> Result<Vec<Polynomial<F>>, AlekhnovichError> {
     let mut output = Vec::new();
     alekhnovich_roots_into(&mut output, rows, max_degree, limits, scratch)?;
     Ok(output)
@@ -829,8 +828,8 @@ pub fn alekhnovich_roots<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when supporting arithmetic fails, the rows are
-/// empty, or a caller-provided limit is reached.
+/// Returns [`AlekhnovichError`] when supporting arithmetic fails, the rows
+/// are empty, or a caller-provided limit is reached.
 #[cfg(feature = "fft")]
 pub fn alekhnovich_roots_into<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
@@ -838,7 +837,7 @@ pub fn alekhnovich_roots_into<F: BinaryField + FieldBuffer>(
     max_degree: usize,
     limits: AlekhnovichLimits,
     scratch: &mut AlekhnovichScratch<F>,
-) -> Result<(), RootError> {
+) -> Result<(), AlekhnovichError> {
     scratch.clear();
     let result = alekhnovich_roots_inner(rows, max_degree, limits, scratch, output);
     scratch.clear();
@@ -855,27 +854,22 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
     limits: AlekhnovichLimits,
     scratch: &mut AlekhnovichScratch<F>,
     output: &mut Vec<Polynomial<F>>,
-) -> Result<(), RootError> {
+) -> Result<(), AlekhnovichError> {
     if rows.is_empty() {
-        return Err(RootError::ZeroBivariatePolynomial(
+        return Err(AlekhnovichError::ZeroBivariatePolynomial(
             ZeroBivariatePolynomialError,
         ));
     }
-    let y_degree = rows
-        .len()
-        .checked_sub(1)
-        .ok_or(RootError::ZeroBivariatePolynomial(
-            ZeroBivariatePolynomialError,
-        ))?;
+    let y_degree = rows.len() - 1;
     if y_degree == 0 {
         output.clear();
         return Ok(());
     }
-    let initial_valuation = rows_x_valuation(rows).ok_or(RootError::ZeroBivariatePolynomial(
-        ZeroBivariatePolynomialError,
-    ))?;
+    let initial_valuation = rows_x_valuation(rows).ok_or(
+        AlekhnovichError::ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
+    )?;
     let poly_weighted_degree = rows_weighted_degree(rows, max_degree).ok_or(
-        RootError::ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
+        AlekhnovichError::ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
     )?;
     let composition_degree = poly_weighted_degree
         .checked_sub(initial_valuation)
@@ -918,7 +912,8 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
             max_degree,
             RothRuckensteinLimits::new(limits.max_work_items, limits.max_output_roots),
             &mut scratch.roth,
-        );
+        )
+        .map_err(RothRuckensteinError::into_alekhnovich);
     }
 
     // The exact-composition frame is only needed by the divide-and-conquer
@@ -987,11 +982,10 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                         &scratch.constant_y,
                         &mut scratch.field_roots,
                     )?;
-                    if all_field {
-                        return Err(RootError::Invariant(RootInvariantError {
-                            reason: "an X-normalized Alekhnovich node has zero constant-X row",
-                        }));
-                    }
+                    assert!(
+                        !all_field,
+                        "alekhnovich_roots_into: an X-normalized node has a nonzero constant-X row"
+                    );
                     let mut families = Vec::new();
                     reserve_exact::<AffineRootFamily<F>>(
                         &mut families,
@@ -1035,7 +1029,7 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                 }
             }
             FrameState::AwaitCoarse => {
-                let coarse = take_completed(scratch)?;
+                let coarse = take_completed(scratch);
                 frame.state = FrameState::Refine {
                     coarse,
                     next: 0,
@@ -1071,7 +1065,8 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                     &mut scratch.products,
                     &mut scratch.transformed,
                     &mut scratch.row_pool,
-                )?;
+                )
+                .map_err(crate::error::ProductError::into_allocation)?;
                 let Some(valuation) = rows_x_valuation(&scratch.transformed) else {
                     insert_family(&mut refined, family, &mut budget, limits)?;
                     frame.state = FrameState::Refine {
@@ -1117,7 +1112,7 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                 mut refined,
                 family,
             } => {
-                let tails = take_completed(scratch)?;
+                let tails = take_completed(scratch);
                 for tail in tails {
                     let tail_degree = family
                         .tail_degree
@@ -1147,7 +1142,7 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
         }
     }
 
-    let families = take_completed(scratch)?;
+    let families = take_completed(scratch);
     *output = materialize_candidates(max_degree, y_degree, families, limits)?;
     Ok(())
 }
@@ -1209,7 +1204,8 @@ fn rows_truncated_x<F: FieldBuffer>(
 fn rows_divide_by_x_power<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     power: usize,
-) -> Result<Vec<Polynomial<F>>, RootError> {
+) -> Result<Vec<Polynomial<F>>, AllocationError> {
+    crate::geometry::checked_capacity::<Polynomial<F>>("bivariate X-power quotient", rows.len());
     let mut divided = Vec::new();
     divided
         .try_reserve_exact(rows.len())
@@ -1219,7 +1215,10 @@ fn rows_divide_by_x_power<F: FieldBuffer>(
             element_size: core::mem::size_of::<Polynomial<F>>(),
         })?;
     for row in rows {
-        divided.push(row.divide_by_x_power(power)?);
+        divided.push(
+            row.divide_by_x_power(power)
+                .map_err(crate::error::DivisionError::into_allocation)?,
+        );
     }
     Ok(divided)
 }
@@ -1248,7 +1247,7 @@ impl Budget {
         coefficients: usize,
         structural_bytes: usize,
         limits: AlekhnovichLimits,
-    ) -> Result<(), RootError> {
+    ) -> Result<(), AlekhnovichError> {
         let required_coefficients =
             self.coefficients
                 .checked_add(coefficients)
@@ -1287,12 +1286,16 @@ fn push_frame<F: BinaryField + FieldBuffer>(
     frame: DncFrame<F>,
     budget: &mut Budget,
     limits: AlekhnovichLimits,
-) -> Result<(), RootError> {
+) -> Result<(), AlekhnovichError> {
     let required = budget
         .work_items
         .checked_add(1)
         .unwrap_or_else(|| panic!("Alekhnovich budget: work item count exceeds the address space"));
     enforce_limit("Alekhnovich work items", required, limits.max_work_items)?;
+    crate::geometry::checked_capacity::<DncFrame<F>>(
+        "Alekhnovich explicit work stack",
+        scratch.frames.len() + 1,
+    );
     scratch.frames.try_reserve(1).map_err(|_| AllocationError {
         context: "Alekhnovich explicit work stack",
         elements: scratch.frames.len() + 1,
@@ -1315,13 +1318,11 @@ fn finish_frame<F: BinaryField + FieldBuffer>(
 #[cfg(feature = "fft")]
 fn take_completed<F: BinaryField + FieldBuffer>(
     scratch: &mut AlekhnovichScratch<F>,
-) -> Result<Vec<AffineRootFamily<F>>, RootError> {
+) -> Vec<AffineRootFamily<F>> {
     scratch
         .completed
         .take()
-        .ok_or(RootError::Invariant(RootInvariantError {
-            reason: "an Alekhnovich frame resumed without a child result",
-        }))
+        .expect("an Alekhnovich frame resumes with its child result")
 }
 
 #[cfg(feature = "fft")]
@@ -1330,7 +1331,7 @@ fn insert_family<F: BinaryField + FieldBuffer>(
     family: AffineRootFamily<F>,
     budget: &mut Budget,
     limits: AlekhnovichLimits,
-) -> Result<(), RootError> {
+) -> Result<(), AlekhnovichError> {
     if families
         .iter()
         .any(|existing| family_contains(existing, &family))
@@ -1382,7 +1383,7 @@ fn materialize_candidates<F: BinaryField + FieldBuffer>(
     y_degree: usize,
     families: Vec<AffineRootFamily<F>>,
     limits: AlekhnovichLimits,
-) -> Result<Vec<Polynomial<F>>, RootError> {
+) -> Result<Vec<Polynomial<F>>, AlekhnovichError> {
     let coefficient_count = max_degree.checked_add(1).unwrap_or_else(|| {
         panic!("Alekhnovich output: coefficient count exceeds the address space")
     });
@@ -1436,7 +1437,7 @@ fn materialize_candidates<F: BinaryField + FieldBuffer>(
 fn materialize_family<F: BinaryField + FieldBuffer>(
     family: &AffineRootFamily<F>,
     branch: &mut Vec<Polynomial<F>>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     branch.clear();
     branch.try_reserve(1).map_err(|_| AllocationError {
         context: "Alekhnovich family completions",
@@ -1452,7 +1453,8 @@ fn reserve_exact<T>(
     values: &mut Vec<T>,
     additional: usize,
     context: &'static str,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
+    crate::geometry::checked_capacity::<T>(context, additional);
     values
         .try_reserve_exact(additional)
         .map_err(|_| AllocationError {
@@ -1460,5 +1462,4 @@ fn reserve_exact<T>(
             elements: additional,
             element_size: core::mem::size_of::<T>(),
         })
-        .map_err(RootError::from)
 }

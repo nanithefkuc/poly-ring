@@ -6,6 +6,7 @@
 //! so a sign or factor error cannot hide.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::Field;
 use fgf::FieldBuffer;
@@ -13,23 +14,6 @@ use poly_ring::{
     poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex, poly::SparsePolynomial,
     poly::Term,
 };
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -174,11 +158,14 @@ fn empty_and_missing_monomials_read_as_zero() {
     );
     let polynomial = poly2::<Mersenne31>(vec![term([1, 0], m31(4))]);
     assert_eq!(polynomial.coefficient(&MultiIndex::new([0, 1])), m31(0));
-    // A weighted comparison that cannot be represented is an error:
-    // ranking the second term against the first multiplies the maximal
-    // weight by two and overflows the degree arithmetic.
+    // A saturated weighted comparison ranks without panicking.
     let quadratic = poly2::<Mersenne31>(vec![term([0, 1], m31(4)), term([2, 0], m31(4))]);
-    panics_with("weighted monomial degree", || {
-        let _ = quadratic.leading_term(&MonomialOrder::Weighted([usize::MAX, 0]));
-    });
+    assert_eq!(
+        quadratic
+            .leading_term(&MonomialOrder::Weighted([usize::MAX, 0]))
+            .expect("nonzero")
+            .exponents
+            .exponents(),
+        &[2, 0]
+    );
 }

@@ -23,23 +23,7 @@ use poly_ring::{
 };
 
 mod oracles;
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
+use oracles::panics_with;
 
 // ---------------------------------------------------------------------------
 // Local packing helpers: coefficient-major lane rows for the prepared engine.
@@ -356,7 +340,7 @@ fn buffer_and_capacity_violations_report_their_contexts() {
     let mut output = vec![0_u8; full * Gf8B::BYTES];
 
     // A left operand one row short.
-    panics_with("prepared left operand rows", || {
+    panics_with("multiply_rows_into: left operand", || {
         let _ = multiply_rows_into::<Gf8B>(
             &mut output,
             &packed_left[..3 * Gf8B::BYTES],
@@ -371,7 +355,7 @@ fn buffer_and_capacity_violations_report_their_contexts() {
 
     // An output one row too long.
     let mut long_output = vec![0_u8; (full + 1) * Gf8B::BYTES];
-    panics_with("prepared output rows", || {
+    panics_with("multiply_rows_into: output", || {
         let _ = multiply_rows_into::<Gf8B>(
             &mut long_output,
             &packed_left,

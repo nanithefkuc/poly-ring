@@ -271,6 +271,7 @@ impl<F: PolynomialField> RemainderTree<F> {
             let bytes = checked_product(context, rows, lanes)
                 .checked_mul(F::BYTES)
                 .unwrap_or_else(|| panic!("{context} exceeds the address space"));
+            crate::geometry::checked_buffer_len(context, bytes);
             let mut buffer = Vec::new();
             buffer
                 .try_reserve_exact(bytes)
@@ -336,8 +337,6 @@ impl<F: PolynomialField> RemainderTree<F> {
     /// layout. Batch zero with empty buffers is a valid empty geometry. All
     /// lengths and capacities are validated before `output` is touched.
     ///
-    /// # Errors
-    ///
     /// # Panics
     ///
     /// Panics before any mutation when a buffer length, scratch capacity,
@@ -352,31 +351,31 @@ impl<F: PolynomialField> RemainderTree<F> {
         output: &mut [u8],
     ) {
         let row_bytes = batch.checked_mul(F::BYTES).unwrap_or_else(|| {
-            panic!("remainders_into: remainder lane bytes exceeds the address space")
+            panic!("RemainderTree::remainders_into: lane bytes exceeds the address space")
         });
         let input_bytes = coefficient_count.checked_mul(row_bytes).unwrap_or_else(|| {
-            panic!("remainders_into: remainder input rows exceeds the address space")
+            panic!("RemainderTree::remainders_into: coefficient rows exceeds the address space")
         });
-        crate::geometry::require_len(
-            "remainders_into remainder coefficients",
+        crate::geometry::require_bytes(
+            "RemainderTree::remainders_into: coefficients",
             input_bytes,
             coefficients.len(),
         );
         assert!(
             coefficient_count <= scratch.max_coefficients,
-            "remainders_into: remainder coefficient capacity needs {coefficient_count}, scratch holds {}",
+            "RemainderTree::remainders_into: coefficient capacity needs {coefficient_count}, scratch holds {}",
             scratch.max_coefficients
         );
         assert!(
             batch <= scratch.max_batch,
-            "remainders_into: remainder lane capacity needs {batch}, scratch holds {}",
+            "RemainderTree::remainders_into: lane capacity needs {batch}, scratch holds {}",
             scratch.max_batch
         );
         let output_bytes = self.total_rows.checked_mul(row_bytes).unwrap_or_else(|| {
-            panic!("remainders_into: remainder output rows exceeds the address space")
+            panic!("RemainderTree::remainders_into: output rows exceeds the address space")
         });
-        crate::geometry::require_len(
-            "remainders_into remainder output",
+        crate::geometry::require_bytes(
+            "RemainderTree::remainders_into: output",
             output_bytes,
             output.len(),
         );
@@ -395,7 +394,7 @@ impl<F: PolynomialField> RemainderTree<F> {
             || scratch.tree_rows != self.total_rows
             || scratch.max_coefficients != self.max_coefficients
         {
-            panic!("remainders_into: remainder scratch geometry does not match this tree");
+            panic!("RemainderTree::remainders_into: scratch geometry does not match this tree");
         }
 
         // Stage the live dividend rows into slot 0 and canonicalize the

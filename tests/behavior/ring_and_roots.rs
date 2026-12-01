@@ -11,23 +11,6 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
 
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
-
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
@@ -336,34 +319,42 @@ fn division_errors_name_the_violation() {
     assert_eq!(r2, small);
 }
 
-/// Monomial orders rank storage exponents; weighted overflow is checked.
+/// Monomial orders rank storage exponents; degree arithmetic is exact in
+/// `u128` and never panics on representable exponents.
 #[test]
-fn monomial_orders_rank_and_reject_overflow() {
+fn monomial_orders_rank_and_keep_degrees_exact() {
     use poly_ring::{poly::MonomialOrder, poly::MultiIndex};
     let _low = MultiIndex::new([1_usize, 0]);
-    // checked_add overflows instead of wrapping.
-    panics_with("multivariate exponent sum", || {
-        let _ = MultiIndex::new([usize::MAX, 0]).checked_add(&MultiIndex::new([1, 0]));
-    });
-    panics_with("multivariate total degree", || {
-        let _ = MultiIndex::new([usize::MAX, usize::MAX]).total_degree();
-    });
-    // Weighted overflow is checked, not wrapped: two terms force a real
-    // comparison whose dot product exceeds the address space.
+    // checked_add reports overflow instead of wrapping.
+    assert_eq!(
+        MultiIndex::new([usize::MAX, 0]).checked_add(&MultiIndex::new([1, 0])),
+        None
+    );
+    assert_eq!(
+        MultiIndex::new([usize::MAX, usize::MAX]).total_degree(),
+        2 * usize::MAX as u128
+    );
+    // A weighted dot product that saturates still ranks the larger
+    // exponent first; it never panics.
     let order = MonomialOrder::<2>::Weighted([usize::MAX, 1]);
-    panics_with("MonomialOrder::compare", || {
-        let _ = poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
-            poly_ring::poly::Term {
-                exponents: MultiIndex::new([2, 0]),
-                coefficient: m31(1),
-            },
-            poly_ring::poly::Term {
-                exponents: MultiIndex::new([0, 1]),
-                coefficient: m31(1),
-            },
-        ])
-        .leading_term(&order);
-    });
+    let sparse = poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
+        poly_ring::poly::Term {
+            exponents: MultiIndex::new([2, 0]),
+            coefficient: m31(1),
+        },
+        poly_ring::poly::Term {
+            exponents: MultiIndex::new([0, 1]),
+            coefficient: m31(1),
+        },
+    ]);
+    assert_eq!(
+        sparse
+            .leading_term(&order)
+            .expect("nonzero")
+            .exponents
+            .exponents(),
+        &[2, 0]
+    );
     // Graded order ranks total degree first: [0,5] outranks [4,0], while
     // Lex prefers the variable-0 exponent.
     let both = poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![

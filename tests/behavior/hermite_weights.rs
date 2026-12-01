@@ -1,6 +1,7 @@
 //! Hermite weights behavior and error boundaries.
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{eval::HermitePlan, poly::Polynomial};
@@ -121,6 +122,15 @@ fn prime_fields_blend_crt_weights() {
     check_round_trip::<Mersenne31>(0xF103, 4, 3);
     check_round_trip::<Goldilocks>(0xF104, 3, 3);
     check_round_trip::<QuadMersenne31>(0xF105, 3, 2);
+}
+
+/// A total weight that overflows `usize` is a geometry panic before any
+/// modulus is expanded.
+#[test]
+fn total_weight_overflow_panics() {
+    panics_with("HermitePlan::new", || {
+        let _ = HermitePlan::<Gf8B>::new(&[b(1), b(2)], &[usize::MAX, 1]);
+    });
 }
 
 /// The interpolation result normalizes: a constant jet vector rebuilds the

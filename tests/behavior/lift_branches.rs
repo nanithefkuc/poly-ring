@@ -7,33 +7,17 @@
 //! against exact root sets or error payloads.
 
 use crate::fields::{Gf8B, Gf16};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    ResourceLimitError, RootError, ZeroBivariatePolynomialError, poly::Polynomial,
+    ResourceLimitError, RothRuckensteinError, ZeroBivariatePolynomialError, poly::Polynomial,
     roots::RothRuckensteinLimits, roots::RothRuckensteinScratch, roots::roth_ruckenstein_roots,
     roots::roth_ruckenstein_roots_into,
 };
 
 use crate::oracles;
 use oracles::{noise, noise_poly};
-
-/// Run `operation`, require it to panic, and require the panic message to
-/// contain `fragment`.
-#[allow(dead_code)]
-fn panics_with(fragment: &str, operation: impl FnOnce()) {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
-        .expect_err("operation must panic");
-    let message = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("");
-    assert!(
-        message.contains(fragment),
-        "panic message {message:?} lacks {fragment:?}"
-    );
-}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -73,7 +57,7 @@ fn check_composition<F: FieldBuffer>(rows: &[Polynomial<F>], candidate: &Polynom
 fn empty_and_y_free_inputs_take_early_exits() {
     assert_eq!(
         roth_ruckenstein_roots::<Gf8B>(&[], 2, RothRuckensteinLimits::new(10_000, 64)).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial(
+        Err(RothRuckensteinError::ZeroBivariatePolynomial(
             ZeroBivariatePolynomialError
         ))
     );
@@ -96,7 +80,7 @@ fn zero_work_budget_fails_the_first_push() {
     let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE502)]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 3, RothRuckensteinLimits::new(0, 64)).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 1,
             limit: 0,
@@ -111,7 +95,7 @@ fn zero_output_budget_fails_the_first_root() {
     let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE503)]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 3, RothRuckensteinLimits::new(100_000, 0)).map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein output roots",
             required: 1,
             limit: 0,
@@ -124,9 +108,30 @@ fn zero_output_budget_fails_the_first_root() {
 #[test]
 fn max_degree_overflow_is_a_geometry_error() {
     let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE504)]);
-    panics_with("", || {
+    panics_with("coefficient count exceeds", || {
         let _ = roth_ruckenstein_roots(&rows, usize::MAX, RothRuckensteinLimits::new(10_000, 64));
     });
+}
+
+/// The `_into` form validates `max_degree + 1` before it drains a seeded
+/// destination or recycles scratch.
+#[test]
+fn max_degree_overflow_leaves_seeded_output_unchanged() {
+    let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE505)]);
+    let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
+    let mut output =
+        vec![Polynomial::<Gf8B>::from_coefficients(&[b(9)]).expect("seeded candidate")];
+    let before = output.clone();
+    panics_with("coefficient count exceeds", || {
+        let _ = roth_ruckenstein_roots_into(
+            &mut output,
+            &rows,
+            usize::MAX,
+            RothRuckensteinLimits::new(10_000, 64),
+            &mut scratch,
+        );
+    });
+    assert_eq!(output, before);
 }
 
 /// A common `X` power divides out before lifting: `Q = X·(Y + f)` still
@@ -248,7 +253,7 @@ fn scratch_reuse_after_limit_error_recycles_frames() {
             &mut scratch
         )
         .map(|_| ()),
-        Err(RootError::ResourceLimit(ResourceLimitError {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 2,
             limit: 1,

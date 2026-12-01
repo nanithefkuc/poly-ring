@@ -180,8 +180,11 @@ pub fn evaluate_coset_into<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`AllocationError`] on a length mismatch with the plan or when a
-/// buffer cannot be reserved.
+/// Returns [`AllocationError`] when a buffer cannot be reserved.
+///
+/// # Panics
+///
+/// Panics when `values` does not match the plan size.
 pub fn interpolate_subspace<F: BinaryField + FieldBuffer>(
     plan: &TransformPlan<F>,
     values: &[Elem<F>],
@@ -197,8 +200,11 @@ pub fn interpolate_subspace<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`AllocationError`] on a length mismatch with the plan or when a
-/// buffer cannot be reserved.
+/// Returns [`AllocationError`] when a buffer cannot be reserved.
+///
+/// # Panics
+///
+/// Panics when `values` does not match the plan size.
 pub fn interpolate_subspace_into<F: BinaryField + FieldBuffer>(
     output: &mut Polynomial<F>,
     plan: &TransformPlan<F>,
@@ -206,7 +212,7 @@ pub fn interpolate_subspace_into<F: BinaryField + FieldBuffer>(
     scratch: &mut TransformScratch,
 ) -> Result<(), AllocationError> {
     let size = plan.size();
-    crate::geometry::require_len("interpolate_subspace_into", size, values.len());
+    crate::geometry::require_len("interpolate_subspace_into: values", size, values.len());
     let row_bytes = size * F::BYTES;
     ensure_len(&mut scratch.rows, row_bytes, "subspace interpolation rows")?;
     ensure_len(

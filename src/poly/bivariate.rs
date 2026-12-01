@@ -27,8 +27,8 @@ pub struct WeightedTerm {
     pub x_degree: usize,
     /// Exponent of `Y`.
     pub y_degree: usize,
-    /// `x_degree + y_degree * y_weight`.
-    pub weighted_degree: usize,
+    /// `x_degree + y_degree * y_weight`, exact in `u128`.
+    pub weighted_degree: u128,
 }
 
 /// A bivariate polynomial `Q(X,Y) = sum_j Q_j(X) Y^j`.
@@ -137,9 +137,8 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     /// Leading term under `(1, y_weight)` weighted degree, breaking ties by
     /// larger `Y`-degree.
     ///
-    /// # Panics
-    ///
-    /// Panics when a weighted degree cannot be represented.
+    /// The weighted degree is exact in `u128`; every representable row and
+    /// weight fits.
     #[must_use]
     pub fn weighted_leading_term(&self, y_weight: usize) -> Option<WeightedTerm> {
         let mut leading = None;
@@ -147,14 +146,7 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
             let Some(x_degree) = coefficient.degree() else {
                 continue;
             };
-            let weighted_degree = y_degree
-                .checked_mul(y_weight)
-                .and_then(|weight| weight.checked_add(x_degree))
-                .unwrap_or_else(|| {
-                    panic!(
-                        "weighted_leading_term: bivariate weighted degree exceeds the address space"
-                    )
-                });
+            let weighted_degree = (y_degree as u128) * (y_weight as u128) + (x_degree as u128);
             let candidate = WeightedTerm {
                 x_degree,
                 y_degree,
@@ -173,13 +165,9 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
         leading
     }
 
-    /// Maximum `(1, y_weight)` weighted degree.
-    ///
-    /// # Panics
-    ///
-    /// As [`Self::weighted_leading_term`].
+    /// Maximum `(1, y_weight)` weighted degree, exact in `u128`.
     #[must_use]
-    pub fn weighted_degree(&self, y_weight: usize) -> Option<usize> {
+    pub fn weighted_degree(&self, y_weight: usize) -> Option<u128> {
         self.weighted_leading_term(y_weight)
             .map(|term| term.weighted_degree)
     }
