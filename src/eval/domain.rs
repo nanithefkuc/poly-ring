@@ -42,7 +42,7 @@ use crate::eval::transform::TransformScratch;
 /// Evaluation implementation selected by a validated domain.
 ///
 /// Unstable: reachable only through `internals`.
-#[cfg(feature = "internals")]
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvaluationBackend {
     /// Scalar Horner evaluation at arbitrary points.
@@ -135,7 +135,7 @@ struct Structured<F: FieldBuffer> {
 
 #[cfg(feature = "fft")]
 impl<F: FieldBuffer> Structured<F> {
-    #[cfg(feature = "internals")]
+    #[allow(dead_code)]
     fn backend(&self, _points: usize) -> EvaluationBackend {
         if self.affine {
             EvaluationBackend::ButterflyFftAffineCoset
@@ -216,7 +216,7 @@ fn arbitrary_kind<F: FieldBuffer>() -> DomainKind<F> {
 
 #[cfg(feature = "fft")]
 impl<F: FieldBuffer> DomainKind<F> {
-    #[cfg(feature = "internals")]
+    #[allow(dead_code)]
     fn backend(&self, points: usize) -> EvaluationBackend {
         match self {
             Self::Arbitrary => arbitrary_backend(points),
@@ -255,7 +255,7 @@ impl<F: FieldBuffer> DomainKind<F> {
 
 #[cfg(not(feature = "fft"))]
 impl<F: FieldBuffer> DomainKind<F> {
-    #[cfg(feature = "internals")]
+    #[allow(dead_code)]
     fn backend(&self, points: usize) -> EvaluationBackend {
         match self {
             Self::Arbitrary(_) => arbitrary_backend(points),
@@ -584,13 +584,13 @@ impl<F: FieldBuffer> Default for DomainScratch<F> {
 ///
 /// Unstable: this reports measured routing, not an execution contract, and
 /// is reachable only through `internals`.
-#[cfg(feature = "internals")]
+#[allow(dead_code)]
 #[must_use]
 pub fn evaluation_backend<F: FieldBuffer>(domain: &EvaluationDomain<F>) -> EvaluationBackend {
     domain.kind.backend(domain.points.len())
 }
 
-#[cfg(feature = "internals")]
+#[allow(dead_code)]
 fn arbitrary_backend(points: usize) -> EvaluationBackend {
     if points >= crate::eval::multipoint::MULTIPOINT_EVAL_CROSSOVER {
         EvaluationBackend::SubproductTree
