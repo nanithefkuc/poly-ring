@@ -260,19 +260,19 @@ fn square_and_scale_match_the_oracles() {
 /// Division errors and the divide-by-X scratch paths.
 #[test]
 fn division_errors_name_the_violation() {
-    use poly_ring::DivisionError;
+    use poly_ring::{DivisionError, RemainderError};
 
     let polynomial = noise_poly::<Gf8B>(7, 0xC107);
     // Zero divisor and zero modulus are DivisionByZero, not a panic.
     assert_eq!(
         polynomial.div_rem(&Polynomial::<Gf8B>::zero()).map(|_| ()),
-        Err(DivisionError::DivisionByZero(DivisionByZeroError))
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(
         polynomial
             .remainder(&Polynomial::<Gf8B>::zero())
             .map(|_| ()),
-        Err(DivisionError::DivisionByZero(DivisionByZeroError))
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(
         polynomial
@@ -284,13 +284,13 @@ fn division_errors_name_the_violation() {
         polynomial
             .multiply_mod(&polynomial, &Polynomial::<Gf8B>::zero())
             .map(|_| ()),
-        Err(DivisionError::DivisionByZero(DivisionByZeroError))
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(
         polynomial
             .pow_mod(3, &Polynomial::<Gf8B>::zero())
             .map(|_| ()),
-        Err(DivisionError::DivisionByZero(DivisionByZeroError))
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
     );
     // Exact division by a non-divisor names the failure.
     let divisor = noise_poly::<Gf8B>(3, 0xC108);
@@ -334,8 +334,8 @@ fn monomial_orders_rank_and_keep_degrees_exact() {
         MultiIndex::new([usize::MAX, usize::MAX]).total_degree(),
         2 * usize::MAX as u128
     );
-    // A weighted dot product that saturates still ranks the larger
-    // exponent first; it never panics.
+    // A weighted dot product beyond `u128` still ranks the larger
+    // exponent first; exact carries replace saturation.
     let order = MonomialOrder::<2>::Weighted([usize::MAX, 1]);
     let sparse = poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
         poly_ring::poly::Term {

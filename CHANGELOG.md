@@ -50,12 +50,12 @@ All notable changes to this project are documented in this file.
   | --- | --- |
   | `ConfigError::AllocationFailed` | `AllocationError` |
   | `ConfigError::GeometryOverflow`, `BufferLength`, `ScratchTooSmall`, `ZeroParameter` | panic |
-  | `PolynomialError::Config` | panic |
-  | `PolynomialError::DivisionByZero`, `NonExactDivision` | `DivisionError::{DivisionByZero, NonExactDivision}` |
-  | `PolynomialError::ConstantModulus` | `ModulusError::ConstantModulus` |
+  | `PolynomialError::Config` | panic for geometry; `AllocationError` when the operation returns an allocation outcome |
+  | `PolynomialError::DivisionByZero`, `NonExactDivision` | `DivisionError::{DivisionByZero, NonExactDivision}` for exact division; `RemainderError::{DivisionByZero, Allocation}` for `div_rem`, `remainder`, `*_mod`, and `RemainderTree::new`; `XPowerDivisionError::{NonExactDivision, Allocation}` for `divide_by_x_power` |
+  | `PolynomialError::ConstantModulus` | `ModulusError::ConstantModulus`; `ModulusPlan::new` reports a zero modulus as `ModulusError::ZeroModulus` |
   | `PolynomialError::NotInvertibleModulo` | `InverseError::NotInvertible` |
   | `PolynomialError::ZeroConstantTerm` | `SeriesError::ZeroConstantTerm` |
-  | `FactorizationError::{ZeroPolynomial, ZeroFactorDegree, NotSquareFree, NotEqualDegree, Invariant}` | `SquareFreeFactorizationError::{ZeroPolynomial, Allocation}`, `DistinctDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, Allocation}`, `EqualDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, NotEqualDegree, Allocation}`, and `FactorizationError::{ZeroPolynomial, Allocation}`; a zero factor degree panics and internal identities are assertions |
+  | `FactorizationError::{Polynomial(allocation), ZeroPolynomial, ZeroFactorDegree, NotSquareFree, NotEqualDegree, Invariant}` | `SquareFreeFactorizationError::{ZeroPolynomial, Allocation}`, `DistinctDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, Allocation}`, `EqualDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, NotEqualDegree, Allocation}`, and `FactorizationError::{ZeroPolynomial, Allocation}`; a zero factor degree panics and internal identities are assertions |
   | `ProductError::{Config(allocation), Polynomial, Transform, Ntt, Plan}` | `ProductError::{Allocation, PlanCapacity}`; only a forced transform route reports the plan cap |
   | `RootError::{Polynomial(allocation), Product(allocation), Factorization, ZeroBivariatePolynomial, NotLinearized, ResourceLimitExceeded, Invariant}` | `RothRuckensteinError` and `AlekhnovichError` for lifting, `LinearizedRootError` for the linearized solver, and `AllocationError` for Chien and base-field roots |
   | `DomainError::{Config(allocation), DuplicatePoint, NotSubspace, TransformPlan, Config(FieldCapacityExceeded)}` | `ArbitraryDomainError::{Allocation, DuplicatePoint}` and `SubspaceDomainError::{Allocation, DependentBasis}`; a non-power-of-two size, short basis, field capacity, and transform plan cap panic |
@@ -74,12 +74,23 @@ All notable changes to this project are documented in this file.
   `JetPlan::evaluate_batch_into`, `DerivativePlan::apply_into`,
   `DerivativePlan::apply_batch_into`, `DerivativePlan::output_coefficients`,
   and `MultiplicityPlan::evaluate_into` / `evaluate_batch_into` no longer
-  return a capacity error; remove the `?`/`unwrap` that handled it.
-  `RemainderTree::new` returns `DivisionError`.
+  return a capacity error; the capacity arm is gone, though multiplicity
+  execution still returns `Result<(), AllocationError>` for reservation
+  failures.
+  `RemainderTree::new` returns `RemainderError`;
+  `Polynomial::div_rem` / `remainder` / `*_mod` return `RemainderError`;
+  `Polynomial::divide_by_x_power` returns `XPowerDivisionError`;
+  `Polynomial::scaled_shifted` returns `AllocationError`.
+  `multiply_rows_into` and `BivariatePolynomial::substitute_y_affine_truncated_fast`
+  return `AllocationError`; the forced-route entries keep `ProductError`.
+  `EvaluationDomain::additive_subspace` and `affine_coset` return
+  `AllocationError`.
   `MultiIndex::checked_add` returns `Option<Self>`;
-  `MultiIndex::total_degree`, `BivariatePolynomial::weighted_degree`, and
-  `WeightedTerm::weighted_degree` return `u128`; `leading_term` no longer
-  panics on a saturated weighted degree.
+  `MultiIndex::total_degree` and `BivariatePolynomial::weighted_degree`
+  return `u128` (the latter `Option<u128>`, `None` only for the zero
+  polynomial); `WeightedTerm::weighted_degree` is a public `u128` field.
+  `leading_term` compares a weighted dot product beyond `u128` by exact
+  carry, never saturation.
   `HasseError` is removed; `MultiplicityError`, `CoefficientCapacityError`,
   `ZeroFactorDegreeError`, `FieldCapacityError`, `NotSubspaceError`, and the
   invariant errors are removed. [#4](https://github.com/nanithefkuc/poly-ring/issues/4).

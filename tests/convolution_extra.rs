@@ -202,12 +202,11 @@ fn transform_work_sizing_overflow_stays_exact_afterwards() {
     check_decode::<Goldilocks>(&output, &expected);
 }
 
-/// An undersized cached transform buffer is a `ScratchTooSmall` error naming
-/// the transform buffers; the product matches the oracle once the buffers
-/// are warm again.
+/// A forced transform reuses its cached plan exactly; an unrepresentable
+/// batch geometry panics instead of falling back.
 #[cfg(all(feature = "fft", feature = "internals"))]
 #[test]
-fn undersized_cached_transform_buffers_are_an_error() {
+fn huge_batch_geometry_panics_after_cached_transform_reuse() {
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
 
     // Prepare a Goldilocks scratch at batch capacity 1, then force a

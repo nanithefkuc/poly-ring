@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::{DivisionByZeroError, DivisionError, eval::RemainderTree, poly::Polynomial};
+use poly_ring::{DivisionByZeroError, RemainderError, eval::RemainderTree, poly::Polynomial};
 
 // ---------------------------------------------------------------------------
 // Independent oracle: long division by hand over scalar elements.
@@ -340,7 +340,7 @@ fn zero_modulus_is_rejected_and_geometry_errors_preserve_output() {
 
     assert_eq!(
         RemainderTree::<Gf8B>::new(&[poly(&linear), Polynomial::zero()], 8).unwrap_err(),
-        DivisionError::DivisionByZero(DivisionByZeroError)
+        RemainderError::DivisionByZero(DivisionByZeroError)
     );
 
     let tree = RemainderTree::<Gf8B>::new(&[poly(&linear)], 8).expect("tree");

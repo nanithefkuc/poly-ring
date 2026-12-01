@@ -300,8 +300,9 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     /// The leading term under `order`, if any term exists.
     ///
     /// Storage order is untouched; only the answer is ranked. Total degrees
-    /// are exact in `u128`; an unrepresentable weighted dot product
-    /// saturates before the order's tie-break.
+    /// are exact in `u128`; a weighted dot product that exceeds `u128` is
+    /// compared by its exact carry and low word before the order's
+    /// tie-break.
     #[must_use]
     pub fn leading_term(&self, order: &MonomialOrder<N>) -> Option<&Term<F, N>> {
         let mut leading: Option<&Term<F, N>> = None;
@@ -457,9 +458,9 @@ impl<F: FieldBuffer> SparsePolynomial<F, 2> {
     }
 
     /// Materialize the dense bivariate form: row `j` is the coefficient of
-    /// `Y^j`. Maximum row and column indices are checked before any dense
-    /// allocation, so an unrepresentable exponent is an error rather than a
-    /// wrapped allocation.
+    /// `Y^j`. Maximum row and column indices and their `Vec` layouts are
+    /// checked before any dense allocation, so an unrepresentable exponent
+    /// is a panic rather than a wrapped allocation.
     ///
     /// # Errors
     ///
@@ -468,7 +469,8 @@ impl<F: FieldBuffer> SparsePolynomial<F, 2> {
     ///
     /// # Panics
     ///
-    /// Panics when a row or column count cannot be represented.
+    /// Panics when a row or column count, or its byte layout, cannot be
+    /// represented.
     pub fn to_bivariate(&self) -> Result<BivariatePolynomial<F>, AllocationError> {
         if self.is_zero() {
             return Ok(BivariatePolynomial::zero());
@@ -483,11 +485,23 @@ impl<F: FieldBuffer> SparsePolynomial<F, 2> {
         let row_count = y_max.checked_add(1).unwrap_or_else(|| {
             panic!("SparsePolynomial::to_bivariate: dense bivariate row count exceeds the address space")
         });
+        crate::geometry::checked_capacity::<Polynomial<F>>(
+            "SparsePolynomial::to_bivariate: dense bivariate rows",
+            row_count,
+        );
         // Column bound: rows grow lazily up to x_max + 1 coefficients, so
-        // the check is the geometry guard.
-        x_max.checked_add(1).unwrap_or_else(|| {
+        // the coefficient byte layout is the geometry guard.
+        let column_count = x_max.checked_add(1).unwrap_or_else(|| {
             panic!("SparsePolynomial::to_bivariate: dense bivariate column count exceeds the address space")
         });
+        crate::geometry::checked_buffer_len(
+            "SparsePolynomial::to_bivariate: dense bivariate columns",
+            crate::geometry::checked_product(
+                "SparsePolynomial::to_bivariate: dense bivariate columns",
+                column_count,
+                F::BYTES,
+            ),
+        );
         let mut rows = Vec::new();
         rows.try_reserve_exact(row_count)
             .map_err(|_| AllocationError {

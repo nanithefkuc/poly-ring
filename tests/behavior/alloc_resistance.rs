@@ -13,8 +13,8 @@ use std::cell::Cell;
 use crate::fields::{Gf8B, Gf8D, Gf16, Mersenne31};
 use fgf::Field;
 use poly_ring::{
-    AllocationError, DivisionError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
-    poly::BivariatePolynomial, poly::Polynomial, roots::RothRuckensteinScratch,
+    AllocationError, XPowerDivisionError, eval::HermitePlan, eval::MultiplicityPlan,
+    eval::NewtonBasis, poly::BivariatePolynomial, poly::Polynomial, roots::RothRuckensteinScratch,
 };
 
 struct FailingAllocator;
@@ -608,7 +608,7 @@ fn bivariate_quotient_reports_allocation_failure() {
     with_threshold(0, || {
         assert!(matches!(
             polynomial.divide_by_x_power(1),
-            Err(DivisionError::Allocation(AllocationError { .. }))
+            Err(XPowerDivisionError::Allocation(AllocationError { .. }))
         ));
     });
     assert_eq!(
@@ -759,11 +759,11 @@ fn fast_substitution_staging_reports_allocation_failures() {
         });
         assert_eq!(
             result,
-            Err(poly_ring::ProductError::Allocation(AllocationError {
+            Err(AllocationError {
                 context,
                 elements,
                 element_size,
-            }))
+            })
         );
     }
     let mut scratch = PolynomialProductScratch::<Gf8B>::new();
@@ -1012,10 +1012,7 @@ fn fast_affine_output_reservation_failure_is_recoverable() {
     let result = reject_matching(2 * core::mem::size_of::<Polynomial<Gf8B>>(), 1, || {
         polynomial.substitute_y_affine_truncated_fast(&prefix, 1, 3, &mut scratch)
     });
-    assert!(matches!(
-        result,
-        Err(poly_ring::ProductError::Allocation(AllocationError { .. }))
-    ));
+    assert!(matches!(result, Err(AllocationError { .. })));
     assert_eq!(
         polynomial
             .substitute_y_affine_truncated_fast(&prefix, 1, 3, &mut scratch)

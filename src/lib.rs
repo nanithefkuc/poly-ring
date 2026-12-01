@@ -137,6 +137,7 @@ pub use error::{
     DuplicatePointError, EqualDegreeFactorizationError, FactorizationError, HermiteError,
     InverseError, LinearizedRootError, ModulusError, NonExactDivisionError, NotEqualDegreeError,
     NotInvertibleError, NotLinearizedError, NotSquareFreeError, PlanCapacityError, ProductError,
-    ResourceLimitError, RothRuckensteinError, SeriesError, SquareFreeFactorizationError,
-    SubspaceDomainError, ZeroBivariatePolynomialError, ZeroConstantTermError, ZeroPolynomialError,
+    RemainderError, ResourceLimitError, RothRuckensteinError, SeriesError,
+    SquareFreeFactorizationError, SubspaceDomainError, XPowerDivisionError,
+    ZeroBivariatePolynomialError, ZeroConstantTermError, ZeroPolynomialError,
 };

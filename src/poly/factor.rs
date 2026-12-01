@@ -8,7 +8,7 @@ use fgf::{Elem, Field, FieldElem};
 use crate::error::{
     AllocationError, DistinctDegreeFactorizationError, DivisionError,
     EqualDegreeFactorizationError, FactorizationError, NotEqualDegreeError, NotSquareFreeError,
-    SquareFreeFactorizationError, ZeroPolynomialError,
+    RemainderError, SquareFreeFactorizationError, ZeroPolynomialError,
 };
 use crate::fields::characteristic;
 use crate::geometry::try_zeroed;
@@ -51,8 +51,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`SquareFreeFactorizationError::ZeroPolynomial`] for zero, or
-    /// propagates checked arithmetic and allocation failures.
+    /// Returns [`SquareFreeFactorizationError::ZeroPolynomial`] for zero and
+    /// [`SquareFreeFactorizationError::Allocation`] when a supporting buffer
+    /// cannot be reserved.
     pub fn square_free_factorization(
         &self,
     ) -> Result<Vec<SquareFreeFactor<F>>, SquareFreeFactorizationError> {
@@ -74,9 +75,11 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DistinctDegreeFactorizationError::ZeroPolynomial`] for zero
-    /// and [`DistinctDegreeFactorizationError::NotSquareFree`] when the
-    /// input has a repeated irreducible factor.
+    /// Returns [`DistinctDegreeFactorizationError::ZeroPolynomial`] for zero,
+    /// [`DistinctDegreeFactorizationError::NotSquareFree`] when the input has
+    /// a repeated irreducible factor, and
+    /// [`DistinctDegreeFactorizationError::Allocation`] when a supporting
+    /// buffer cannot be reserved.
     ///
     /// # Panics
     ///
@@ -106,10 +109,10 @@ impl<F: FieldBuffer> Polynomial<F> {
         {
             frobenius = frobenius
                 .pow_mod(F::ORDER, &remaining)
-                .map_err(DivisionError::into_allocation)?;
+                .map_err(RemainderError::into_allocation)?;
             let x_mod = x
                 .remainder(&remaining)
-                .map_err(DivisionError::into_allocation)?;
+                .map_err(RemainderError::into_allocation)?;
             let difference = frobenius.sub(&x_mod)?;
             let factor = remaining.gcd(&difference)?;
             if !factor.is_one() {
@@ -122,7 +125,7 @@ impl<F: FieldBuffer> Polynomial<F> {
                 }
                 frobenius = frobenius
                     .remainder(&remaining)
-                    .map_err(DivisionError::into_allocation)?;
+                    .map_err(RemainderError::into_allocation)?;
             }
             factor_degree = factor_degree.checked_add(1).unwrap_or_else(|| {
                 panic!(
@@ -156,9 +159,12 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`EqualDegreeFactorizationError::NotSquareFree`] for repeated
-    /// factors and [`EqualDegreeFactorizationError::NotEqualDegree`] when an
-    /// irreducible factor has a different degree.
+    /// Returns [`EqualDegreeFactorizationError::ZeroPolynomial`] for zero,
+    /// [`EqualDegreeFactorizationError::NotSquareFree`] for repeated factors,
+    /// [`EqualDegreeFactorizationError::NotEqualDegree`] when an irreducible
+    /// factor has a different degree, and
+    /// [`EqualDegreeFactorizationError::Allocation`] when a supporting
+    /// buffer cannot be reserved.
     ///
     /// # Panics
     ///
@@ -659,13 +665,13 @@ fn absolute_trace<F: FieldBuffer>(
         });
     let mut term = candidate
         .remainder(modulus)
-        .map_err(DivisionError::into_allocation)?;
+        .map_err(RemainderError::into_allocation)?;
     let mut trace = Polynomial::zero();
     for _ in 0..rounds {
         trace.add_assign(&term)?;
         term = term
             .square_mod(modulus)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
     }
     Ok(trace)
 }
@@ -678,15 +684,15 @@ fn quadratic_character<F: FieldBuffer>(
     let half_base_order = (F::ORDER - 1) / 2;
     let mut term = candidate
         .pow_mod(half_base_order, modulus)
-        .map_err(DivisionError::into_allocation)?;
+        .map_err(RemainderError::into_allocation)?;
     let mut character = term.clone();
     for _ in 1..irreducible_degree {
         term = term
             .pow_mod(F::ORDER, modulus)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         character = character
             .multiply_mod(&term, modulus)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
     }
     Ok(character)
 }

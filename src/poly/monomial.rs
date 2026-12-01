@@ -84,10 +84,8 @@ impl<const N: usize> MonomialOrder<N> {
     /// monomial under this order.
     ///
     /// Total degrees are computed exactly in `u128`. A weighted dot product
-    /// that does not fit `u128` saturates at `u128::MAX` before the
-    /// reverse-exponent tie-break, so ranking never panics on representable
-    /// exponents; such a weight vector names a degree no polynomial can
-    /// carry.
+    /// that exceeds `u128` is compared as an exact `(carry, low)` pair, so
+    /// two overflowing totals never tie by saturation.
     pub(crate) fn compare(&self, a: &MultiIndex<N>, b: &MultiIndex<N>) -> Ordering {
         match self {
             Self::Lex => a.exponents().cmp(b.exponents()),
@@ -99,8 +97,8 @@ impl<const N: usize> MonomialOrder<N> {
                     .then_with(|| a.exponents().cmp(b.exponents()))
             }
             Self::Weighted(weights) => {
-                let a_degree = weighted_degree(a, weights).unwrap_or(u128::MAX);
-                let b_degree = weighted_degree(b, weights).unwrap_or(u128::MAX);
+                let a_degree = weighted_degree(a, weights);
+                let b_degree = weighted_degree(b, weights);
                 a_degree
                     .cmp(&b_degree)
                     .then_with(|| a.exponents().iter().rev().cmp(b.exponents().iter().rev()))
@@ -109,16 +107,24 @@ impl<const N: usize> MonomialOrder<N> {
     }
 }
 
-/// The dot product `weights · exponents`, or `None` when it exceeds `u128`.
+/// The exact dot product `weights · exponents` as `(carry count, low word)`.
+///
+/// A product of two `usize` values always fits `u128`; carries accumulate
+/// one per overflowing addition, so the pair compares the true sum without
+/// saturation.
 fn weighted_degree<const N: usize>(
     exponents: &MultiIndex<N>,
     weights: &[usize; N],
-) -> Option<u128> {
-    let mut total = 0_u128;
+) -> (usize, u128) {
+    let mut carries = 0_usize;
+    let mut low = 0_u128;
     for (weight, exponent) in weights.iter().zip(exponents.exponents()) {
-        total = total.checked_add((*weight as u128).checked_mul(*exponent as u128)?)?;
+        let addend = (*weight as u128) * (*exponent as u128);
+        let (sum, overflow) = low.overflowing_add(addend);
+        low = sum;
+        carries += usize::from(overflow);
     }
-    Some(total)
+    (carries, low)
 }
 
 /// Embed the integer `n` into the field by double-and-add over `ONE`.

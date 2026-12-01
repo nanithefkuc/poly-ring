@@ -70,7 +70,7 @@ impl<F: FieldBuffer> Polynomial<F> {
         scale: Elem<F>,
         other: &Self,
     ) -> Result<(), AllocationError> {
-        self.add_scaled_packed_at(scale, other.as_packed(), 0)
+        self.add_scaled_packed_at("Polynomial::add_scaled_assign", scale, other.as_packed(), 0)
     }
 
     /// Add `scale * X^shift * other` in place.
@@ -79,13 +79,23 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the shifted coefficient count or byte offset is not
+    /// representable.
     pub fn add_scaled_shifted_assign(
         &mut self,
         scale: Elem<F>,
         other: &Self,
         shift: usize,
     ) -> Result<(), AllocationError> {
-        self.add_scaled_packed_at(scale, other.as_packed(), shift)
+        self.add_scaled_packed_at(
+            "Polynomial::add_scaled_shifted_assign",
+            scale,
+            other.as_packed(),
+            shift,
+        )
     }
 
     /// Return `self + scale * other`.
@@ -145,12 +155,22 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// Returns [`AllocationError`] when the shifted buffer cannot be
     /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the shifted coefficient count or byte offset is not
+    /// representable.
     pub fn shifted(&self, amount: usize) -> Result<Self, AllocationError> {
         if self.is_zero() {
             return Ok(Self::zero());
         }
         let mut result = Self::zero();
-        result.add_scaled_packed_at(Elem::<F>::ONE, self.as_packed(), amount)?;
+        result.add_scaled_packed_at(
+            "Polynomial::shifted",
+            Elem::<F>::ONE,
+            self.as_packed(),
+            amount,
+        )?;
         Ok(result)
     }
 
@@ -528,6 +548,7 @@ impl<F: FieldBuffer> Polynomial<F> {
             }
             let source_count = source.coefficient_count().min(output_count - shift);
             out.add_scaled_packed_at_raw(
+                "Polynomial::multiply_truncated_into",
                 scale,
                 &source.as_packed()[..source_count * F::BYTES],
                 shift,
@@ -540,11 +561,12 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Add `scale * X^shift * source` and restore the canonical form.
     pub(crate) fn add_scaled_packed_at(
         &mut self,
+        operation: &'static str,
         scale: Elem<F>,
         source: &[u8],
         shift: usize,
     ) -> Result<(), AllocationError> {
-        self.add_scaled_packed_at_raw(scale, source, shift)?;
+        self.add_scaled_packed_at_raw(operation, scale, source, shift)?;
         self.normalize();
         Ok(())
     }
@@ -552,6 +574,7 @@ impl<F: FieldBuffer> Polynomial<F> {
     #[inline]
     fn add_scaled_packed_at_raw(
         &mut self,
+        operation: &'static str,
         scale: Elem<F>,
         source: &[u8],
         shift: usize,
@@ -562,11 +585,11 @@ impl<F: FieldBuffer> Polynomial<F> {
         debug_assert_eq!(source.len() % F::BYTES, 0);
         let source_count = source.len() / F::BYTES;
         let required = shift.checked_add(source_count).unwrap_or_else(|| {
-            panic!("add_scaled_packed_at: shifted polynomial coefficient count exceeds the address space")
+            panic!("{operation}: shifted polynomial coefficient count exceeds the address space")
         });
         self.resize_coefficients(required)?;
         let start = shift.checked_mul(F::BYTES).unwrap_or_else(|| {
-            panic!("add_scaled_packed_at: shifted polynomial byte offset exceeds the address space")
+            panic!("{operation}: shifted polynomial byte offset exceeds the address space")
         });
         let destination = &mut self.coefficients[start..start + source.len()];
         if use_packed_kernel::<F>(source.len()) {

@@ -11,7 +11,9 @@
 
 use alloc::vec::Vec;
 
-use crate::error::{AllocationError, DivisionError, DuplicatePointError, HermiteError};
+use crate::error::{
+    AllocationError, DivisionError, DuplicatePointError, HermiteError, RemainderError,
+};
 use crate::jet::JetPlan;
 use crate::poly::{Polynomial, PolynomialField};
 use fgf::{Elem, FieldElem};
@@ -248,7 +250,7 @@ impl<F: PolynomialField> HermitePlan<F> {
                 &local
                     .multiply(&self.weights[slot])?
                     .remainder(&self.product)
-                    .map_err(DivisionError::into_allocation)?,
+                    .map_err(RemainderError::into_allocation)?,
             )?;
             slot += 1;
         }
@@ -291,9 +293,8 @@ fn weighted_moduli<F: PolynomialField>(
 /// distinct points), so the Bézout relation of `(M_i, m_i)` has a constant
 /// gcd; its cofactor rescaled by the inverse of that constant is
 /// `M_i^{-1} mod m_i`. A non-constant or zero gcd would mean the moduli
-/// share a factor and the division contract is broken — that is a
-/// [`DivisionError::NonExactDivision`] failure, never an invented
-/// inverse.
+/// share a factor and the division contract is broken — an internal
+/// invariant violation, never an invented inverse.
 fn crt_weights<F: PolynomialField>(
     moduli: &[Polynomial<F>],
     product: &Polynomial<F>,
@@ -318,7 +319,7 @@ fn crt_weights<F: PolynomialField>(
         let weight = cofactor
             .multiply(&inverse)?
             .remainder(product)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         weights.push(weight);
     }
     Ok(weights)

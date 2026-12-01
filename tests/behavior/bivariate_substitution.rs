@@ -14,7 +14,7 @@ use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
 use fgf::FieldElem;
 use poly_ring::{
-    DivisionError, NonExactDivisionError, poly::BivariatePolynomial, poly::Polynomial,
+    NonExactDivisionError, XPowerDivisionError, poly::BivariatePolynomial, poly::Polynomial,
 };
 
 fn m31(value: u32) -> Elem<Mersenne31> {
@@ -232,7 +232,7 @@ fn divide_by_x_power_propagates_non_exact_rows() {
     let q = rows::<Mersenne31>(&[&[m31(1)], &[m31(0), m31(1)]]);
     assert_eq!(
         q.divide_by_x_power(1).map(|_| ()),
-        Err(DivisionError::NonExactDivision(NonExactDivisionError))
+        Err(XPowerDivisionError::NonExactDivision(NonExactDivisionError))
     );
     let even = rows::<Mersenne31>(&[&[m31(0), m31(5)], &[m31(0), m31(0), m31(7)]]);
     let divided = even.divide_by_x_power(1).expect("exact");

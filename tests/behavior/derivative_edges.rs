@@ -137,7 +137,7 @@ fn prime_batch_derivative_canonicalizes_alias_lanes() {
 
 /// Batched length and capacity rejections name the offending buffer.
 #[test]
-fn batch_geometry_errors_name_the_buffer() {
+fn batch_geometry_panics_name_the_buffer() {
     let plan = DerivativePlan::<Gf8B>::new(1, 4).expect("plan");
     let mut output = [0_u8; 6];
 

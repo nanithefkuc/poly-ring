@@ -394,11 +394,11 @@ fn fast_affine_reports_row_allocation_failure() {
         });
         assert_eq!(
             result,
-            Err(poly_ring::ProductError::Allocation(AllocationError {
+            Err(AllocationError {
                 context,
                 elements,
                 element_size,
-            }))
+            })
         );
     }
     let mut scratch = PolynomialProductScratch::<Gf8B>::new();

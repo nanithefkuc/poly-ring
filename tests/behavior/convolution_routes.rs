@@ -388,11 +388,11 @@ fn auto_route_falls_back_past_plan_capacity() {
     assert_eq!(lane::<Gf8B>(&output, full, batch, 0), expected);
 }
 
-/// A forced transform route without a cached plan is an error carrying the
-/// product size, never a silent fallback.
+/// A forced transform route without a cached plan panics, never falling
+/// back silently.
 #[cfg(feature = "internals")]
 #[test]
-fn forced_transform_without_plan_is_an_error() {
+fn forced_transform_without_plan_panics() {
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
 
     // `Gf8D` caps its additive transform at the field order: a full product

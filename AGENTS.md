@@ -194,10 +194,10 @@ assertion, a panic, or a value. Moving a row is an API change.
 |---|---|---|
 |Const-generic capacities and type-parameter bounds|E1, compile time|Sealed `PolynomialField`, `BinaryField`/`HasGenerator` bounds in `tests/behavior/admitted_fields.rs`|
 |Type-dependent construction limits|E2, none|Every such limit is an E1 bound or an E3 representable-range check|
-|Representable-size geometry: a derived length, offset, or byte count that overflows `usize` or exceeds the `Vec` limit, in every feature configuration|E3, panic before writes|`capacity_limits::convolution_huge_maxima_report_geometry_and_allocation`, `capacity_limits::newton_basis_huge_support_is_a_geometry_panic`, `transform_limits::unrepresentable_transform_geometry_falls_back_to_schoolbook`, `jet_edges::unrepresentable_staging_panics`, `eval_instantiations::validation_rejects_bad_geometries_over_every_instantiated_field`|
+|Representable-size geometry: a derived length, offset, or byte count that overflows `usize` or exceeds the `Vec` limit, in every feature configuration|E3, panic before writes|`capacity_limits::convolution_required_buffer_geometry_panics`, `capacity_limits::sparse_dense_conversion_huge_columns_are_geometry_panics`, `capacity_limits::bivariate_huge_row_counts_are_geometry_panics`, `capacity_limits::multiplicity_overflow_branches_name_their_operation`, `lift_divide_conquer::roth_ruckenstein_impossible_layout_panics_before_draining`, `poly_edges::shifted_operations_name_themselves_on_geometry_overflow`, `jet_edges::unrepresentable_staging_panics`, `eval_instantiations::validation_rejects_bad_geometries_over_every_instantiated_field`|
 |Caller buffer geometry: slice and byte lengths that disagree with the declared operand, output, or plan|E3, panic before writes|`remainder::zero_modulus_is_rejected_and_geometry_errors_preserve_output`, `prepared_evaluation::remainder_validation_names_each_violation`, `convolution_coverage::buffer_and_capacity_violations_report_their_contexts`|
-|Caller scratch geometry: coefficient, lane, or batch capacity, or a scratch built for another plan/tree|E3, panic before writes|`eval_branches::multiplicity_zero_weight_and_scratch_mismatch`, `prepared_evaluation::jet_batch_validation_names_each_violation`, `capacity_limits::remainder_tree_huge_depth_is_an_allocation_failure`|
-|Caller-knowable capacity and domain limits: an input above a prepared coefficient bound, a subspace/coset size that is not a power of two, a short basis, a size above the field or transform cap, a zero factor degree, or a point support above the field|E3, panic before writes|`eval_instantiations::validation_rejects_bad_geometries_over_every_instantiated_field`, `eval_edges::subspace_sizes_reject_non_subspaces_and_overcapacity`, `factor_instantiations::equal_degree_splits_recover_for`, `eval_edges::arbitrary_domains_reject_empty_and_overfull_supports`|
+|Caller scratch geometry: coefficient, lane, or batch capacity, or a scratch built for another plan/tree|E3, panic before writes|`eval_branches::multiplicity_zero_weight_and_scratch_mismatch`, `eval_branches::multiplicity_tree_mismatch_leaves_the_scratch_reusable`, `prepared_evaluation::jet_batch_validation_names_each_violation`, `prepared_evaluation::jet_scratch_rejection_leaves_the_scratch_reusable`|
+|Caller-knowable capacity and domain limits: an input above a prepared coefficient bound, a subspace/coset size that is not a power of two, a short basis, a size above the field or transform cap, a zero factor degree, or a point support above the field|E3, panic before writes|`capacity_limits::newton_basis_huge_support_is_a_geometry_panic`, `eval_instantiations::validation_rejects_bad_geometries_over_every_instantiated_field`, `eval_edges::subspace_sizes_reject_non_subspaces_and_overcapacity`, `factor_instantiations::equal_degree_splits_recover_for`, `eval_edges::arbitrary_domains_reject_empty_and_overfull_supports`|
 |Empty support or zero size where a count is required|E3, panic before writes|`eval_edges::arbitrary_domains_reject_empty_and_overfull_supports`, `eval_branches::multiplicity_zero_weight_and_scratch_mismatch`|
 |Allocation refusal of a reservation poly-ring makes itself|E4, `AllocationError`|`behavior::alloc_resistance`, `eval_error_coverage::multiplicity_scratch_reports_leaf_staging_reservation_failure`, `eval_error_coverage::jet_scratch_reports_scalar_output_reservation_failure`, `eval_error_coverage::remainder_scratch_names_staging_reservation_failure`|
 |Data-dependent algebraic outcome (zero divisor, non-exact division, constant modulus, non-invertible residue, zero constant term, zero polynomial factorization, not square-free, mixed factor degree, duplicate points, dependent basis, forced transform plan capacity, resource limit, zero bivariate polynomial, not linearized)|E4, one struct or a small operation-family enum|`behavior::factorization`, `behavior::roots`, `behavior::eval_edges`, `behavior::quotient`, `eval_error_coverage`|
@@ -207,6 +207,15 @@ condition, or exactly the fixed set of conditions one operation can return;
 operation-family enums combine that set with `AllocationError` and never with
 an internal invariant. `#[non_exhaustive]` is reserved for types whose
 payloads may grow.
+
+A required buffer whose byte length is not representable is E3 geometry
+and panics; an optional transform work buffer that is not representable
+only leaves the transform route uncached, so execution falls back. Evidence:
+`capacity_limits::convolution_required_buffer_geometry_panics` and
+`capacity_limits::convolution_optional_transform_geometry_falls_back` for
+the required/optional split, and
+`transform_limits::unrepresentable_transform_geometry_falls_back_to_schoolbook`
+for the fallback.
 
 ## Backend selection
 

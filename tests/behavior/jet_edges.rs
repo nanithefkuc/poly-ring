@@ -44,16 +44,16 @@ fn scalar_output_length_is_checked_first() {
     assert_eq!(output, [Elem::<Gf8B>::from_raw(9); 2]);
 }
 
-/// Scalar staging is sized to the plan: four coefficients do not fit a
-/// scratch built for two.
+/// A scratch built for a shallower plan is rejected at its recursion
+/// slots before any staging buffer is taken.
 #[test]
-fn scalar_staging_rejects_an_oversized_input() {
+fn cross_capacity_scratch_is_rejected_before_staging() {
     let plan = make_plan(1, 3, 8);
     let narrow = make_plan(1, 3, 2);
     let mut scratch = narrow.scratch(1).expect("scratch");
     let coefficients = [Elem::<Gf8B>::from_raw(1); 4];
     let mut output = [Elem::<Gf8B>::from_raw(0); 3];
-    panics_with("scalar-input staging", || {
+    panics_with("scratch recursion slots", || {
         plan.evaluate_into(&coefficients, &mut scratch, &mut output);
     });
     // The rejected call left the scratch reusable for an in-capacity input.
@@ -214,8 +214,7 @@ fn zero_point_translation_canonicalizes_alias_lanes() {
 #[test]
 fn zero_point_binary_jet_needs_no_staging_buffer() {
     let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::ZERO, 2, 2).expect("plan");
-    let narrow = JetPlan::<Gf8B>::new(Elem::<Gf8B>::ZERO, 2, 1).expect("narrow");
-    let mut scratch = narrow.scratch(1).expect("scratch");
+    let mut scratch = plan.scratch(1).expect("scratch");
     let mut output = [0_u8; 2];
     plan.evaluate_batch_into(&[7, 9], 2, 1, &mut scratch, &mut output);
     assert_eq!(output, [7, 9]);

@@ -289,7 +289,7 @@ fn noncanonical_prime_lanes_evaluate_their_field_values() {
 }
 
 #[test]
-fn errors_reject_before_mutating_and_scratch_survives() {
+fn rejections_leave_scratch_reusable() {
     let points = small_points::<Gf8B>(2);
     let coefficients = noise::<Gf8B>(5, 0x5EED_0400);
     let plan = MultiplicityPlan::<Gf8B>::new(&points, &[2, 2], 8).expect("plan");

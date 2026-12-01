@@ -4,8 +4,8 @@ use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
 use crate::error::{
-    AllocationError, ConstantModulusError, DivisionByZeroError, DivisionError, InverseError,
-    ModulusError, NotInvertibleError,
+    AllocationError, ConstantModulusError, DivisionByZeroError, InverseError, ModulusError,
+    NotInvertibleError, RemainderError,
 };
 
 use super::Polynomial;
@@ -100,7 +100,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ) -> Result<(), AllocationError> {
         value
             .div_rem_into(&self.modulus, &mut scratch.quotient, output)
-            .map_err(DivisionError::into_allocation)
+            .map_err(RemainderError::into_allocation)
     }
 
     /// Return `left * right` in the quotient ring.
@@ -199,7 +199,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         scratch.accumulator.assign_coefficients(&[Elem::<F>::ONE])?;
         value
             .div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.base)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         while exponent != 0 {
             if exponent & 1 != 0 {
                 multiply_reduce(
@@ -257,7 +257,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         scratch.r_old.assign_from(&self.modulus);
         value
             .div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.r)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         scratch.s_old.set_zero();
         scratch.s.assign_coefficients(&[Elem::<F>::ONE])?;
 
@@ -265,7 +265,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
             scratch
                 .r_old
                 .div_rem_into(&scratch.r, &mut scratch.quotient, &mut scratch.remainder)
-                .map_err(DivisionError::into_allocation)?;
+                .map_err(RemainderError::into_allocation)?;
             scratch
                 .quotient
                 .multiply_into(&scratch.s, &mut scratch.product)?;
@@ -285,7 +285,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         scratch
             .s_old
             .div_rem_into(&self.modulus, &mut scratch.quotient, output)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         Ok(())
     }
 
@@ -321,7 +321,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ) -> Result<(), AllocationError> {
         inner
             .div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.base)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         scratch.accumulator.set_zero();
         for coefficient in outer.coefficients().rev() {
             multiply_reduce(
@@ -381,5 +381,5 @@ fn multiply_reduce<F: FieldBuffer>(
     left.multiply_into(right, product)?;
     product
         .div_rem_into(modulus, quotient, output)
-        .map_err(DivisionError::into_allocation)
+        .map_err(RemainderError::into_allocation)
 }

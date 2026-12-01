@@ -424,19 +424,12 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`SubspaceDomainError::Allocation`] when the point buffer
-    /// cannot be reserved.
+    /// Returns [`AllocationError`] when the point buffer cannot be reserved.
     ///
     /// # Panics
     ///
     /// Panics when `size` is zero, not a power of two, exceeds the field, or
     /// — when the `fft` feature is enabled — exceeds the field's plan cap.
-    ///
-    /// # Allocation
-    ///
-    /// The basis independence check is GF(2) elimination through `gfm`,
-    /// whose working buffers are allocated without a fallible path:
-    /// allocation failure aborts.
     ///
     /// # Examples
     ///
@@ -463,10 +456,14 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// // characteristic-two addition, so the constructor requires BinaryField.
     /// let _ = EvaluationDomain::<Goldilocks>::additive_subspace(8);
     /// ```
-    pub fn additive_subspace(size: usize) -> Result<Self, SubspaceDomainError> {
-        let log_size = validate_subspace_size::<F>(size);
+    pub fn additive_subspace(size: usize) -> Result<Self, AllocationError> {
+        let operation = "EvaluationDomain::additive_subspace";
+        let log_size = validate_subspace_size::<F>(operation, size);
         let basis = default_bit_basis::<F>(log_size);
-        Self::additive_subspace_with_basis(size, &basis)
+        check_transform_cap::<F>(operation, size);
+        let points = enumerate_subspace::<F>(&basis, size)?;
+        let kind = structured_kind::<F>(size, &basis, Elem::<F>::ZERO, false);
+        Ok(Self { points, kind })
     }
 
     /// Construct an additive subspace from an explicit ordered basis prefix.
@@ -498,8 +495,9 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         size: usize,
         basis: &[Elem<F>],
     ) -> Result<Self, SubspaceDomainError> {
-        validate_basis::<F>(size, basis)?;
-        check_transform_cap::<F>(size);
+        let operation = "EvaluationDomain::additive_subspace_with_basis";
+        validate_basis::<F>(operation, size, basis)?;
+        check_transform_cap::<F>(operation, size);
         let points = enumerate_subspace::<F>(basis, size)?;
         let kind = structured_kind::<F>(size, basis, Elem::<F>::ZERO, false);
         Ok(Self { points, kind })
@@ -509,23 +507,23 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`SubspaceDomainError::Allocation`] when the point buffer
-    /// cannot be reserved.
+    /// Returns [`AllocationError`] when the point buffer cannot be reserved.
     ///
     /// # Panics
     ///
     /// Panics when `size` is zero, not a power of two, exceeds the field, or
     /// — when the `fft` feature is enabled — exceeds the field's plan cap.
-    ///
-    /// # Allocation
-    ///
-    /// The basis independence check is GF(2) elimination through `gfm`,
-    /// whose working buffers are allocated without a fallible path:
-    /// allocation failure aborts.
-    pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, SubspaceDomainError> {
-        let log_size = validate_subspace_size::<F>(size);
+    pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, AllocationError> {
+        let operation = "EvaluationDomain::affine_coset";
+        let log_size = validate_subspace_size::<F>(operation, size);
         let basis = default_bit_basis::<F>(log_size);
-        Self::affine_coset_with_basis(size, &basis, shift)
+        check_transform_cap::<F>(operation, size);
+        let mut points = enumerate_subspace::<F>(&basis, size)?;
+        for point in &mut points {
+            *point = fgf::FieldElem::add(shift, *point);
+        }
+        let kind = structured_kind::<F>(size, &basis, shift, true);
+        Ok(Self { points, kind })
     }
 
     /// Construct an affine coset `shift + span(basis[..log_size(size)])`
@@ -555,8 +553,9 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         basis: &[Elem<F>],
         shift: Elem<F>,
     ) -> Result<Self, SubspaceDomainError> {
-        validate_basis::<F>(size, basis)?;
-        check_transform_cap::<F>(size);
+        let operation = "EvaluationDomain::affine_coset_with_basis";
+        validate_basis::<F>(operation, size, basis)?;
+        check_transform_cap::<F>(operation, size);
         let mut points = enumerate_subspace::<F>(basis, size)?;
         for point in &mut points {
             *point = fgf::FieldElem::add(shift, *point);
@@ -691,14 +690,14 @@ fn validate_points<F: FieldBuffer>(points: &[Elem<F>]) -> Result<(), ArbitraryDo
 /// # Panics
 ///
 /// Panics when the size is zero, not a power of two, or beyond the field.
-fn validate_subspace_size<F: FieldBuffer>(size: usize) -> u32 {
+fn validate_subspace_size<F: FieldBuffer>(operation: &'static str, size: usize) -> u32 {
     assert!(
         size != 0 && size.is_power_of_two(),
-        "EvaluationDomain: subspace size {size} is not a power of two"
+        "{operation}: subspace size {size} is not a power of two"
     );
     assert!(
         size as u128 <= F::ORDER,
-        "EvaluationDomain: subspace size {size} exceeds the field capacity of {} elements",
+        "{operation}: subspace size {size} exceeds the field capacity of {} elements",
         F::ORDER
     );
     size.trailing_zeros()
@@ -715,13 +714,14 @@ fn validate_subspace_size<F: FieldBuffer>(size: usize) -> u32 {
 /// Panics when the size is zero, not a power of two, beyond the field, or
 /// when the basis prefix is shorter than `log2(size)`.
 fn validate_basis<F: BinaryField + FieldBuffer>(
+    operation: &'static str,
     size: usize,
     basis: &[Elem<F>],
 ) -> Result<(), SubspaceDomainError> {
-    let log_size = validate_subspace_size::<F>(size) as usize;
+    let log_size = validate_subspace_size::<F>(operation, size) as usize;
     assert!(
         basis.len() >= log_size,
-        "EvaluationDomain: subspace basis holds {} elements, needs {log_size}",
+        "{operation}: subspace basis holds {} elements, needs {log_size}",
         basis.len()
     );
     // GF(2) independence: one bit row per basis element, laid out in the
@@ -755,16 +755,16 @@ fn validate_basis<F: BinaryField + FieldBuffer>(
 ///
 /// Panics when `size` exceeds the transform plan cap.
 #[cfg(feature = "fft")]
-fn check_transform_cap<F: BinaryField + FieldBuffer>(size: usize) {
+fn check_transform_cap<F: BinaryField + FieldBuffer>(operation: &'static str, size: usize) {
     let cap = TransformPlan::<F>::MAX_SIZE;
     assert!(
         size <= cap,
-        "EvaluationDomain: subspace size {size} exceeds the transform plan cap {cap}"
+        "{operation}: subspace size {size} exceeds the transform plan cap {cap}"
     );
 }
 
 #[cfg(not(feature = "fft"))]
-fn check_transform_cap<F: BinaryField + FieldBuffer>(_size: usize) {}
+fn check_transform_cap<F: BinaryField + FieldBuffer>(_operation: &'static str, _size: usize) {}
 
 /// Build the structured execution state for a size and basis that passed
 /// [`check_transform_cap`] and `validate_basis`; both callers run those

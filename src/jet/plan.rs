@@ -212,10 +212,27 @@ impl<F: PolynomialField> JetPlan<F> {
         let output_bytes = output.len().checked_mul(F::BYTES).unwrap_or_else(|| {
             panic!("JetPlan::evaluate_into: output bytes exceeds the address space")
         });
-        self.validate_batch(input_bytes, count, 1, scratch, output_bytes);
+        self.validate_batch(
+            "JetPlan::evaluate_into",
+            input_bytes,
+            count,
+            1,
+            scratch,
+            output_bytes,
+        );
         assert!(
             scratch.scalar_input.len() >= input_bytes,
             "JetPlan::evaluate_into: scalar-input staging is smaller than the request"
+        );
+        assert!(
+            scratch.scalar_output.len()
+                >= rows_bytes(
+                    "JetPlan::evaluate_into: scalar output",
+                    self.multiplicity,
+                    1,
+                    F::BYTES
+                ),
+            "JetPlan::evaluate_into: scalar-output staging is smaller than the request"
         );
         let mut input = core::mem::take(&mut scratch.scalar_input);
         let mut staged = core::mem::take(&mut scratch.scalar_output);
@@ -257,6 +274,7 @@ impl<F: PolynomialField> JetPlan<F> {
         output: &mut [u8],
     ) {
         self.validate_batch(
+            "JetPlan::evaluate_batch_into",
             coefficients.len(),
             coefficient_count,
             batch,
@@ -280,10 +298,6 @@ impl<F: PolynomialField> JetPlan<F> {
             coefficient_count,
             batch,
             F::BYTES,
-        );
-        assert!(
-            scratch.batch_input.len() >= input_bytes_total,
-            "JetPlan::evaluate_batch_into: batch-input staging is smaller than the request"
         );
         let mut staged = core::mem::take(&mut scratch.batch_input);
         staged[..input_bytes_total].copy_from_slice(coefficients);
@@ -314,6 +328,7 @@ impl<F: PolynomialField> JetPlan<F> {
         output: &mut [u8],
     ) {
         self.validate_batch(
+            "JetPlan::evaluate_batch_into",
             coefficients.len(),
             coefficient_count,
             batch,
@@ -326,9 +341,11 @@ impl<F: PolynomialField> JetPlan<F> {
         self.run_translation(coefficients, coefficient_count, batch, output, scratch);
     }
 
-    /// Validate one batch request in full, before any mutation.
+    /// Validate one batch request in full, before any mutation or staging
+    /// take. `operation` names the public entry point in panic messages.
     fn validate_batch(
         &self,
+        operation: &'static str,
         coefficients_len: usize,
         coefficient_count: usize,
         batch: usize,
@@ -337,16 +354,16 @@ impl<F: PolynomialField> JetPlan<F> {
     ) {
         assert!(
             batch <= scratch.max_batch,
-            "JetPlan::validate_batch: lane capacity needs {batch}, scratch holds {}",
+            "{operation}: lane capacity needs {batch}, scratch holds {}",
             scratch.max_batch
         );
         assert!(
             scratch.multiplicity == self.multiplicity,
-            "JetPlan::validate_batch: scratch multiplicity does not match this plan"
+            "{operation}: scratch multiplicity does not match this plan"
         );
         assert!(
             coefficient_count <= self.max_coefficients,
-            "JetPlan::validate_batch: coefficients need {coefficient_count}, the plan holds {}",
+            "{operation}: coefficients need {coefficient_count}, the plan holds {}",
             self.max_coefficients
         );
         let input_bytes = rows_bytes(
@@ -367,6 +384,26 @@ impl<F: PolynomialField> JetPlan<F> {
             F::BYTES,
         );
         crate::geometry::require_bytes("JetPlan::validate_batch: output", output_bytes, output_len);
+
+        // Staging buffers and recursion slots are part of the layout: a
+        // scratch built for a different plan shape must be rejected here,
+        // before `evaluate_into` takes its scalar buffers.
+        let slot_bytes = rows_bytes(
+            "JetPlan::validate_batch: recursion slot bytes",
+            self.multiplicity,
+            batch,
+            F::BYTES,
+        );
+        let levels = recursion_depth(self.max_coefficients);
+        assert!(
+            levels == 0
+                || (scratch.slots.len() >= 4 * levels && scratch.slots[0].len() >= slot_bytes),
+            "{operation}: scratch recursion slots are smaller than the request"
+        );
+        assert!(
+            scratch.batch_input.len() >= input_bytes,
+            "{operation}: batch-input staging is smaller than the request"
+        );
     }
 
     /// The translation proper, over canonical input rows.
@@ -398,12 +435,6 @@ impl<F: PolynomialField> JetPlan<F> {
             output[row_bytes..].fill(0);
             return;
         }
-        let slot_bytes = self.multiplicity * row_bytes;
-        let levels = recursion_depth(self.max_coefficients);
-        assert!(
-            scratch.slots.len() >= 4 * levels && scratch.slots[0].len() >= slot_bytes,
-            "JetPlan::run_translation: scratch recursion slots are smaller than the request"
-        );
         // A translation of a `count`-coefficient polynomial has at most
         // `count` nonzero coefficients, so the recursion below carries
         // `min(s, count)` live orders: subtree work is bounded by the
@@ -602,8 +633,7 @@ impl<F: PolynomialField> JetPlan<F> {
                     1,
                     multiplicity,
                     &mut convolution,
-                )
-                .map_err(crate::error::ProductError::into_allocation)?;
+                )?;
                 current.copy_from_slice(&scratch_product);
             }
             // The level takes its own copy (one fallible allocation per

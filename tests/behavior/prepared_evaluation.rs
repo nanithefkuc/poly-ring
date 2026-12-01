@@ -178,7 +178,7 @@ fn remainder_tree_accessors_and_empty_geometry() {
 
     assert_eq!(
         RemainderTree::new(&[Polynomial::<Gf8B>::zero()], 8).map(|_| ()),
-        Err(poly_ring::DivisionError::DivisionByZero(
+        Err(poly_ring::RemainderError::DivisionByZero(
             DivisionByZeroError
         ))
     );
@@ -343,6 +343,25 @@ fn jet_batch_validation_names_each_violation() {
     panics_with("JetPlan::validate_batch: output", || {
         plan.evaluate_batch_into(&input, 6, 1, &mut scratch, &mut [0_u8; 2]);
     });
+}
+
+/// A rejected scratch is untouched: a following valid call still runs.
+#[test]
+fn jet_scratch_rejection_leaves_the_scratch_reusable() {
+    use poly_ring::jet::JetPlan;
+
+    let small = JetPlan::<Gf8B>::new(b(2), 2, 2).expect("small plan");
+    let large = JetPlan::<Gf8B>::new(b(2), 2, 8).expect("large plan");
+    let mut scratch = small.scratch(1).expect("scratch");
+    let coefficients = [b(1), b(2), b(3), b(4)];
+    let mut rejected = [b(9); 2];
+    panics_with("JetPlan::evaluate_into", || {
+        large.evaluate_into(&coefficients, &mut scratch, &mut rejected);
+    });
+
+    let mut output = [b(0); 2];
+    small.evaluate_into(&coefficients[..2], &mut scratch, &mut output);
+    assert_eq!(output[0], b(1).add(b(2).mul(b(2))));
 }
 
 /// Weighted-evaluation accessors and the scalar error contracts.

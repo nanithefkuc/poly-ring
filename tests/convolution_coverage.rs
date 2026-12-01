@@ -18,8 +18,9 @@ use fields::Gf8D;
 use fields::Gf16;
 use fields::{Gf8B, Goldilocks, Mersenne31};
 use poly_ring::{
-    AllocationError, DivisionError, NonExactDivisionError, SeriesError, ZeroConstantTermError,
-    poly::ConvolutionScratch, poly::Polynomial, poly::multiply_rows_into, poly::series_divide,
+    AllocationError, NonExactDivisionError, SeriesError, XPowerDivisionError,
+    ZeroConstantTermError, poly::ConvolutionScratch, poly::Polynomial, poly::multiply_rows_into,
+    poly::series_divide,
 };
 
 mod oracles;
@@ -405,11 +406,10 @@ fn buffer_and_capacity_violations_report_their_contexts() {
 
 /// A forced transform route on a field whose polynomials cannot carry the
 /// requested transform size — beyond the plan cap for the field, or a field
-/// with no transform route at all — is a capacity error, not a silent
-/// fallback.
+/// with no transform route at all — panics, not a silent fallback.
 #[cfg(all(feature = "fft", feature = "internals"))]
 #[test]
-fn forced_transform_without_a_plan_is_an_error() {
+fn forced_transform_without_a_plan_panics() {
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
 
     // Gf8B caps its additive transform at the field order: a full product
@@ -578,7 +578,7 @@ fn division_by_x_power_drops_the_valuation() {
     assert_eq!(divided, expected, "X^7 + X^5 divided by X^5 is 1 + X^2");
     assert_eq!(
         polynomial.divide_by_x_power(6),
-        Err(DivisionError::NonExactDivision(NonExactDivisionError)),
+        Err(XPowerDivisionError::NonExactDivision(NonExactDivisionError)),
         "a valuation of five cannot lose six powers of X"
     );
     let undisturbed = polynomial.divide_by_x_power(0).expect("power zero");

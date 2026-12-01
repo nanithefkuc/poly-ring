@@ -16,7 +16,8 @@ use fgf::Elem;
 #[cfg(feature = "fft")]
 use poly_ring::{
     AlekhnovichError, ResourceLimitError, ZeroBivariatePolynomialError, poly::Polynomial,
-    roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::alekhnovich_roots,
+    roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::RothRuckensteinLimits,
+    roots::RothRuckensteinScratch, roots::alekhnovich_roots, roots::roth_ruckenstein_roots_into,
 };
 
 #[cfg(feature = "fft")]
@@ -36,6 +37,49 @@ fn single_root_rows() -> Vec<Polynomial<Gf8B>> {
 fn forced_limits(max_output_roots: usize) -> AlekhnovichLimits {
     AlekhnovichLimits::new(1_000_000, 1_000_000, 1 << 24, 1 << 28, max_output_roots)
         .with_roth_ruckenstein_crossover(0)
+}
+
+/// An impossible coefficient layout panics before `output` is drained, and
+/// the same scratch serves the following valid call.
+#[cfg(feature = "fft")]
+#[test]
+fn roth_ruckenstein_impossible_layout_panics_before_draining() {
+    let rows = single_root_rows();
+    let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
+    let mut output = vec![Polynomial::<Gf8B>::one().expect("one")];
+    panics_with("roth_ruckenstein_roots_into: coefficient prefix", || {
+        let _ = roth_ruckenstein_roots_into(
+            &mut output,
+            &rows,
+            isize::MAX as usize,
+            RothRuckensteinLimits::new(1_000_000, 1_000_000),
+            &mut scratch,
+        );
+    });
+    assert_eq!(output.len(), 1);
+
+    let mut valid = Vec::new();
+    roth_ruckenstein_roots_into(
+        &mut valid,
+        &rows,
+        4,
+        RothRuckensteinLimits::new(1_000_000, 1_000_000),
+        &mut scratch,
+    )
+    .expect("valid extraction after rejection");
+    assert_eq!(valid.len(), 1);
+}
+
+/// The weighted-degree helper names the public extractor in its panic.
+#[cfg(feature = "fft")]
+#[test]
+fn alekhnovich_weighted_degree_overflow_names_the_entry_point() {
+    let one = Polynomial::<Gf8B>::one().expect("one");
+    let rows = [one.clone(), one.clone(), one];
+    let mut scratch = AlekhnovichScratch::<Gf8B>::new();
+    panics_with("alekhnovich_roots: bivariate weighted degree", || {
+        let _ = alekhnovich_roots(&rows, usize::MAX, forced_limits(1), &mut scratch);
+    });
 }
 
 /// A zero output-root budget fails during candidate materialization once

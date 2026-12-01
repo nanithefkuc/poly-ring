@@ -105,12 +105,12 @@ fn foreign_scratch_is_rejected_before_mutation() {
 #[test]
 fn odd_characteristic_undersized_staging_is_a_mismatch() {
     let plan = JetPlan::<Mersenne31>::new(m31(5), 4, 10).expect("plan");
-    let narrow = JetPlan::<Mersenne31>::new(m31(5), 4, 3).expect("narrow");
+    let narrow = JetPlan::<Mersenne31>::new(m31(5), 4, 9).expect("narrow");
     let mut foreign = narrow.scratch(1).expect("scratch");
-    let input = vec![0_u8; 8 * 4];
+    let input = vec![0_u8; 10 * 4];
     let mut output = vec![7_u8; 4 * 4];
     panics_with("batch-input staging", || {
-        plan.evaluate_batch_into(&input, 8, 1, &mut foreign, &mut output);
+        plan.evaluate_batch_into(&input, 10, 1, &mut foreign, &mut output);
     });
     assert_eq!(output, vec![7_u8; 4 * 4]);
 }

@@ -393,6 +393,48 @@ fn work_bytes<F: FieldBuffer>(_transform_size: usize, _batch: usize) -> (usize, 
     (0, 0, 0)
 }
 
+/// [`work_bytes`] for the optional transform route: `None` when the
+/// geometry is not representable, so the route stays uncached and execution
+/// falls back.
+#[cfg(feature = "fft")]
+#[allow(clippy::extra_unused_type_parameters)]
+fn optional_work_bytes<F: FieldBuffer>(
+    transform_size: usize,
+    batch: usize,
+) -> Option<(usize, usize, usize)> {
+    let sizes = match route_of::<F>() {
+        Route::Afft => {
+            let pair_bytes = batch.checked_mul(F::BYTES)?;
+            let operand_row_bytes = pair_bytes.checked_mul(2)?;
+            let operands = transform_size.checked_mul(operand_row_bytes)?;
+            let products = transform_size.checked_mul(pair_bytes)?;
+            (operands, products, products)
+        }
+        Route::Ntt => {
+            let lane_bytes = batch.checked_mul(F::BYTES)?;
+            let block = transform_size.checked_mul(lane_bytes)?;
+            (block.checked_mul(2)?, block, 0)
+        }
+        Route::Embedded => {
+            let lane_bytes = batch.checked_mul(QuadMersenne31::BYTES)?;
+            let block = transform_size.checked_mul(lane_bytes)?;
+            (block.checked_mul(2)?, block, 0)
+        }
+        Route::None => (0, 0, 0),
+    };
+    (sizes.0 <= MAX_VEC_BYTES && sizes.1 <= MAX_VEC_BYTES && sizes.2 <= MAX_VEC_BYTES)
+        .then_some(sizes)
+}
+
+#[cfg(not(feature = "fft"))]
+#[allow(clippy::extra_unused_type_parameters, clippy::unnecessary_wraps)]
+fn optional_work_bytes<F: FieldBuffer>(
+    _transform_size: usize,
+    _batch: usize,
+) -> Option<(usize, usize, usize)> {
+    Some((0, 0, 0))
+}
+
 /// Pack coefficient-major lane rows into the AFFT operand block, run the
 /// convolution, and copy the kept rows out.
 #[cfg(feature = "fft")]
@@ -708,7 +750,10 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
     ///
     /// # Panics
     ///
-    /// Panics when a work-buffer byte count is not representable.
+    /// Panics when a required lane buffer's byte length is not
+    /// representable. A transform work buffer that is not representable
+    /// only leaves the optional transform route uncached, so execution
+    /// falls back.
     pub fn new(
         max_left: usize,
         max_right: usize,
@@ -802,7 +847,10 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
     ///
     /// # Panics
     ///
-    /// Panics when a work-buffer byte count is not representable.
+    /// An unrepresentable work-buffer geometry is not a panic: the optional
+    /// transform route is left uncached and execution falls back. Panics
+    /// when transform-plan construction itself panics (NTT routes) or
+    /// aborts (additive-FFT routes).
     pub fn prepare_transform(
         &mut self,
         full_size: usize,
@@ -844,11 +892,18 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             }
             Result::<(), AllocationError>::Ok(())
         };
+        // The transform route is optional: a work-buffer geometry that is
+        // not representable leaves it uncached and the execution path falls
+        // back. Required lane buffers were already checked by `new`.
+        let Some((operands, products, conversion)) =
+            optional_work_bytes::<F>(transform_size, lanes)
+        else {
+            return Ok(());
+        };
         let plan = if route_of::<F>() == Route::Afft {
             // Validate and reserve the work buffers before constructing the
             // additive plan, so a geometry that cannot be represented never
             // allocates a plan first.
-            let (operands, products, conversion) = work_bytes::<F>(transform_size, lanes);
             grow(&mut self.operands, operands, "prepared transform operands")?;
             grow(&mut self.products, products, "prepared transform products")?;
             grow(
@@ -936,8 +991,9 @@ fn output_rows(left_count: usize, right_count: usize, precision: usize) -> Optio
 ///
 /// # Errors
 ///
-/// Returns [`AllocationError`] through [`ProductError`] when a supporting
-/// buffer cannot be reserved.
+/// Returns [`AllocationError`] when a supporting buffer cannot be
+/// reserved. The automatic route never reports a plan-capacity outcome:
+/// an infeasible or unrepresentable transform route falls back.
 ///
 /// # Panics
 ///
@@ -954,7 +1010,7 @@ pub fn multiply_rows_into<F: PolynomialField>(
     batch: usize,
     precision: usize,
     scratch: &mut ConvolutionScratch<F>,
-) -> Result<(), ProductError> {
+) -> Result<(), AllocationError> {
     multiply_rows_route(
         left,
         left_count,
@@ -966,6 +1022,7 @@ pub fn multiply_rows_into<F: PolynomialField>(
         scratch,
         output,
     )
+    .map_err(ProductError::into_allocation)
 }
 
 /// Forced-route form of [`multiply_rows_into`].
@@ -977,8 +1034,9 @@ pub fn multiply_rows_into<F: PolynomialField>(
 ///
 /// # Errors
 ///
-/// Returns [`ProductError`] exactly as [`multiply_rows_into`]. A forced
-/// transform size without a cached plan panics.
+/// Returns [`ProductError`]: unlike [`multiply_rows_into`], a forced route
+/// can report [`ProductError::PlanCapacity`] for a size beyond the field's
+/// transform cap. A forced transform size without a cached plan panics.
 #[cfg_attr(not(feature = "internals"), expect(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub fn multiply_rows_route_into<F: PolynomialField>(

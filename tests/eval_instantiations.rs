@@ -1394,7 +1394,7 @@ fn reservation_case<F: PolynomialField>(seed: u64) {
         jet.evaluate_batch_into(&packed, 8, 3, &mut jet_scratch, &mut jet_output);
     });
     let mut jet_long = vec![0_u8; 5 * 3 * F::BYTES];
-    panics_with("JetPlan::validate_batch: coefficients", || {
+    panics_with("JetPlan::evaluate_batch_into: coefficients need", || {
         jet.evaluate_batch_into(&packed, 33, 3, &mut jet_scratch, &mut jet_long);
     });
     panics_with("lane capacity", || {

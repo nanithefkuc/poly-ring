@@ -11,11 +11,14 @@ use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
 use poly_ring::{
-    DivisionError, NonExactDivisionError, SeriesError, ZeroConstantTermError, poly::Polynomial,
+    NonExactDivisionError, SeriesError, XPowerDivisionError, ZeroConstantTermError,
+    poly::Polynomial,
 };
 
 use crate::oracles;
-use oracles::{naive_evaluate, naive_multiply, naive_series_inverse, noise, noise_poly};
+use oracles::{
+    naive_evaluate, naive_multiply, naive_series_inverse, noise, noise_poly, panics_with,
+};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -82,7 +85,7 @@ fn x_power_division_below_the_valuation_is_not_exact() {
     let x = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1)]).expect("X");
     assert_eq!(
         x.divide_by_x_power(2).map(|_| ()),
-        Err(DivisionError::NonExactDivision(NonExactDivisionError))
+        Err(XPowerDivisionError::NonExactDivision(NonExactDivisionError))
     );
     assert_eq!(
         x.divide_by_x_power(1).expect("exact").coefficient_count(),
@@ -253,4 +256,21 @@ fn dispatched_products_above_the_crossover_match_naive() {
             naive_multiply(&left, &right)
         );
     }
+}
+
+/// Shifted ring operations name the public operation, not a private helper.
+#[test]
+fn shifted_operations_name_themselves_on_geometry_overflow() {
+    let polynomial = noise_poly::<Gf8B>(3, 0xF0A0);
+    let max = usize::MAX;
+    panics_with("Polynomial::shifted:", || {
+        let _ = polynomial.shifted(max);
+    });
+    panics_with("Polynomial::scaled_shifted:", || {
+        let _ = polynomial.scaled_shifted(Elem::<Gf8B>::ONE, max);
+    });
+    panics_with("Polynomial::add_scaled_shifted_assign:", || {
+        let mut target = polynomial.clone();
+        let _ = target.add_scaled_shifted_assign(Elem::<Gf8B>::ONE, &polynomial, max);
+    });
 }

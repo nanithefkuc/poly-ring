@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use super::lane::{LaneScratch, evaluate_lane_packed_into};
 use super::multipoint::MULTIPOINT_LANE_STEP_CROSSOVER;
-use crate::error::{AllocationError, DivisionError};
+use crate::error::{AllocationError, RemainderError};
 use crate::eval::{RemainderScratch, RemainderTree};
 use crate::jet::{JetPlan, JetScratch};
 use crate::poly::{Polynomial, PolynomialField};
@@ -118,7 +118,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             moduli.push(Self::weighted_modulus(*point, weight)?);
         }
         let tree = RemainderTree::new(&moduli, max_coefficients)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
 
         // One jet per positive weight; scratch slots keyed by distinct
         // multiplicity, first appearance order.
@@ -324,7 +324,13 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
                 "MultiplicityPlan::evaluate_into: scalar output staging exceeds the address space"
             )
         });
-        self.validate_request(count, 1, output_bytes, scratch);
+        self.validate_request(
+            "MultiplicityPlan::evaluate_into",
+            count,
+            1,
+            output_bytes,
+            scratch,
+        );
         crate::geometry::require_len(
             "MultiplicityPlan::evaluate_into: output",
             self.total_weight,
@@ -396,7 +402,13 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         let output_bytes = self.total_weight.checked_mul(row_bytes).unwrap_or_else(|| {
             panic!("MultiplicityPlan::evaluate_batch_into: output rows exceeds the address space")
         });
-        self.validate_request(coefficient_count, batch, output_bytes, scratch);
+        self.validate_request(
+            "MultiplicityPlan::evaluate_batch_into",
+            coefficient_count,
+            batch,
+            output_bytes,
+            scratch,
+        );
         crate::geometry::require_bytes(
             "MultiplicityPlan::evaluate_batch_into: coefficients",
             input_bytes,
@@ -415,9 +427,11 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     }
 
     /// Validate a batch request against both the plan and the scratch, in
-    /// full, before any buffer is taken or written.
+    /// full, before any buffer is taken or written. `operation` names the
+    /// public entry point in panic messages.
     fn validate_request(
         &self,
+        operation: &'static str,
         coefficient_count: usize,
         batch: usize,
         output_bytes: usize,
@@ -425,30 +439,35 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     ) {
         assert!(
             batch <= scratch.max_batch,
-            "MultiplicityPlan::validate_request: lane capacity needs {batch}, scratch holds {}",
+            "{operation}: lane capacity needs {batch}, scratch holds {}",
             scratch.max_batch
         );
         assert!(
             coefficient_count <= self.max_coefficients,
-            "MultiplicityPlan::validate_request: coefficients need {coefficient_count}, the plan holds {}",
+            "{operation}: coefficients need {coefficient_count}, the plan holds {}",
             self.max_coefficients
         );
         assert!(
             coefficient_count <= scratch.max_coefficients,
-            "MultiplicityPlan::validate_request: coefficients need {coefficient_count}, the scratch holds {}",
+            "{operation}: coefficients need {coefficient_count}, the scratch holds {}",
             scratch.max_coefficients
         );
         // Equal weight and capacities do not make a scratch reusable: the
-        // jet slots are keyed by the distinct-multiplicity layout.
+        // jet slots are keyed by the distinct-multiplicity layout and the
+        // remainder descent by the tree geometry.
         assert!(
             scratch.total_weight == self.total_weight
                 && scratch.distinct_multiplicities == self.distinct_multiplicities
                 && scratch.max_coefficients == self.max_coefficients,
-            "MultiplicityPlan::validate_request: scratch layout does not match this plan"
+            "{operation}: scratch layout does not match this plan"
+        );
+        assert!(
+            self.tree.matches_scratch(&scratch.remainder_scratch),
+            "{operation}: remainder-tree scratch does not match this plan"
         );
         assert!(
             scratch.remainders.len() >= output_bytes,
-            "MultiplicityPlan::validate_request: leaf remainder staging is smaller than the request"
+            "{operation}: leaf remainder staging is smaller than the request"
         );
     }
 

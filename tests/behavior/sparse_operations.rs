@@ -114,7 +114,7 @@ fn degree_overflows_are_checked_and_empty_has_no_leading_term() {
         term([2, 0], m31(1)),
         term([0, 1], m31(1)),
     ]);
-    // A saturated weighted dot product ranks without panicking.
+    // A weighted dot product beyond `u128` still ranks exactly.
     for weights in [[usize::MAX, 1], [usize::MAX, 0]] {
         assert_eq!(
             p.leading_term(&MonomialOrder::Weighted(weights))
@@ -139,6 +139,36 @@ fn degree_overflows_are_checked_and_empty_has_no_leading_term() {
         .scaled(m31((<Mersenne31 as Field>::ORDER - 1) as u32))
         .expect("negate");
     assert!(p.add(&negated).expect("cancel").is_zero());
+}
+
+/// Totals that overflow `u128` compare by exact carry, not saturation.
+#[test]
+fn weighted_orders_compare_overflowing_totals_exactly() {
+    let max = usize::MAX;
+    let two = SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
+        term([max, 5], m31(1)),
+        term([max - 2, 6], m31(1)),
+    ]);
+    assert_eq!(
+        two.leading_term(&MonomialOrder::Weighted([max, max]))
+            .expect("nonzero")
+            .exponents
+            .exponents(),
+        &[max, 5]
+    );
+
+    let three = SparsePolynomial::<Mersenne31, 3>::from_terms(vec![
+        term([max, max, 0], m31(1)),
+        term([max, max - 2, 1], m31(1)),
+    ]);
+    assert_eq!(
+        three
+            .leading_term(&MonomialOrder::Weighted([max, max, max]))
+            .expect("nonzero")
+            .exponents
+            .exponents(),
+        &[max, max, 0]
+    );
 }
 
 /// Dense conversions count terms exactly and round-trip losslessly,

@@ -43,9 +43,9 @@ pub fn poly_ring::eval::EvaluationDomain<F>::is_empty(&self) -> bool
 pub fn poly_ring::eval::EvaluationDomain<F>::len(&self) -> usize
 pub fn poly_ring::eval::EvaluationDomain<F>::points(&self) -> &[fgf::field::Elem<F>]
 impl<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer> poly_ring::eval::EvaluationDomain<F>
-pub fn poly_ring::eval::EvaluationDomain<F>::additive_subspace(usize) -> core::result::Result<Self, poly_ring::SubspaceDomainError>
+pub fn poly_ring::eval::EvaluationDomain<F>::additive_subspace(usize) -> core::result::Result<Self, poly_ring::AllocationError>
 pub fn poly_ring::eval::EvaluationDomain<F>::additive_subspace_with_basis(usize, &[fgf::field::Elem<F>]) -> core::result::Result<Self, poly_ring::SubspaceDomainError>
-pub fn poly_ring::eval::EvaluationDomain<F>::affine_coset(usize, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::SubspaceDomainError>
+pub fn poly_ring::eval::EvaluationDomain<F>::affine_coset(usize, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::AllocationError>
 pub fn poly_ring::eval::EvaluationDomain<F>::affine_coset_with_basis(usize, &[fgf::field::Elem<F>], fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::SubspaceDomainError>
 impl<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer> poly_ring::eval::EvaluationDomain<F>
 pub fn poly_ring::eval::EvaluationDomain<F>::transform_plan(&self) -> core::option::Option<&butterfly_fft::transform::plan::TransformPlan<F>>
@@ -155,7 +155,7 @@ impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::RemainderScrat
 pub struct poly_ring::eval::RemainderTree<F: poly_ring::poly::PolynomialField>
 impl<F: poly_ring::poly::PolynomialField> poly_ring::eval::RemainderTree<F>
 pub fn poly_ring::eval::RemainderTree<F>::leaf_offsets(&self) -> &[usize]
-pub fn poly_ring::eval::RemainderTree<F>::new(&[poly_ring::poly::Polynomial<F>], usize) -> core::result::Result<Self, poly_ring::DivisionError>
+pub fn poly_ring::eval::RemainderTree<F>::new(&[poly_ring::poly::Polynomial<F>], usize) -> core::result::Result<Self, poly_ring::RemainderError>
 pub fn poly_ring::eval::RemainderTree<F>::remainders_into(&self, &[u8], usize, usize, &mut poly_ring::eval::RemainderScratch<F>, &mut [u8])
 pub fn poly_ring::eval::RemainderTree<F>::scratch(&self, usize) -> core::result::Result<poly_ring::eval::RemainderScratch<F>, poly_ring::AllocationError>
 impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::eval::RemainderTree<F>
@@ -290,7 +290,7 @@ pub fn poly_ring::poly::BivariatePolynomial<F>::add(&self, &Self) -> core::resul
 pub fn poly_ring::poly::BivariatePolynomial<F>::add_scaled_x_shifted_assign(&mut self, fgf::field::Elem<F>, &Self, usize) -> core::result::Result<(), poly_ring::AllocationError>
 pub fn poly_ring::poly::BivariatePolynomial<F>::assign_y_coefficients_packed<'a, I>(&mut self, I) -> core::result::Result<(), poly_ring::AllocationError> where I: core::iter::traits::exact_size::ExactSizeIterator<Item = &'a [u8]> + core::clone::Clone
 pub fn poly_ring::poly::BivariatePolynomial<F>::compose_y(&self, &poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::AllocationError>
-pub fn poly_ring::poly::BivariatePolynomial<F>::divide_by_x_power(&self, usize) -> core::result::Result<Self, poly_ring::DivisionError>
+pub fn poly_ring::poly::BivariatePolynomial<F>::divide_by_x_power(&self, usize) -> core::result::Result<Self, poly_ring::XPowerDivisionError>
 pub fn poly_ring::poly::BivariatePolynomial<F>::evaluate(&self, fgf::field::Elem<F>, fgf::field::Elem<F>) -> fgf::field::Elem<F>
 pub fn poly_ring::poly::BivariatePolynomial<F>::from_y_coefficients(alloc::vec::Vec<poly_ring::poly::Polynomial<F>>) -> Self
 pub fn poly_ring::poly::BivariatePolynomial<F>::has_root(&self, &poly_ring::poly::Polynomial<F>) -> core::result::Result<bool, poly_ring::AllocationError>
@@ -303,7 +303,7 @@ pub fn poly_ring::poly::BivariatePolynomial<F>::scaled(&self, fgf::field::Elem<F
 pub fn poly_ring::poly::BivariatePolynomial<F>::set_y_coefficient(&mut self, usize, poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::AllocationError>
 pub fn poly_ring::poly::BivariatePolynomial<F>::sub(&self, &Self) -> core::result::Result<Self, poly_ring::AllocationError>
 pub fn poly_ring::poly::BivariatePolynomial<F>::substitute_y_affine_truncated(&self, &poly_ring::poly::Polynomial<F>, usize, usize) -> core::result::Result<Self, poly_ring::AllocationError>
-pub fn poly_ring::poly::BivariatePolynomial<F>::substitute_y_affine_truncated_fast(&self, &poly_ring::poly::Polynomial<F>, usize, usize, &mut poly_ring::poly::PolynomialProductScratch<F>) -> core::result::Result<Self, poly_ring::ProductError> where F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer
+pub fn poly_ring::poly::BivariatePolynomial<F>::substitute_y_affine_truncated_fast(&self, &poly_ring::poly::Polynomial<F>, usize, usize, &mut poly_ring::poly::PolynomialProductScratch<F>) -> core::result::Result<Self, poly_ring::AllocationError> where F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer
 pub fn poly_ring::poly::BivariatePolynomial<F>::substitute_y_linear(&self, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::AllocationError>
 pub fn poly_ring::poly::BivariatePolynomial<F>::truncated_x(&self, usize) -> Self
 pub fn poly_ring::poly::BivariatePolynomial<F>::weighted_degree(&self, usize) -> core::option::Option<u128>
@@ -517,17 +517,17 @@ pub fn poly_ring::poly::Polynomial<F>::factor(&self) -> core::result::Result<all
 pub fn poly_ring::poly::Polynomial<F>::is_irreducible(&self) -> core::result::Result<bool, poly_ring::AllocationError>
 pub fn poly_ring::poly::Polynomial<F>::square_free_factorization(&self) -> core::result::Result<alloc::vec::Vec<poly_ring::poly::SquareFreeFactor<F>>, poly_ring::SquareFreeFactorizationError>
 impl<F: fgf::field::FieldBuffer> poly_ring::poly::Polynomial<F>
-pub fn poly_ring::poly::Polynomial<F>::div_rem(&self, &Self) -> core::result::Result<(Self, Self), poly_ring::DivisionError>
-pub fn poly_ring::poly::Polynomial<F>::div_rem_into(&self, &Self, &mut Self, &mut Self) -> core::result::Result<(), poly_ring::DivisionError>
-pub fn poly_ring::poly::Polynomial<F>::divide_by_x_power(&self, usize) -> core::result::Result<Self, poly_ring::DivisionError>
-pub fn poly_ring::poly::Polynomial<F>::divide_by_x_power_into(&self, usize, &mut Self) -> core::result::Result<(), poly_ring::DivisionError>
+pub fn poly_ring::poly::Polynomial<F>::div_rem(&self, &Self) -> core::result::Result<(Self, Self), poly_ring::RemainderError>
+pub fn poly_ring::poly::Polynomial<F>::div_rem_into(&self, &Self, &mut Self, &mut Self) -> core::result::Result<(), poly_ring::RemainderError>
+pub fn poly_ring::poly::Polynomial<F>::divide_by_x_power(&self, usize) -> core::result::Result<Self, poly_ring::XPowerDivisionError>
+pub fn poly_ring::poly::Polynomial<F>::divide_by_x_power_into(&self, usize, &mut Self) -> core::result::Result<(), poly_ring::XPowerDivisionError>
 pub fn poly_ring::poly::Polynomial<F>::divide_exact(&self, &Self) -> core::result::Result<Self, poly_ring::DivisionError>
 pub fn poly_ring::poly::Polynomial<F>::monic(&self) -> Self
-pub fn poly_ring::poly::Polynomial<F>::multiply_mod(&self, &Self, &Self) -> core::result::Result<Self, poly_ring::DivisionError>
-pub fn poly_ring::poly::Polynomial<F>::pow_mod(&self, u128, &Self) -> core::result::Result<Self, poly_ring::DivisionError>
-pub fn poly_ring::poly::Polynomial<F>::remainder(&self, &Self) -> core::result::Result<Self, poly_ring::DivisionError>
-pub fn poly_ring::poly::Polynomial<F>::scaled_shifted(&self, fgf::field::Elem<F>, usize) -> core::result::Result<Self, poly_ring::DivisionError>
-pub fn poly_ring::poly::Polynomial<F>::square_mod(&self, &Self) -> core::result::Result<Self, poly_ring::DivisionError>
+pub fn poly_ring::poly::Polynomial<F>::multiply_mod(&self, &Self, &Self) -> core::result::Result<Self, poly_ring::RemainderError>
+pub fn poly_ring::poly::Polynomial<F>::pow_mod(&self, u128, &Self) -> core::result::Result<Self, poly_ring::RemainderError>
+pub fn poly_ring::poly::Polynomial<F>::remainder(&self, &Self) -> core::result::Result<Self, poly_ring::RemainderError>
+pub fn poly_ring::poly::Polynomial<F>::scaled_shifted(&self, fgf::field::Elem<F>, usize) -> core::result::Result<Self, poly_ring::AllocationError>
+pub fn poly_ring::poly::Polynomial<F>::square_mod(&self, &Self) -> core::result::Result<Self, poly_ring::RemainderError>
 pub fn poly_ring::poly::Polynomial<F>::x_valuation(&self) -> core::option::Option<usize>
 impl<F: fgf::field::FieldBuffer> poly_ring::poly::Polynomial<F>
 pub fn poly_ring::poly::Polynomial<F>::extended_gcd(&self, &Self) -> core::result::Result<poly_ring::poly::BezoutRelation<F>, poly_ring::AllocationError>
@@ -693,7 +693,7 @@ pub trait poly_ring::poly::PolynomialField: fgf::field::FieldBuffer + poly_ring:
 impl<F: fgf::field::FieldBuffer> poly_ring::poly::PolynomialField for F
 pub fn poly_ring::poly::binomial<F: fgf::field::Field>(usize, usize) -> fgf::field::Elem<F>
 pub fn poly_ring::poly::multiply_batch_truncated_into<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&mut alloc::vec::Vec<poly_ring::poly::Polynomial<F>>, &[(&poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>)], usize, poly_ring::poly::ProductStrategy, &mut poly_ring::poly::PolynomialProductScratch<F>) -> core::result::Result<(), poly_ring::ProductError>
-pub fn poly_ring::poly::multiply_rows_into<F: poly_ring::poly::PolynomialField>(&mut [u8], &[u8], usize, &[u8], usize, usize, usize, &mut poly_ring::poly::ConvolutionScratch<F>) -> core::result::Result<(), poly_ring::ProductError>
+pub fn poly_ring::poly::multiply_rows_into<F: poly_ring::poly::PolynomialField>(&mut [u8], &[u8], usize, &[u8], usize, usize, usize, &mut poly_ring::poly::ConvolutionScratch<F>) -> core::result::Result<(), poly_ring::AllocationError>
 pub fn poly_ring::poly::series_divide<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, usize) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::SeriesError>
 pub fn poly_ring::poly::truncated_eea<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, usize) -> core::result::Result<poly_ring::poly::TruncatedEea<F>, poly_ring::AllocationError>
 pub mod poly_ring::roots
@@ -982,6 +982,8 @@ impl core::cmp::PartialEq for poly_ring::DivisionError
 pub fn poly_ring::DivisionError::eq(&self, &Self) -> bool
 impl core::convert::From<poly_ring::AllocationError> for poly_ring::DivisionError
 pub fn poly_ring::DivisionError::from(poly_ring::AllocationError) -> Self
+impl core::convert::From<poly_ring::RemainderError> for poly_ring::DivisionError
+pub fn poly_ring::DivisionError::from(poly_ring::RemainderError) -> Self
 impl core::error::Error for poly_ring::DivisionError
 impl core::fmt::Debug for poly_ring::DivisionError
 pub fn poly_ring::DivisionError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -1180,6 +1182,34 @@ impl core::marker::Unpin for poly_ring::ProductError
 impl core::marker::UnsafeUnpin for poly_ring::ProductError
 impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::ProductError
 impl core::panic::unwind_safe::UnwindSafe for poly_ring::ProductError
+#[non_exhaustive] pub enum poly_ring::RemainderError
+pub poly_ring::RemainderError::Allocation(poly_ring::AllocationError)
+pub poly_ring::RemainderError::DivisionByZero(poly_ring::DivisionByZeroError)
+impl core::clone::Clone for poly_ring::RemainderError
+pub fn poly_ring::RemainderError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::RemainderError
+impl core::cmp::Eq for poly_ring::RemainderError
+pub fn poly_ring::RemainderError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::RemainderError
+pub fn poly_ring::RemainderError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::AllocationError> for poly_ring::RemainderError
+pub fn poly_ring::RemainderError::from(poly_ring::AllocationError) -> Self
+impl core::convert::From<poly_ring::RemainderError> for poly_ring::DivisionError
+pub fn poly_ring::DivisionError::from(poly_ring::RemainderError) -> Self
+impl core::error::Error for poly_ring::RemainderError
+impl core::fmt::Debug for poly_ring::RemainderError
+pub fn poly_ring::RemainderError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::RemainderError
+pub fn poly_ring::RemainderError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::RemainderError
+impl core::marker::StructuralPartialEq for poly_ring::RemainderError
+impl core::marker::Freeze for poly_ring::RemainderError
+impl core::marker::Send for poly_ring::RemainderError
+impl core::marker::Sync for poly_ring::RemainderError
+impl core::marker::Unpin for poly_ring::RemainderError
+impl core::marker::UnsafeUnpin for poly_ring::RemainderError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::RemainderError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::RemainderError
 #[non_exhaustive] pub enum poly_ring::RothRuckensteinError
 pub poly_ring::RothRuckensteinError::Allocation(poly_ring::AllocationError)
 pub poly_ring::RothRuckensteinError::ResourceLimit(poly_ring::ResourceLimitError)
@@ -1287,6 +1317,32 @@ impl core::marker::Unpin for poly_ring::SubspaceDomainError
 impl core::marker::UnsafeUnpin for poly_ring::SubspaceDomainError
 impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::SubspaceDomainError
 impl core::panic::unwind_safe::UnwindSafe for poly_ring::SubspaceDomainError
+#[non_exhaustive] pub enum poly_ring::XPowerDivisionError
+pub poly_ring::XPowerDivisionError::Allocation(poly_ring::AllocationError)
+pub poly_ring::XPowerDivisionError::NonExactDivision(poly_ring::NonExactDivisionError)
+impl core::clone::Clone for poly_ring::XPowerDivisionError
+pub fn poly_ring::XPowerDivisionError::clone(&self) -> Self
+impl core::clone::TrivialClone for poly_ring::XPowerDivisionError
+impl core::cmp::Eq for poly_ring::XPowerDivisionError
+pub fn poly_ring::XPowerDivisionError::assert_fields_are_eq(&self)
+impl core::cmp::PartialEq for poly_ring::XPowerDivisionError
+pub fn poly_ring::XPowerDivisionError::eq(&self, &Self) -> bool
+impl core::convert::From<poly_ring::AllocationError> for poly_ring::XPowerDivisionError
+pub fn poly_ring::XPowerDivisionError::from(poly_ring::AllocationError) -> Self
+impl core::error::Error for poly_ring::XPowerDivisionError
+impl core::fmt::Debug for poly_ring::XPowerDivisionError
+pub fn poly_ring::XPowerDivisionError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for poly_ring::XPowerDivisionError
+pub fn poly_ring::XPowerDivisionError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for poly_ring::XPowerDivisionError
+impl core::marker::StructuralPartialEq for poly_ring::XPowerDivisionError
+impl core::marker::Freeze for poly_ring::XPowerDivisionError
+impl core::marker::Send for poly_ring::XPowerDivisionError
+impl core::marker::Sync for poly_ring::XPowerDivisionError
+impl core::marker::Unpin for poly_ring::XPowerDivisionError
+impl core::marker::UnsafeUnpin for poly_ring::XPowerDivisionError
+impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::XPowerDivisionError
+impl core::panic::unwind_safe::UnwindSafe for poly_ring::XPowerDivisionError
 pub struct poly_ring::AllocationError
 pub poly_ring::AllocationError::context: &'static str
 pub poly_ring::AllocationError::element_size: usize
@@ -1320,6 +1376,8 @@ impl core::convert::From<poly_ring::AllocationError> for poly_ring::LinearizedRo
 pub fn poly_ring::LinearizedRootError::from(poly_ring::AllocationError) -> Self
 impl core::convert::From<poly_ring::AllocationError> for poly_ring::ProductError
 pub fn poly_ring::ProductError::from(poly_ring::AllocationError) -> Self
+impl core::convert::From<poly_ring::AllocationError> for poly_ring::RemainderError
+pub fn poly_ring::RemainderError::from(poly_ring::AllocationError) -> Self
 impl core::convert::From<poly_ring::AllocationError> for poly_ring::RothRuckensteinError
 pub fn poly_ring::RothRuckensteinError::from(poly_ring::AllocationError) -> Self
 impl core::convert::From<poly_ring::AllocationError> for poly_ring::SeriesError
@@ -1328,6 +1386,8 @@ impl core::convert::From<poly_ring::AllocationError> for poly_ring::SquareFreeFa
 pub fn poly_ring::SquareFreeFactorizationError::from(poly_ring::AllocationError) -> Self
 impl core::convert::From<poly_ring::AllocationError> for poly_ring::SubspaceDomainError
 pub fn poly_ring::SubspaceDomainError::from(poly_ring::AllocationError) -> Self
+impl core::convert::From<poly_ring::AllocationError> for poly_ring::XPowerDivisionError
+pub fn poly_ring::XPowerDivisionError::from(poly_ring::AllocationError) -> Self
 impl core::error::Error for poly_ring::AllocationError
 impl core::fmt::Debug for poly_ring::AllocationError
 pub fn poly_ring::AllocationError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

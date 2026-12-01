@@ -170,6 +170,11 @@ impl<F: FieldBuffer> Frame<F> {
 ///
 /// Returns [`RothRuckensteinError`] when supporting arithmetic fails, the
 /// rows are empty, or a caller-provided limit is reached.
+///
+/// # Panics
+///
+/// Panics when the coefficient-prefix or frame-stack layout for
+/// `max_degree + 1` coefficients is not representable.
 pub fn roth_ruckenstein_roots<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
     max_degree: usize,
@@ -194,9 +199,9 @@ pub fn roth_ruckenstein_roots<F: BinaryField + FieldBuffer>(
 ///
 /// # Panics
 ///
-/// Panics before mutating `output` or `scratch` when `max_degree + 1` is not
-/// representable. The internal frame-stack expectations hold for the
-/// geometry this function constructs itself.
+/// Panics before mutating `output` or `scratch` when `max_degree + 1` or the
+/// coefficient-prefix and frame-stack layouts it implies are not
+/// representable.
 // A faithful lift of gs-engine's iterative prefix lifting; the explicit
 // frame loop reads as one traversal.
 #[allow(clippy::too_many_lines)]
@@ -214,6 +219,16 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
             "roth_ruckenstein_roots_into: Roth–Ruckenstein coefficient count exceeds the address space"
         )
     });
+    // Preflight the full typed layout before draining `output` or recycling
+    // scratch: an unreachable buffer size is geometry, not a reservation.
+    crate::geometry::checked_capacity::<Elem<F>>(
+        "roth_ruckenstein_roots_into: coefficient prefix",
+        coefficient_count,
+    );
+    crate::geometry::checked_capacity::<Frame<F>>(
+        "roth_ruckenstein_roots_into: frame stack",
+        coefficient_count,
+    );
     if rows.is_empty() {
         return Err(RothRuckensteinError::ZeroBivariatePolynomial(
             ZeroBivariatePolynomialError,
@@ -506,7 +521,11 @@ fn rows_x_valuation<F: FieldBuffer>(rows: &[Polynomial<F>]) -> Option<usize> {
 
 /// Maximum `(1, y_weight)` weighted degree across the rows.
 #[cfg(feature = "fft")]
-fn rows_weighted_degree<F: FieldBuffer>(rows: &[Polynomial<F>], y_weight: usize) -> Option<usize> {
+fn rows_weighted_degree<F: FieldBuffer>(
+    rows: &[Polynomial<F>],
+    y_weight: usize,
+    operation: &'static str,
+) -> Option<usize> {
     let mut leading = None;
     for (y_degree, row) in rows.iter().enumerate() {
         let Some(x_degree) = row.degree() else {
@@ -516,7 +535,7 @@ fn rows_weighted_degree<F: FieldBuffer>(rows: &[Polynomial<F>], y_weight: usize)
             .checked_mul(y_weight)
             .and_then(|weight| weight.checked_add(x_degree))
             .unwrap_or_else(|| {
-                panic!("rows_weighted_degree: bivariate weighted degree exceeds the address space")
+                panic!("{operation}: bivariate weighted degree exceeds the address space")
             });
         leading = Some(leading.unwrap_or(0).max(weighted));
     }
@@ -534,7 +553,7 @@ fn rows_divide_by_x_power_into<F: FieldBuffer>(
     for (destination, source) in out.iter_mut().zip(rows) {
         source
             .divide_by_x_power_into(power, destination)
-            .map_err(crate::error::DivisionError::into_allocation)?;
+            .map_err(crate::error::XPowerDivisionError::into_allocation)?;
     }
     normalize_rows(out, pool);
     Ok(())
@@ -805,6 +824,11 @@ impl<F: BinaryField + FieldBuffer> Default for AlekhnovichScratch<F> {
 ///
 /// Returns [`AlekhnovichError`] when supporting arithmetic fails, the rows
 /// are empty, or a caller-provided limit is reached.
+///
+/// # Panics
+///
+/// Panics when the weighted-degree computation, exact-composition
+/// precision, or a derived buffer layout is not representable.
 #[cfg(feature = "fft")]
 pub fn alekhnovich_roots<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
@@ -830,6 +854,12 @@ pub fn alekhnovich_roots<F: BinaryField + FieldBuffer>(
 ///
 /// Returns [`AlekhnovichError`] when supporting arithmetic fails, the rows
 /// are empty, or a caller-provided limit is reached.
+///
+/// # Panics
+///
+/// Panics before mutating `output` or `scratch` when the weighted-degree
+/// computation, exact-composition precision, or a derived buffer layout is
+/// not representable.
 #[cfg(feature = "fft")]
 pub fn alekhnovich_roots_into<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
@@ -868,7 +898,7 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
     let initial_valuation = rows_x_valuation(rows).ok_or(
         AlekhnovichError::ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
     )?;
-    let poly_weighted_degree = rows_weighted_degree(rows, max_degree).ok_or(
+    let poly_weighted_degree = rows_weighted_degree(rows, max_degree, "alekhnovich_roots").ok_or(
         AlekhnovichError::ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
     )?;
     let composition_degree = poly_weighted_degree
@@ -1217,7 +1247,7 @@ fn rows_divide_by_x_power<F: FieldBuffer>(
     for row in rows {
         divided.push(
             row.divide_by_x_power(power)
-                .map_err(crate::error::DivisionError::into_allocation)?,
+                .map_err(crate::error::XPowerDivisionError::into_allocation)?,
         );
     }
     Ok(divided)

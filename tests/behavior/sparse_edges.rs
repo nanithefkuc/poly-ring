@@ -158,7 +158,7 @@ fn empty_and_missing_monomials_read_as_zero() {
     );
     let polynomial = poly2::<Mersenne31>(vec![term([1, 0], m31(4))]);
     assert_eq!(polynomial.coefficient(&MultiIndex::new([0, 1])), m31(0));
-    // A saturated weighted comparison ranks without panicking.
+    // A weighted comparison beyond `u128` ranks without panicking.
     let quadratic = poly2::<Mersenne31>(vec![term([0, 1], m31(4)), term([2, 0], m31(4))]);
     assert_eq!(
         quadratic

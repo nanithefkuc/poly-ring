@@ -16,7 +16,7 @@ use butterfly_fft::basis::{
 use butterfly_fft::transform::TransformPlan;
 use fgf::{Elem, FieldBuffer, binary::BinaryField};
 
-use crate::error::{AllocationError, DivisionError};
+use crate::error::{AllocationError, RemainderError};
 use crate::poly::Polynomial;
 
 /// Caller-owned reusable byte-row storage for transform composition.
@@ -86,7 +86,7 @@ pub fn evaluate_subspace_into<F: BinaryField + FieldBuffer>(
         let vanishing = Polynomial::<F>::from_coefficients(&plan.vanishing_polynomial())?;
         reduced = polynomial
             .remainder(&vanishing)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         reduced.truncate(size);
         reduced.as_packed()
     } else {
@@ -144,7 +144,7 @@ pub fn evaluate_coset_into<F: BinaryField + FieldBuffer>(
         let vanishing = Polynomial::<F>::from_coefficients(&plan.vanishing_polynomial())?;
         reduced = polynomial
             .remainder(&vanishing)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         reduced.truncate(size);
         reduced.as_packed()
     } else {

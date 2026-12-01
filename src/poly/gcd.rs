@@ -4,7 +4,7 @@
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem as _};
 
-use crate::error::{AllocationError, DivisionError};
+use crate::error::{AllocationError, RemainderError};
 
 use super::dense::Polynomial;
 
@@ -57,7 +57,7 @@ impl<F: FieldBuffer> Polynomial<F> {
         while !right.is_zero() {
             let (_, remainder) = left
                 .div_rem(&right)
-                .map_err(DivisionError::into_allocation)?;
+                .map_err(RemainderError::into_allocation)?;
             left = right;
             right = remainder;
         }
@@ -86,7 +86,7 @@ impl<F: FieldBuffer> Polynomial<F> {
 
         while !r.is_zero() {
             let (quotient, remainder) =
-                r_old.div_rem(&r).map_err(DivisionError::into_allocation)?;
+                r_old.div_rem(&r).map_err(RemainderError::into_allocation)?;
             r_old = r;
             r = remainder;
             // The Euclidean recurrence subtracts: s_next = s_old − q·s and
@@ -150,7 +150,7 @@ pub fn truncated_eea<F: FieldBuffer>(
     let mut v = Polynomial::<F>::one()?;
 
     while r.degree().is_some_and(|degree| degree >= stop_degree) {
-        let (quotient, remainder) = r_old.div_rem(&r).map_err(DivisionError::into_allocation)?;
+        let (quotient, remainder) = r_old.div_rem(&r).map_err(RemainderError::into_allocation)?;
         r_old = r;
         r = remainder;
         let negative_one = Elem::<F>::ONE.neg();

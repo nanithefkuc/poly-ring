@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use fgf::{Elem, Field, FieldBuffer, FieldElem};
 
-use crate::error::{AllocationError, DivisionError};
+use crate::error::{AllocationError, RemainderError};
 use crate::poly::Polynomial;
 
 use super::BaseFieldRoots;
@@ -267,7 +267,7 @@ fn pow_x_field_order_mod<F: FieldBuffer>(
     scratch
         .x
         .div_rem_into(modulus, &mut scratch.quot, &mut scratch.pow_base)
-        .map_err(DivisionError::into_allocation)?;
+        .map_err(RemainderError::into_allocation)?;
     let mut exponent = F::ORDER;
     while exponent != 0 {
         if exponent & 1 != 0 {
@@ -332,7 +332,7 @@ fn split_factor_into<F: FieldBuffer>(
                     &mut scratch.split_right,
                     &mut scratch.gcd_rem,
                 )
-                .map_err(DivisionError::into_allocation)?;
+                .map_err(RemainderError::into_allocation)?;
             debug_assert!(scratch.gcd_rem.is_zero());
             return Ok(());
         }
@@ -354,7 +354,7 @@ fn trace_polynomial_into<F: FieldBuffer>(
     scratch
         .trace_poly
         .div_rem_into(modulus, &mut scratch.quot, &mut scratch.trace_term)
-        .map_err(DivisionError::into_allocation)?;
+        .map_err(RemainderError::into_allocation)?;
     scratch.trace_acc.set_zero();
     for round in 0..extension_degree {
         scratch.trace_acc.add_assign(&scratch.trace_term)?;
@@ -384,7 +384,7 @@ fn mul_mod<F: FieldBuffer>(
     left.multiply_into(right, product)?;
     product
         .div_rem_into(modulus, quotient, out)
-        .map_err(DivisionError::into_allocation)?;
+        .map_err(RemainderError::into_allocation)?;
     Ok(())
 }
 
@@ -399,7 +399,7 @@ fn square_mod<F: FieldBuffer>(
     value.square_into(product)?;
     product
         .div_rem_into(modulus, quotient, out)
-        .map_err(DivisionError::into_allocation)?;
+        .map_err(RemainderError::into_allocation)?;
     Ok(())
 }
 
@@ -416,7 +416,7 @@ fn gcd_into<F: FieldBuffer>(
     right.assign_from(right_input);
     while !right.is_zero() {
         left.div_rem_into(right, quotient, remainder)
-            .map_err(DivisionError::into_allocation)?;
+            .map_err(RemainderError::into_allocation)?;
         core::mem::swap(left, right);
         core::mem::swap(right, remainder);
     }

@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 use fgf::ops;
 
 use super::tree::{LEAF, TreePool};
-use crate::error::{AllocationError, DivisionByZeroError, DivisionError, SeriesError};
+use crate::error::{AllocationError, DivisionByZeroError, RemainderError, SeriesError};
 use crate::geometry::checked_product;
 use crate::poly::{ConvolutionScratch, Polynomial, PolynomialField, multiply_rows_into};
 
@@ -100,16 +100,16 @@ impl<F: PolynomialField> RemainderTree<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DivisionError::DivisionByZero`] for a zero modulus, and
-    /// [`DivisionError::Allocation`] when a supporting buffer cannot be
+    /// Returns [`RemainderError::DivisionByZero`] for a zero modulus, and
+    /// [`RemainderError::Allocation`] when a supporting buffer cannot be
     /// reserved.
     ///
     /// # Panics
     ///
     /// Panics when the output row count cannot be represented.
-    pub fn new(moduli: &[Polynomial<F>], max_coefficients: usize) -> Result<Self, DivisionError> {
+    pub fn new(moduli: &[Polynomial<F>], max_coefficients: usize) -> Result<Self, RemainderError> {
         if moduli.iter().any(Polynomial::is_zero) {
-            return Err(DivisionError::DivisionByZero(DivisionByZeroError));
+            return Err(RemainderError::DivisionByZero(DivisionByZeroError));
         }
         let mut leaf_offsets = Vec::with_capacity(moduli.len() + 1);
         let mut total_rows = 0_usize;
@@ -250,6 +250,20 @@ impl<F: PolynomialField> RemainderTree<F> {
         &self.leaf_offsets
     }
 
+    /// Whether `scratch` was built for this tree's geometry.
+    ///
+    /// The descent indexes per-depth slots and shared buffers sized to this
+    /// tree's bounds, so equal coefficient and lane capacities alone do not
+    /// make a scratch reusable across trees.
+    pub(crate) fn matches_scratch(&self, scratch: &RemainderScratch<F>) -> bool {
+        scratch.depth_bounds == self.depth_bounds
+            && scratch.tree_precision == self.max_precision
+            && scratch.tree_modulus_len == self.max_modulus_len
+            && scratch.tree_bound == self.max_bound
+            && scratch.tree_rows == self.total_rows
+            && scratch.max_coefficients == self.max_coefficients
+    }
+
     /// Build scratch for batches of up to `batch_capacity` lanes.
     ///
     /// `scratch(0)` is a valid empty-batch capacity.
@@ -387,15 +401,10 @@ impl<F: PolynomialField> RemainderTree<F> {
         // mutation: equal coefficient/lane capacities do not make a scratch
         // reusable across trees — the descent indexes per-depth slots and
         // shared buffers sized to this tree's bounds.
-        if scratch.depth_bounds != self.depth_bounds
-            || scratch.tree_precision != self.max_precision
-            || scratch.tree_modulus_len != self.max_modulus_len
-            || scratch.tree_bound != self.max_bound
-            || scratch.tree_rows != self.total_rows
-            || scratch.max_coefficients != self.max_coefficients
-        {
-            panic!("RemainderTree::remainders_into: scratch geometry does not match this tree");
-        }
+        assert!(
+            self.matches_scratch(scratch),
+            "RemainderTree::remainders_into: scratch geometry does not match this tree"
+        );
 
         // Stage the live dividend rows into slot 0 and canonicalize the
         // copy: caller rows may carry noncanonical prime lanes or dirty

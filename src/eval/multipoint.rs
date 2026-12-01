@@ -16,7 +16,7 @@ use fgf::{Elem, FieldElem};
 
 use super::lane::{LaneScratch, evaluate_lane_into};
 use super::tree::{ProductNode, TreePool};
-use crate::error::{AllocationError, ArbitraryDomainError, DivisionError, DuplicatePointError};
+use crate::error::{AllocationError, ArbitraryDomainError, DuplicatePointError, RemainderError};
 use crate::poly::Polynomial;
 
 /// Point count at or below which per-point Horner wins over the subproduct
@@ -260,14 +260,14 @@ fn descend_evaluate<F: FieldBuffer>(
             &mut scratch.quotient,
             &mut left,
         )
-        .map_err(DivisionError::into_allocation)?;
+        .map_err(RemainderError::into_allocation)?;
     value
         .div_rem_into(
             &scratch.tree.nodes()[right_child].polynomial,
             &mut scratch.quotient,
             &mut right,
         )
-        .map_err(DivisionError::into_allocation)?;
+        .map_err(RemainderError::into_allocation)?;
     descend_evaluate(left_child, low, middle, &left, depth + 1, scratch, values)?;
     descend_evaluate(
         right_child,

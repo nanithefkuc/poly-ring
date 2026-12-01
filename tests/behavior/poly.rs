@@ -7,7 +7,8 @@ use crate::fields::{
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
 use poly_ring::{
-    DivisionByZeroError, DivisionError, NonExactDivisionError, poly::Polynomial, poly::binomial,
+    DivisionByZeroError, DivisionError, NonExactDivisionError, RemainderError, XPowerDivisionError,
+    poly::Polynomial, poly::binomial,
 };
 
 use crate::oracles;
@@ -170,7 +171,7 @@ fn zero_and_unit_edges() {
     assert_eq!(one.multiply(&p).expect("product"), p);
     assert_eq!(
         p.div_rem(&zero),
-        Err(DivisionError::DivisionByZero(DivisionByZeroError))
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(
         p.divide_exact(&zero),
@@ -185,7 +186,7 @@ fn zero_and_unit_edges() {
     // pow_mod with zero modulus is the explicit zero-divisor error (U6).
     assert_eq!(
         one.pow_mod(1, &zero),
-        Err(DivisionError::DivisionByZero(DivisionByZeroError))
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
     );
     // inv(0) == 0 is inherited, never inferred as a root or pivot.
     assert!(Elem::<Gf16>::ZERO.inv().is_zero());
@@ -224,7 +225,7 @@ fn division_error_paths_preserve_state() {
     let remainder_before = remainder.clone();
     assert_eq!(
         dividend.div_rem_into(&Polynomial::zero(), &mut quotient, &mut remainder),
-        Err(DivisionError::DivisionByZero(DivisionByZeroError))
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(quotient, quotient_before);
     assert_eq!(remainder, remainder_before);
@@ -240,7 +241,7 @@ fn division_error_paths_preserve_state() {
     let out_before = out.clone();
     assert_eq!(
         value.divide_by_x_power_into(1, &mut out),
-        Err(DivisionError::NonExactDivision(NonExactDivisionError))
+        Err(XPowerDivisionError::NonExactDivision(NonExactDivisionError))
     );
     assert_eq!(out, out_before);
 }

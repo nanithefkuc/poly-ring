@@ -194,11 +194,11 @@ fn embedded_route_canonicalizes_alias_lanes() {
     }
 }
 
-/// A forced transform past the field's additive cap is an error carrying
-/// the full product size, never a silent fallback.
+/// A forced transform past the field's additive cap panics, never falling
+/// back silently.
 #[cfg(feature = "internals")]
 #[test]
-fn forced_transform_past_field_cap_is_an_error() {
+fn forced_transform_past_field_cap_panics() {
     let left = oracles::noise::<Gf8D>(150, 0xD010);
     let right = oracles::noise::<Gf8D>(140, 0xD011);
     let full = 150 + 140 - 1;

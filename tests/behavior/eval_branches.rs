@@ -237,7 +237,7 @@ fn remainder_trees_validate_geometry_before_descending() {
     let zero = Polynomial::<Gf8B>::zero();
     assert_eq!(
         RemainderTree::<Gf8B>::new(&[zero], 4).map(|_| ()),
-        Err(poly_ring::DivisionError::DivisionByZero(
+        Err(poly_ring::RemainderError::DivisionByZero(
             DivisionByZeroError
         ))
     );
@@ -303,6 +303,29 @@ fn multiplicity_zero_weight_and_scratch_mismatch() {
         let _ = plan.evaluate_into(&[], &mut other_scratch, &mut Vec::new());
     });
     let _ = scratch;
+}
+
+/// Equal total weight and slot layout do not hide an incompatible
+/// remainder tree; the rejected call leaves the scratch reusable.
+#[test]
+fn multiplicity_tree_mismatch_leaves_the_scratch_reusable() {
+    let points: Vec<Elem<Gf8B>> = (0..6).map(b).collect();
+    let long: Vec<Elem<Gf8B>> = (0..9).map(b).collect();
+    let short = MultiplicityPlan::<Gf8B>::new(&points, &[1, 2, 2, 2, 2, 1], 8).expect("short plan");
+    let long =
+        MultiplicityPlan::<Gf8B>::new(&long, &[1, 1, 1, 1, 1, 1, 1, 1, 2], 8).expect("long plan");
+    let mut scratch = short.scratch(1).expect("scratch");
+    let coefficients = [b(1), b(2)];
+    let mut rejected = vec![b(0); short.total_weight()];
+    panics_with("MultiplicityPlan::evaluate_into: remainder-tree", || {
+        let _ = long.evaluate_into(&coefficients, &mut scratch, &mut rejected);
+    });
+
+    let mut output = vec![b(0); short.total_weight()];
+    short
+        .evaluate_into(&coefficients, &mut scratch, &mut output)
+        .expect("short evaluation after rejection");
+    assert_eq!(output[0], b(1).add(b(2).mul(b(0))));
 }
 
 /// Multiplicity batch evaluation on the prime field runs through the

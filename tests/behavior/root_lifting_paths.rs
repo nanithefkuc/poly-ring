@@ -170,7 +170,7 @@ fn into_form_recycles_and_reuses_capacity() {
 }
 
 #[test]
-fn max_degree_overflow_is_geometry_error() {
+fn max_degree_overflow_is_a_geometry_panic() {
     let rows = bivariate_with_roots::<Gf8B>(&[&[b(1)]]);
     panics_with("coefficient count exceeds", || {
         let _ = roth_ruckenstein_roots(&rows, usize::MAX, limits());

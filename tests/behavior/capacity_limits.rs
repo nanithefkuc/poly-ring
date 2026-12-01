@@ -49,18 +49,38 @@ fn newton_basis_huge_support_is_a_geometry_panic() {
     });
 }
 
-/// Bivariate row-count reservation for `2^62` rows cannot exist.
+/// Bivariate row-count layout for `2^62` rows is not representable.
 #[test]
-fn bivariate_huge_row_counts_are_allocation_failures() {
+fn bivariate_huge_row_counts_are_geometry_panics() {
     let mut q = BivariatePolynomial::<Mersenne31>::from_y_coefficients(vec![
         Polynomial::from_coefficients(&[Elem::<Mersenne31>::from_raw(1)]).expect("row"),
     ]);
-    assert!(
-        q.set_y_coefficient((1 << 62) + 4, Polynomial::zero())
-            .is_err()
-    );
-    // The failed growth left the polynomial canonical.
+    panics_with("BivariatePolynomial::set_y_coefficient", || {
+        let _ = q.set_y_coefficient((1 << 62) + 4, Polynomial::zero());
+    });
+    // The rejected growth left the polynomial canonical.
     assert_eq!(q.y_coefficient_count(), 1);
+}
+
+/// The sparse-to-dense row and column layouts panic before allocating.
+#[test]
+fn sparse_dense_conversion_huge_columns_are_geometry_panics() {
+    use poly_ring::poly::{MultiIndex, SparsePolynomial, Term};
+
+    let row = SparsePolynomial::<Mersenne31, 2>::from_terms(vec![Term {
+        exponents: MultiIndex::new([0, isize::MAX as usize]),
+        coefficient: Elem::<Mersenne31>::from_raw(1),
+    }]);
+    panics_with("SparsePolynomial::to_bivariate", || {
+        let _ = row.to_bivariate();
+    });
+    let column = SparsePolynomial::<Mersenne31, 2>::from_terms(vec![Term {
+        exponents: MultiIndex::new([usize::MAX, 0]),
+        coefficient: Elem::<Mersenne31>::from_raw(1),
+    }]);
+    panics_with("SparsePolynomial::to_bivariate", || {
+        let _ = column.to_bivariate();
+    });
 }
 
 /// Hermite offsets reservation for `usize::MAX - 1` points cannot exist.
@@ -129,14 +149,10 @@ fn jet_huge_batch_is_an_allocation_failure() {
     assert!(plan.scratch(1 << 60).is_err());
 }
 
-/// Convolution scratch for an extreme operand geometry cannot be reserved.
-///
-/// An extreme batch capacity is not a reservation: it only leaves the
-/// transform route uncached, so the scratch builds and falls back. An
-/// additive transform whose work buffers cannot be represented reports its
-/// checked geometry or allocation error instead.
+/// A required convolution lane buffer is allocation or geometry, never an
+/// optional-route fallback.
 #[test]
-fn convolution_huge_maxima_report_geometry_and_allocation() {
+fn convolution_required_buffer_geometry_panics() {
     use poly_ring::poly::ConvolutionScratch;
 
     assert_eq!(
@@ -147,15 +163,21 @@ fn convolution_huge_maxima_report_geometry_and_allocation() {
             element_size: 1,
         })
     );
-    #[cfg(feature = "fft")]
-    {
-        panics_with("prepared transform operands", || {
-            let _ = ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62);
-        });
-        panics_with("AFFT operand row bytes", || {
-            let _ = ConvolutionScratch::<Gf16>::new(8, 8, 1 << 62);
-        });
-    }
+    panics_with("prepared operand lanes", || {
+        let _ = ConvolutionScratch::<Gf8B>::new(usize::MAX, 1, 1);
+    });
+}
+
+/// An unrepresentable transform work buffer leaves the optional route
+/// uncached; the scratch builds and execution falls back.
+#[cfg(feature = "fft")]
+#[test]
+fn convolution_optional_transform_geometry_falls_back() {
+    use poly_ring::poly::ConvolutionScratch;
+
+    assert!(ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62).is_ok());
+    assert!(ConvolutionScratch::<Gf16>::new(8, 8, 1 << 62).is_ok());
+    assert!(ConvolutionScratch::<Goldilocks>::new(1, 1, 1 << 47).is_ok());
 }
 
 /// An NTT scratch that cannot be allocated is not a scratch-construction
@@ -245,4 +267,21 @@ fn chien_high_degree_stays_within_bound() {
     for root in &roots {
         assert!(polynomial.evaluate(*root).is_zero());
     }
+}
+
+/// Multiplicity plans reject total-weight and batch-byte overflows by name.
+#[test]
+fn multiplicity_overflow_branches_name_their_operation() {
+    panics_with("MultiplicityPlan::new: total multiplicity weight", || {
+        let _ = MultiplicityPlan::<Gf8B>::new(
+            &[Elem::<Gf8B>::from_raw(0), Elem::<Gf8B>::from_raw(1)],
+            &[usize::MAX, 1],
+            4,
+        );
+    });
+    let plan = MultiplicityPlan::<Gf8B>::new(&[Elem::<Gf8B>::from_raw(0)], &[2], 4).expect("plan");
+    let mut scratch = plan.scratch(1).expect("scratch");
+    panics_with("MultiplicityPlan::evaluate_batch_into: output rows", || {
+        let _ = plan.evaluate_batch_into(&[], 0, usize::MAX, &mut scratch, &mut []);
+    });
 }

@@ -106,7 +106,7 @@ fn zero_output_budget_fails_the_first_root() {
 /// A `max_degree` of `usize::MAX` overflows the coefficient count instead
 /// of reserving the address space.
 #[test]
-fn max_degree_overflow_is_a_geometry_error() {
+fn max_degree_overflow_is_a_geometry_panic() {
     let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE504)]);
     panics_with("coefficient count exceeds", || {
         let _ = roth_ruckenstein_roots(&rows, usize::MAX, RothRuckensteinLimits::new(10_000, 64));

@@ -198,7 +198,7 @@ fn affine_substitution_composes_rows_and_reports_product_failure() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_affine_substitution_matches_portable_and_reports_batch_failure() {
-    use poly_ring::{ProductError, poly::PolynomialProductScratch};
+    use poly_ring::poly::PolynomialProductScratch;
     let low = row(&(0..200)
         .map(|index| (index % 251) as u8)
         .collect::<Vec<_>>());
@@ -232,11 +232,11 @@ fn fast_affine_substitution_matches_portable_and_reports_batch_failure() {
     .expect_err("batched product");
     assert_eq!(
         error,
-        ProductError::Allocation(AllocationError {
+        AllocationError {
             context: "polynomial coefficients",
             elements: 200,
             element_size: 1,
-        })
+        }
     );
 
     // The warmed scratch still substitutes correctly once the gate opens.
