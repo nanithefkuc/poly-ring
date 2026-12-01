@@ -408,7 +408,6 @@ impl<F: FieldBuffer> Polynomial<F> {
             checked_product("polynomial coefficient bytes", coefficients.len(), F::BYTES)?;
         self.resize_coefficients(coefficients.len())?;
         ops::pack::<F>(&mut self.coefficients[..byte_len], coefficients);
-        super::dense::canonicalize::<F>(&mut self.coefficients[..byte_len]);
         self.normalize();
         Ok(())
     }

@@ -9,8 +9,8 @@
 //! the parity-mask path, the batched rows, and every capacity rejection
 //! live here, each against hand-expanded binomial values.
 
-use crate::fields::{Gf8B, Mersenne31};
-use fgf::Elem;
+use crate::fields::{Gf8B, Gf12, Mersenne31};
+use fgf::{Elem, FieldBuffer};
 use poly_ring::{DerivativePlan, HasseError};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
@@ -99,6 +99,37 @@ fn binary_batch_rows_match_the_scalar_parity_rule() {
             );
         }
     }
+}
+
+/// A flat degree-12 row carries padding bits in its top lane. The binary
+/// parity branch copies rows straight to the output, so the copy is
+/// canonicalized: dirty input and clean input produce identical bytes.
+#[test]
+fn binary_batch_derivative_masks_dirty_padding_bits() {
+    let plan = DerivativePlan::<Gf12>::new(1, 6).expect("plan");
+    let count = 6;
+    let batch = 2;
+    let mut clean = vec![0_u8; count * batch * Gf12::BYTES];
+    for degree in 0..count {
+        for lane in 0..batch {
+            let offset = (degree * batch + lane) * Gf12::BYTES;
+            let value = Elem::<Gf12>::from_raw(((0x101 * degree + 0x37 * lane) & 0x0FFF) as u16);
+            Gf12::encode(&mut clean[offset..offset + Gf12::BYTES], value);
+        }
+    }
+    let mut dirty = clean.clone();
+    for lane in dirty.as_chunks_mut::<{ Gf12::BYTES }>().0 {
+        lane[1] |= 0xF0;
+    }
+
+    let output_count = plan.output_coefficients(count).expect("output");
+    let mut clean_output = vec![0_u8; output_count * batch * Gf12::BYTES];
+    let mut dirty_output = clean_output.clone();
+    plan.apply_batch_into(&clean, count, batch, &mut clean_output)
+        .expect("clean");
+    plan.apply_batch_into(&dirty, count, batch, &mut dirty_output)
+        .expect("dirty");
+    assert_eq!(dirty_output, clean_output);
 }
 
 /// Batched length and capacity rejections name the offending buffer.

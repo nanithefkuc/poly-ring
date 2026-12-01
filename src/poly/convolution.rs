@@ -33,11 +33,12 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use fgf::{Elem, FieldBuffer, FieldElem as _};
+use fgf::FieldBuffer;
+use fgf::ops;
 
 use crate::error::{ConfigError, ProductError};
 use crate::fields::{
-    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf8D, Gf16, Gf32, Gf64, Goldilocks,
+    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf8D, Gf12, Gf16, Gf32, Gf64, Goldilocks,
     Mersenne31, QuadMersenne31,
 };
 #[cfg(feature = "fft")]
@@ -52,7 +53,7 @@ use {
     butterfly_fft::ntt::{NttPlan, NttScratch},
     butterfly_fft::transform::TransformPlan,
     core::any::TypeId,
-    fgf::ops,
+    fgf::maps::Embedding,
 };
 
 /// A field whose polynomials the prepared product engine serves.
@@ -383,10 +384,10 @@ impl_ntt_domain!(
 /// Forward-transform both operand blocks, multiply pointwise, invert.
 ///
 /// The lane rows are already coefficient-major — row `d` is `batch`
-/// contiguous lanes — which is exactly the NTT block layout, so packing is a
-/// row-by-row canonicalizing copy with zero padding: reading through the
-/// scalar element keeps noncanonical raw encodings out of the packed
-/// transform kernels.
+/// contiguous lanes — which is exactly the NTT block layout, so packing is
+/// a copy into the zero-padded block followed by one in-place
+/// canonicalization, keeping raw lane encodings out of the packed transform
+/// kernels.
 #[cfg(feature = "fft")]
 #[allow(clippy::too_many_arguments)]
 fn ntt_rows_convolve<F: FieldBuffer>(
@@ -404,26 +405,14 @@ fn ntt_rows_convolve<F: FieldBuffer>(
     let row_bytes = batch * F::BYTES;
     let block = route.plan.size() * row_bytes;
     let (left_block, right_block) = operands.split_at_mut(block);
+    let left_bytes = left_count * row_bytes;
+    let right_bytes = right_count * row_bytes;
     left_block.fill(0);
     right_block.fill(0);
-    for degree in 0..left_count {
-        let source = degree * row_bytes;
-        for lane in 0..batch {
-            let slot = source + lane * F::BYTES;
-            let value = F::decode(&left[slot..slot + F::BYTES]).add(Elem::<F>::ZERO);
-            let target = degree * row_bytes + lane * F::BYTES;
-            F::encode(&mut left_block[target..target + F::BYTES], value);
-        }
-    }
-    for degree in 0..right_count {
-        let source = degree * row_bytes;
-        for lane in 0..batch {
-            let slot = source + lane * F::BYTES;
-            let value = F::decode(&right[slot..slot + F::BYTES]).add(Elem::<F>::ZERO);
-            let target = degree * row_bytes + lane * F::BYTES;
-            F::encode(&mut right_block[target..target + F::BYTES], value);
-        }
-    }
+    left_block[..left_bytes].copy_from_slice(&left[..left_bytes]);
+    ops::canonicalize_assign::<F>(&mut left_block[..left_bytes]);
+    right_block[..right_bytes].copy_from_slice(&right[..right_bytes]);
+    ops::canonicalize_assign::<F>(&mut right_block[..right_bytes]);
     let scratch = &mut route.scratch;
     route
         .plan
@@ -502,8 +491,9 @@ impl ConvolutionDomain for Mersenne31 {
         let (left_block, right_block) = operands.split_at_mut(block);
         left_block.fill(0);
         right_block.fill(0);
-        embed_rows::<Mersenne31>(left, left_count, batch, left_block);
-        embed_rows::<Mersenne31>(right, right_count, batch, right_block);
+        let embedding = Embedding::<Mersenne31, QuadMersenne31>::new();
+        embed_rows(left, left_count, batch, left_block, &embedding);
+        embed_rows(right, right_count, batch, right_block, &embedding);
 
         let scratch = &mut route.scratch;
         route
@@ -529,46 +519,44 @@ impl ConvolutionDomain for Mersenne31 {
         for degree in 0..out_rows {
             for lane in 0..batch {
                 let source = degree * wide_row + lane * QuadMersenne31::BYTES;
-                let re =
-                    u32::from_le_bytes(products[source..source + 4].try_into().expect("re limb"));
-                let im = u32::from_le_bytes(
-                    products[source + 4..source + 8]
-                        .try_into()
-                        .expect("im limb"),
-                );
-                debug_assert_eq!(im, 0, "embedded convolution leaves zero imaginary limbs");
+                let wide =
+                    QuadMersenne31::decode(&products[source..source + QuadMersenne31::BYTES]);
+                let value = embedding
+                    .restrict(wide)
+                    .expect("embedded product lies in the base field");
                 let destination =
                     &mut output[(degree * batch + lane) * Mersenne31::BYTES..][..Mersenne31::BYTES];
-                Mersenne31::encode(destination, Elem::<Mersenne31>::from_raw(re));
+                Mersenne31::encode(destination, value);
             }
         }
         Ok(())
     }
 }
 
-/// Embed base-field lane rows as `(value, 0)` extension lanes.
+/// Embed base-field lane rows into `QuadMersenne31` through the prepared
+/// canonical inclusion.
 ///
-/// Reading through the scalar element canonicalizes each lane, so a
-/// noncanonical raw input cannot leak into the extension's packed kernels.
+/// Each lane is decoded before the embedding, so raw lane encodings cannot
+/// reach the extension's packed kernels.
 #[cfg(feature = "fft")]
-fn embed_rows<Base>(rows: &[u8], count: usize, batch: usize, destination: &mut [u8])
-where
-    Base: FieldBuffer,
-{
+fn embed_rows(
+    rows: &[u8],
+    count: usize,
+    batch: usize,
+    destination: &mut [u8],
+    embedding: &Embedding<Mersenne31, QuadMersenne31>,
+) {
     let wide_row = batch * QuadMersenne31::BYTES;
     for degree in 0..count {
         for lane in 0..batch {
-            let source = (degree * batch + lane) * Base::BYTES;
-            let value = Base::decode(&rows[source..source + Base::BYTES]).add(Elem::<Base>::ZERO);
-            let mut encoded = [0_u8; 8];
-            Base::encode(&mut encoded[..Base::BYTES], value);
+            let source = (degree * batch + lane) * Mersenne31::BYTES;
+            let value = embedding.embed(Mersenne31::decode(
+                &rows[source..source + Mersenne31::BYTES],
+            ));
             let target = degree * wide_row + lane * QuadMersenne31::BYTES;
-            destination[target..target + Base::BYTES].copy_from_slice(&encoded[..Base::BYTES]);
-            // The imaginary limb stays zero from the block fill.
-            debug_assert!(
-                destination[target + Base::BYTES..target + QuadMersenne31::BYTES]
-                    .iter()
-                    .all(|byte| *byte == 0)
+            QuadMersenne31::encode(
+                &mut destination[target..target + QuadMersenne31::BYTES],
+                value,
             );
         }
     }
@@ -595,8 +583,9 @@ macro_rules! impl_karatsuba_only_domain {
 // Gf8D stays on the schoolbook/Karatsuba route: the additive transform
 // loses everywhere under the field-order ceiling (see
 // `bench-records/routing-gf8d-20260925.md`), so no prepared product route
-// consumes its upstream kernels.
-impl_karatsuba_only_domain!(Gf8D);
+// consumes its upstream kernels. The padded flat Gf12 row is unmeasured and
+// likewise keeps the fallback routes only.
+impl_karatsuba_only_domain!(Gf8D, Gf12);
 // Without `fft`, every other field is schoolbook/Karatsuba-only.
 #[cfg(not(feature = "fft"))]
 impl_karatsuba_only_domain!(
@@ -1306,9 +1295,9 @@ fn auto_uses_transform<F: PolynomialField>(
 
 /// Gather lane `lane`'s coefficients into single-lane rows, canonicalized.
 ///
-/// Reading through the scalar element canonicalizes each lane, so a
-/// noncanonical raw encoding cannot reach the packed multiply kernels; some
-/// upstream prime-field kernels require canonical (`0..p`) input lanes.
+/// The raw lane copy is canonicalized in place before the packed multiply
+/// kernels read it, so a noncanonical prime lane or a dirty binary padding
+/// bit cannot change the result.
 fn gather_lane<F: FieldBuffer>(
     rows: &[u8],
     count: usize,
@@ -1316,12 +1305,14 @@ fn gather_lane<F: FieldBuffer>(
     lane: usize,
     out: &mut [u8],
 ) {
+    let gathered = &mut out[..count * F::BYTES];
     for degree in 0..count {
         let source = (degree * batch + lane) * F::BYTES;
         let destination = degree * F::BYTES;
-        let value = F::decode(&rows[source..source + F::BYTES]).add(Elem::<F>::ZERO);
-        F::encode(&mut out[destination..destination + F::BYTES], value);
+        gathered[destination..destination + F::BYTES]
+            .copy_from_slice(&rows[source..source + F::BYTES]);
     }
+    ops::canonicalize_assign::<F>(gathered);
 }
 
 /// Copy lane `lane`'s first `count` coefficients into coefficient-major rows.

@@ -1,8 +1,8 @@
 //! The public polynomial surface against the naive oracles.
 
 use crate::fields::{
-    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf16, Gf32, Gf64, Goldilocks, Mersenne31,
-    QuadMersenne31,
+    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf12, Gf16, Gf32, Gf64, Goldilocks,
+    Mersenne31, QuadMersenne31,
 };
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
@@ -229,6 +229,39 @@ fn division_error_paths_preserve_state() {
         Err(PolynomialError::NonExactDivision)
     );
     assert_eq!(out, out_before);
+}
+
+/// A flat degree-12 field stores each element in a `u16` word with bits at
+/// and above the degree as padding. Ingress masks those dirty bits, so a
+/// padded lane names the same coefficient as its clean encoding.
+#[test]
+fn padded_binary_ingress_masks_dirty_padding_bits() {
+    let clean = Polynomial::<Gf12>::from_coefficients(&[
+        Elem::<Gf12>::from_raw(0x012),
+        Elem::<Gf12>::from_raw(0x345),
+        Elem::<Gf12>::from_raw(0x0AB),
+    ])
+    .expect("built");
+    let mut dirty = clean.as_packed().to_vec();
+    for lane in dirty.as_chunks_mut::<{ Gf12::BYTES }>().0 {
+        lane[1] |= 0xF0;
+    }
+
+    let rebuilt = Polynomial::<Gf12>::from_packed(dirty.clone()).expect("aligned");
+    assert_eq!(rebuilt, clean);
+    assert_eq!(rebuilt.degree(), clean.degree());
+
+    let mut assigned = Polynomial::<Gf12>::zero();
+    assigned.assign_packed(&dirty).expect("assign packed");
+    assert_eq!(assigned, clean);
+    assert_eq!(assigned.as_packed(), clean.as_packed());
+
+    // A trailing lane holding only padding bits is zero and is dropped.
+    let mut zero_padded = clean.as_packed().to_vec();
+    zero_padded.extend_from_slice(&[0x00, 0xF0]);
+    let normalized = Polynomial::<Gf12>::from_packed(zero_padded).expect("aligned");
+    assert_eq!(normalized, clean);
+    assert_eq!(normalized.degree(), clean.degree());
 }
 
 #[test]

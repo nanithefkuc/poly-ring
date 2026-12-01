@@ -58,11 +58,12 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
-- Prepared products canonicalize prime-field input lanes before the packed
-  kernels: every lane is read through the scalar element on its way into
-  the lane gather and the transform packing, so a noncanonical Mersenne31
-  encoding cannot produce misreduced coefficients. Binary results are
-  bit-identical.
+- Raw packed rows are canonicalized on entry, in every characteristic:
+  prime lanes that alias `p` fold to their field value, and flat binary
+  rows of degree not divisible by eight mask their dirty padding bits, so
+  ingress, normalization, and equality agree with the field values.
+  Already-canonical rows, including everything packed from `Elem` values,
+  are unchanged.
 - Newton interpolation built its basis over `X + α` and folded the
   discrepancy with an addition, which is exact only in characteristic two.
   Over odd-characteristic fields the denominators, the duplicate-point

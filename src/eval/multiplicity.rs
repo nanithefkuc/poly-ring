@@ -16,7 +16,6 @@ use super::lane::{LaneScratch, evaluate_lane_packed_into};
 use super::multipoint::MULTIPOINT_LANE_STEP_CROSSOVER;
 use crate::error::HasseError;
 use crate::eval::{RemainderScratch, RemainderTree};
-use crate::fields::characteristic;
 use crate::jet::{JetPlan, JetScratch};
 use crate::poly::{Polynomial, PolynomialField};
 use fgf::{Elem, FieldElem};
@@ -70,9 +69,6 @@ pub struct MultiplicityScratch<F: PolynomialField> {
     /// Scalar staging: input coefficients and output values at batch one.
     scalar_input: Vec<u8>,
     scalar_output: Vec<u8>,
-    /// Batch input staging: the canonicalized copy odd-characteristic runs
-    /// evaluate through, so raw prime lanes never reach a packed kernel.
-    batch_input: Vec<u8>,
     /// The lane-parallel Horner buffers for the single-weight route.
     lane: LaneScratch<F>,
 }
@@ -111,17 +107,15 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             offsets.push(total_weight);
         }
 
-        // Canonicalize the points once: a noncanonical prime lane must never
-        // reach a packed kernel or a stored modulus.
-        let mut canonical = reserved(points.len(), "multiplicity points")?;
-        for &point in points {
-            canonical.push(point.add(Elem::<F>::ZERO));
-        }
+        // Store the points once: they are the field values every modulus
+        // and point comparison reads.
+        let mut stored_points = reserved(points.len(), "multiplicity points")?;
+        stored_points.extend_from_slice(points);
 
         // Weighted moduli (X − a)^s, by exponentiation through univariate
         // products; weight zero is the constant one and gets an empty range.
         let mut moduli = reserved(points.len(), "weighted moduli")?;
-        for (point, &weight) in canonical.iter().zip(multiplicities) {
+        for (point, &weight) in stored_points.iter().zip(multiplicities) {
             moduli.push(Self::weighted_modulus(*point, weight)?);
         }
         let tree = RemainderTree::new(&moduli, max_coefficients).map_err(HasseError::from)?;
@@ -131,7 +125,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         let mut jets = reserved(points.len(), "multiplicity jets")?;
         let mut jet_slot = reserved(points.len(), "multiplicity jet slots")?;
         let mut distinct_multiplicities = Vec::new();
-        for (&point, &weight) in canonical.iter().zip(multiplicities) {
+        for (&point, &weight) in stored_points.iter().zip(multiplicities) {
             if weight == 0 {
                 jets.push(None);
                 jet_slot.push(usize::MAX);
@@ -152,7 +146,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         let mut weights = reserved(multiplicities.len(), "multiplicity weights")?;
         weights.extend_from_slice(multiplicities);
         Ok(Self {
-            points: canonical,
+            points: stored_points,
             multiplicities: weights,
             offsets,
             max_coefficients,
@@ -282,15 +276,6 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
                         context: "scalar output staging",
                     })?,
                 "scalar output staging",
-            )?,
-            batch_input: reserve(
-                self.max_coefficients
-                    .checked_mul(lanes)
-                    .and_then(|lanes| lanes.checked_mul(F::BYTES))
-                    .ok_or(HasseError::GeometryOverflow {
-                        context: "batch input staging",
-                    })?,
-                "batch input staging",
             )?,
             lane,
         })
@@ -434,7 +419,6 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             remainder_scratch,
             remainders,
             jet_scratches,
-            batch_input,
             lane,
             ..
         } = scratch;
@@ -450,44 +434,17 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             return Ok(());
         }
 
-        // One descent carries every lane through every weighted modulus.
-        // Odd characteristic runs through a canonicalized copy, so the
-        // caller's raw prime lanes never reach a packed kernel.
-        let input_bytes_total = coefficient_count * row_bytes;
-        if characteristic::<F>() == 2 {
-            self.tree
-                .remainders_into(
-                    coefficients,
-                    coefficient_count,
-                    batch,
-                    remainder_scratch,
-                    &mut remainders[..self.total_weight * row_bytes],
-                )
-                .map_err(HasseError::from)?;
-        } else {
-            let mut staged = core::mem::take(batch_input);
-            if staged.len() < input_bytes_total {
-                *batch_input = staged;
-                return Err(HasseError::ScratchMismatch);
-            }
-            staged[..input_bytes_total].copy_from_slice(coefficients);
-            for slot in staged[..input_bytes_total].chunks_exact_mut(F::BYTES) {
-                let value = F::decode(slot);
-                F::encode(slot, value.add(Elem::<F>::ZERO));
-            }
-            let result = self
-                .tree
-                .remainders_into(
-                    &staged[..input_bytes_total],
-                    coefficient_count,
-                    batch,
-                    remainder_scratch,
-                    &mut remainders[..self.total_weight * row_bytes],
-                )
-                .map_err(HasseError::from);
-            *batch_input = staged;
-            result?;
-        }
+        // One descent carries every lane through every weighted modulus;
+        // the tree canonicalizes the raw rows on entry.
+        self.tree
+            .remainders_into(
+                coefficients,
+                coefficient_count,
+                batch,
+                remainder_scratch,
+                &mut remainders[..self.total_weight * row_bytes],
+            )
+            .map_err(HasseError::from)?;
 
         // Translate each positive-weight leaf into its output range. The
         // leaf remainder is already the jet's input, row for row.

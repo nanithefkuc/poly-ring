@@ -6,7 +6,7 @@
 //! the truncated/empty geometries — each against the naive scalar oracle
 //! or an exact error payload.
 
-use crate::fields::{Gf8B, Gf8D, Gf16};
+use crate::fields::{Gf8B, Gf8D, Gf12, Gf16};
 #[cfg(feature = "fft")]
 use crate::fields::{Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::Elem;
@@ -101,6 +101,69 @@ fn small_binary_domain_matches_naive_oracle() {
     for lane_index in 0..batch {
         assert_eq!(lane::<Gf8D>(&output, full, batch, lane_index), expected);
     }
+}
+
+/// A flat degree-12 row stores twelve coordinate bits in a `u16` lane, so
+/// its top lane can carry dirty padding. The prepared product canonicalizes
+/// the raw rows on entry and returns the clean-input bytes.
+#[test]
+fn padded_binary_rows_multiply_with_dirty_padding_bits() {
+    let left = Polynomial::<Gf12>::from_coefficients(&[
+        Elem::<Gf12>::from_raw(0x012),
+        Elem::<Gf12>::from_raw(0x345),
+        Elem::<Gf12>::from_raw(0x0AB),
+        Elem::<Gf12>::from_raw(0x7F0),
+    ])
+    .expect("left");
+    let right = Polynomial::<Gf12>::from_coefficients(&[
+        Elem::<Gf12>::from_raw(0x10F),
+        Elem::<Gf12>::from_raw(0x222),
+        Elem::<Gf12>::from_raw(0x0C3),
+    ])
+    .expect("right");
+    let left_count = left.coefficient_count();
+    let right_count = right.coefficient_count();
+    let full = left_count + right_count - 1;
+    let batch = 2;
+
+    let clean_left = rows(&left, left_count, batch);
+    let clean_right = rows(&right, right_count, batch);
+    let mut dirty_left = clean_left.clone();
+    let mut dirty_right = clean_right.clone();
+    for lane in dirty_left.as_chunks_mut::<{ Gf12::BYTES }>().0 {
+        lane[1] |= 0xF0;
+    }
+    for lane in dirty_right.as_chunks_mut::<{ Gf12::BYTES }>().0 {
+        lane[1] |= 0xF0;
+    }
+
+    let mut scratch =
+        ConvolutionScratch::<Gf12>::new(left_count, right_count, batch).expect("scratch");
+    let mut clean_output = vec![0_u8; full * batch * Gf12::BYTES];
+    poly_ring::multiply_rows_into(
+        &mut clean_output,
+        &clean_left,
+        left_count,
+        &clean_right,
+        right_count,
+        batch,
+        full,
+        &mut scratch,
+    )
+    .expect("clean product");
+    let mut dirty_output = vec![0_u8; full * batch * Gf12::BYTES];
+    poly_ring::multiply_rows_into(
+        &mut dirty_output,
+        &dirty_left,
+        left_count,
+        &dirty_right,
+        right_count,
+        batch,
+        full,
+        &mut scratch,
+    )
+    .expect("dirty product");
+    assert_eq!(dirty_output, clean_output);
 }
 
 /// The Goldilocks NTT route agrees with the naive oracle on a

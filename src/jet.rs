@@ -7,7 +7,6 @@ use fgf::ops::{self, Coeff};
 use fgf::{Elem, FieldElem};
 
 use crate::error::HasseError;
-use crate::fields::characteristic;
 
 /// Recursion base: at or below this many coefficients the translation runs
 /// the division-free Horner-jet kernel. The fixed base bounds the quadratic
@@ -67,8 +66,8 @@ pub struct JetScratch<F: PolynomialField> {
     scalar_input: Vec<u8>,
     /// Output staging for the scalar entry point.
     scalar_output: Vec<u8>,
-    /// Batch input staging: the canonicalized copy odd-characteristic runs
-    /// evaluate through, so raw prime lanes never reach a packed kernel.
+    /// Batch input staging: the canonicalizing copy every batch run
+    /// evaluates through, so raw lane bytes never reach a packed kernel.
     batch_input: Vec<u8>,
 }
 
@@ -85,9 +84,6 @@ impl<F: PolynomialField> JetPlan<F> {
         multiplicity: usize,
         max_coefficients: usize,
     ) -> Result<Self, HasseError> {
-        // Canonicalize once: a noncanonical prime lane must never reach the
-        // packed kernels this plan drives.
-        let point = point.add(Elem::<F>::ZERO);
         let prepared_point = Coeff::<F>::new(point);
         let mut powers = Vec::new();
         if multiplicity > 0 && max_coefficients > 1 {
@@ -284,24 +280,16 @@ impl<F: PolynomialField> JetPlan<F> {
         if self.multiplicity == 0 || batch == 0 {
             return Ok(());
         }
-        let row_bytes = batch * F::BYTES;
-
-        if characteristic::<F>() == 2 {
-            return self.run_translation(coefficients, coefficient_count, batch, output, scratch);
-        }
-        // Odd characteristic: run through a canonicalized copy, so the
-        // caller's raw prime lanes never reach a packed kernel.
-        let input_bytes_total = coefficient_count * row_bytes;
+        // Run through a canonicalizing copy: the caller's raw lane bytes
+        // never reach a packed kernel.
+        let input_bytes_total = coefficient_count * batch * F::BYTES;
         let mut staged = core::mem::take(&mut scratch.batch_input);
         if staged.len() < input_bytes_total {
             scratch.batch_input = staged;
             return Err(HasseError::ScratchMismatch);
         }
         staged[..input_bytes_total].copy_from_slice(coefficients);
-        for slot in staged[..input_bytes_total].chunks_exact_mut(F::BYTES) {
-            let value = F::decode(slot);
-            F::encode(slot, value.add(Elem::<F>::ZERO));
-        }
+        ops::canonicalize_assign::<F>(&mut staged[..input_bytes_total]);
         let result = self.run_translation(
             &staged[..input_bytes_total],
             coefficient_count,
@@ -313,7 +301,7 @@ impl<F: PolynomialField> JetPlan<F> {
         result
     }
 
-    /// The translation proper, over already-canonical input rows.
+    /// The translation proper, over canonical input rows.
     fn run_translation(
         &self,
         coefficients: &[u8],
