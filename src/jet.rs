@@ -67,8 +67,9 @@ pub struct JetScratch<F: PolynomialField> {
     scalar_input: Vec<u8>,
     /// Output staging for the scalar entry point.
     scalar_output: Vec<u8>,
-    /// Batch input staging: the canonicalizing copy every batch run
-    /// evaluates through, so raw lane bytes never reach a packed kernel.
+    /// Batch input staging: the canonicalizing copy prime and padded binary
+    /// batch runs evaluate through, so raw lane bytes never reach a packed
+    /// kernel. A binary row without padding bits skips it.
     batch_input: Vec<u8>,
 }
 
@@ -257,8 +258,8 @@ impl<F: PolynomialField> JetPlan<F> {
             return Ok(());
         }
         // A characteristic-two row without padding bits is already canonical,
-        // so the direct path needs no staging buffer — the 1.0.0 behavior
-        // for zero-point truncation and the recursion alike.
+        // so the direct path needs no staging buffer: it reads the caller's
+        // rows in place for zero-point truncation and the recursion alike.
         if canonical_raw_lanes::<F>() {
             return self.run_translation(coefficients, coefficient_count, batch, output, scratch);
         }

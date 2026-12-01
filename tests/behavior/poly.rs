@@ -264,6 +264,34 @@ fn padded_binary_ingress_masks_dirty_padding_bits() {
     assert_eq!(normalized.degree(), clean.degree());
 }
 
+/// A partial trailing lane is rejected before the destination is touched:
+/// the panic precedes every reservation and write, so a caught panic leaves
+/// the polynomial's canonical coefficients unchanged.
+#[test]
+fn assign_packed_rejects_a_partial_lane_without_mutating() {
+    let mut polynomial = Polynomial::<Gf12>::from_coefficients(&[
+        Elem::<Gf12>::from_raw(0x007),
+        Elem::<Gf12>::from_raw(0x001),
+    ])
+    .expect("built");
+    let before = polynomial.clone();
+    let partial = [0x02_u8, 0x00, 0x03];
+
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        polynomial.assign_packed(&partial).expect("unreachable");
+    }))
+    .expect_err("a partial trailing lane must panic");
+    let message = panic
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .expect("panic carries a message");
+    assert!(message.contains("assign_packed"), "message: {message}");
+
+    assert_eq!(polynomial, before);
+    assert_eq!(polynomial.as_packed(), before.as_packed());
+}
+
 #[test]
 fn packed_buffer_round_trips() {
     let p = noise_poly::<Gf8B>(9, 0x5EED_0060);

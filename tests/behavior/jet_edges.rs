@@ -251,7 +251,8 @@ fn zero_point_translation_canonicalizes_alias_lanes() {
 
 /// A binary row without padding bits needs no staging buffer: a batch-one
 /// scratch from a capacity-one plan still runs the larger zero-point request
-/// for the same multiplicity, exactly as 1.0.0 did.
+/// for the same multiplicity, because that path reads the caller's rows in
+/// place instead of staging them.
 #[test]
 fn zero_point_binary_jet_needs_no_staging_buffer() {
     let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::ZERO, 2, 2).expect("plan");

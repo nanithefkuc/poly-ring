@@ -228,10 +228,10 @@ fn afft_product_scratch_reuse_does_not_allocate() {
     );
 }
 
-/// The prepared Mersenne31 embedded route (Auto, batch four): the scratch
-/// constructor caches the `QuadMersenne31` plan, so both the warm-up and
-/// every later `multiply_rows_into` run allocate nothing. The operands sit
-/// above the embedded batch-four crossover.
+/// The prepared Mersenne31 embedded route (Auto, batch four): the warm-up
+/// runs uncounted, and the counted steady-state `multiply_rows_into` run
+/// allocates nothing, since the scratch already holds the cached plan and
+/// work buffers. The operands sit above the embedded batch-four crossover.
 #[cfg(feature = "fft")]
 #[test]
 fn m31_convolved_rows_are_steady_state_zero_alloc() {

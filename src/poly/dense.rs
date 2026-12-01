@@ -124,10 +124,14 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// # Panics
     ///
     /// Panics when `coefficients.len()` is not a whole number of `F::BYTES`
-    /// elements: the field's packed-width check rejects a partial trailing
-    /// lane.
+    /// elements: a partial trailing lane cannot name a field value. The
+    /// check runs before any reservation or write, so a caught panic leaves
+    /// the polynomial unchanged.
     pub fn assign_packed(&mut self, coefficients: &[u8]) -> Result<(), PolynomialError> {
-        debug_assert!(coefficients.len().is_multiple_of(F::BYTES));
+        assert!(
+            coefficients.len().is_multiple_of(F::BYTES),
+            "assign_packed: partial trailing lane"
+        );
         let coefficient_count = coefficients.len() / F::BYTES;
         self.resize_coefficients(coefficient_count)?;
         self.coefficients[..coefficients.len()].copy_from_slice(coefficients);

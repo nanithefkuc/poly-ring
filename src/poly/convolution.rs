@@ -1398,4 +1398,35 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn gather_lane_clears_binary_padding_bits() {
+        use fgf::binary::Polynomial as BinaryModulus;
+
+        type PaddedGf12 = fgf::FiniteField<2, 12, BinaryModulus<0x1009>>;
+
+        let batch = 2;
+        let count = 3;
+        // Every word carries dirty padding above bit 11; the gathered rows
+        // must hold the clean degree-12 encodings.
+        let clean = [[0x012_u16, 0x345], [0x0AB, 0x001], [0x0CD, 0x0EF]];
+        let mut raw = Vec::new();
+        for row in clean {
+            for word in row {
+                raw.extend_from_slice(&(word | 0xF000).to_le_bytes());
+            }
+        }
+        let mut gathered = [0_u8; 3 * <PaddedGf12 as FieldBuffer>::BYTES];
+        for lane in 0..batch {
+            gather_lane::<PaddedGf12>(&raw, count, batch, lane, &mut gathered);
+            for (degree, row) in clean.iter().enumerate() {
+                let start = degree * <PaddedGf12 as FieldBuffer>::BYTES;
+                assert_eq!(
+                    &gathered[start..start + <PaddedGf12 as FieldBuffer>::BYTES],
+                    &row[lane].to_le_bytes(),
+                    "lane {lane} degree {degree}"
+                );
+            }
+        }
+    }
 }

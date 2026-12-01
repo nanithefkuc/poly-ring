@@ -121,8 +121,9 @@ fn forced_transform_routes_match_the_oracle() {
 }
 
 /// Raw Mersenne31 lanes holding `p` and `p + c` alias zero and `c`. The
-/// embedded route decodes each lane through the base field and the prepared
-/// `Embedding`, so it matches the canonicalizing schoolbook route exactly.
+/// embedded route canonicalizes each lane and writes it as a `[value, 0]`
+/// `QuadMersenne31` component pair, so it matches the canonicalizing
+/// schoolbook route exactly.
 #[cfg(all(feature = "fft", feature = "internals"))]
 #[test]
 fn embedded_route_canonicalizes_alias_lanes() {
