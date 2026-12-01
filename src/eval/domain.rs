@@ -1,32 +1,40 @@
 //! Validated arbitrary, additive-subspace, and affine-coset domains.
 //!
-//! The domain type is total in both build configurations: all three domain
-//! kinds exist with and without the `fft` feature, with identical point
-//! order (transform index order — a frozen wire property). With the feature,
-//! subspace and coset domains carry a `butterfly-fft` plan and evaluate
-//! through the transform; without it, the same constructors enumerate the
-//! identical points and every operation falls back to the arbitrary-point
-//! paths over them. Subspace and coset geometry is additive — point `i`
-//! combines basis elements with the characteristic-two addition — so those
-//! constructors exist only over `fgf`'s binary extension fields: the `fft`
-//! build enforces this through `TransformPlan`'s `BinaryField + FieldBuffer`
-//! bound, and every build rejects a non-binary field at construction with
-//! [`DomainError::FieldNotBinary`](crate::DomainError).
+//! One [`EvaluationDomain<F: FieldBuffer>`] type exists in every feature set,
+//! with one bound. Arbitrary-point domains accept any `FieldBuffer` field.
+//! Subspace and coset domains combine basis elements with the
+//! characteristic-two addition, so their constructors exist only for
+//! `BinaryField + FieldBuffer` fields; a non-binary field is rejected at
+//! compile time rather than at construction.
+//!
+//! The `fft` feature selects the structured fast path: with it, a subspace or
+//! coset domain carries a `butterfly-fft` plan and evaluates through the
+//! transform, the constructors reject sizes beyond the field's plan cap, and
+//! `transform_plan()` exposes the plan; without it, the same constructors
+//! enumerate the identical points (transform index order — a frozen wire
+//! property) and every operation runs the arbitrary-point paths over them.
 
 use alloc::vec::Vec;
 
+use fgf::binary::BinaryField;
 use fgf::{Elem, FieldBuffer, FieldElem};
 
 #[cfg(feature = "fft")]
-use butterfly_fft::transform::TransformPlan;
+use alloc::boxed::Box;
 #[cfg(feature = "fft")]
-use fgf::binary::BinaryField;
+use core::any::Any;
+#[cfg(feature = "fft")]
+use core::panic::AssertUnwindSafe;
+
+#[cfg(feature = "fft")]
+use butterfly_fft::transform::TransformPlan;
 
 use crate::error::{ConfigError, DomainError, EvalError};
 use crate::eval::multipoint::MultipointScratch;
-use crate::fields::characteristic;
 use crate::poly::Polynomial;
 
+#[cfg(feature = "fft")]
+use crate::error::PolynomialError;
 #[cfg(feature = "fft")]
 use crate::eval::transform::TransformScratch;
 
@@ -43,183 +51,249 @@ pub enum EvaluationBackend {
     ButterflyFftAffineCoset,
 }
 
+/// Type-erased structured execution for one subspace or coset domain.
+///
+/// The public domain is bounded by `FieldBuffer`, while the concrete plan
+/// requires `BinaryField`; erasing through this private trait keeps
+/// `EvaluationDomain<F>` well formed for prime fields without exposing the
+/// plan's bound. The supertraits preserve the domain's `Send`, `Sync`, and
+/// `Debug` contract.
 #[cfg(feature = "fft")]
-mod sealed {
-    use super::EvaluationDomain;
-    use alloc::vec::Vec;
+trait StructuredPlan<F: FieldBuffer>: core::fmt::Debug + Send + Sync {
+    /// Write the transform evaluations for `affine` into `values`.
+    fn evaluate_into(
+        &self,
+        affine: bool,
+        values: &mut Vec<Elem<F>>,
+        polynomial: &Polynomial<F>,
+        scratch: &mut TransformScratch,
+    ) -> Result<(), PolynomialError>;
 
-    use butterfly_fft::transform::TransformPlan;
-    use fgf::{Elem, FieldBuffer, binary::BinaryField};
+    /// Write the transform interpolant into `output`.
+    fn interpolate_into(
+        &self,
+        output: &mut Polynomial<F>,
+        values: &[Elem<F>],
+        scratch: &mut TransformScratch,
+    ) -> Result<(), PolynomialError>;
 
-    #[derive(Clone, Debug)]
-    pub(super) enum DomainKind<F: BinaryField + FieldBuffer> {
-        Arbitrary,
-        Subspace { plan: TransformPlan<F> },
-        Affine { plan: TransformPlan<F> },
+    /// Clone the plan behind the same erased interface.
+    fn clone_box(&self) -> Box<dyn StructuredPlan<F>>;
+
+    /// Downcast target for `EvaluationDomain::transform_plan`.
+    fn as_any(&self) -> &dyn Any;
+}
+
+#[cfg(feature = "fft")]
+impl<F: BinaryField + FieldBuffer> StructuredPlan<F> for TransformPlan<F> {
+    fn evaluate_into(
+        &self,
+        affine: bool,
+        values: &mut Vec<Elem<F>>,
+        polynomial: &Polynomial<F>,
+        scratch: &mut TransformScratch,
+    ) -> Result<(), PolynomialError> {
+        if affine {
+            crate::eval::transform::evaluate_coset_into(values, polynomial, self, scratch)
+        } else {
+            crate::eval::transform::evaluate_subspace_into(values, polynomial, self, scratch)
+        }
     }
 
-    impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
-        pub(super) fn from_parts(points: Vec<Elem<F>>, kind: DomainKind<F>) -> Self {
-            Self { points, kind }
-        }
+    fn interpolate_into(
+        &self,
+        output: &mut Polynomial<F>,
+        values: &[Elem<F>],
+        scratch: &mut TransformScratch,
+    ) -> Result<(), PolynomialError> {
+        crate::eval::transform::interpolate_subspace_into(output, self, values, scratch)
+    }
 
-        pub(super) fn kind(&self) -> &DomainKind<F> {
-            &self.kind
+    fn clone_box(&self) -> Box<dyn StructuredPlan<F>> {
+        Box::new(self.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// The execution state of a subspace or coset domain under `fft`.
+///
+/// The plan is immutable after construction: no method exposes it mutably,
+/// so an unwinding caller cannot observe or leave a partially mutated plan.
+/// That invariance is what `AssertUnwindSafe` records here.
+#[cfg(feature = "fft")]
+struct Structured<F: FieldBuffer> {
+    affine: bool,
+    plan: AssertUnwindSafe<Box<dyn StructuredPlan<F>>>,
+}
+
+#[cfg(feature = "fft")]
+impl<F: FieldBuffer> Structured<F> {
+    fn backend(&self, _points: usize) -> EvaluationBackend {
+        if self.affine {
+            EvaluationBackend::ButterflyFftAffineCoset
+        } else {
+            EvaluationBackend::ButterflyFftAdditive
+        }
+    }
+
+    fn evaluate_into(
+        &self,
+        polynomial: &Polynomial<F>,
+        scratch: &mut DomainScratch<F>,
+        values: &mut Vec<Elem<F>>,
+    ) -> Result<(), EvalError> {
+        self.plan
+            .0
+            .evaluate_into(self.affine, values, polynomial, &mut scratch.transform)
+            .map_err(EvalError::Polynomial)
+    }
+
+    fn interpolate_into(
+        &self,
+        values: &[Elem<F>],
+        scratch: &mut DomainScratch<F>,
+        output: &mut Polynomial<F>,
+    ) -> Result<(), EvalError> {
+        self.plan
+            .0
+            .interpolate_into(output, values, &mut scratch.transform)
+            .map_err(EvalError::Polynomial)
+    }
+}
+
+#[cfg(feature = "fft")]
+impl<F: FieldBuffer> Clone for Structured<F> {
+    fn clone(&self) -> Self {
+        Self {
+            affine: self.affine,
+            plan: AssertUnwindSafe(self.plan.0.clone_box()),
+        }
+    }
+}
+
+#[cfg(feature = "fft")]
+impl<F: FieldBuffer> core::fmt::Debug for Structured<F> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("Structured")
+            .field("affine", &self.affine)
+            .field("plan", &self.plan.0)
+            .finish()
+    }
+}
+
+#[cfg(feature = "fft")]
+#[derive(Clone, Debug)]
+enum DomainKind<F: FieldBuffer> {
+    Arbitrary,
+    Structured(Structured<F>),
+}
+
+#[cfg(not(feature = "fft"))]
+#[derive(Clone, Debug)]
+enum DomainKind<F: FieldBuffer> {
+    Arbitrary(core::marker::PhantomData<fn() -> F>),
+}
+
+/// Build the domain kind for arbitrary points.
+#[cfg(feature = "fft")]
+fn arbitrary_kind<F: FieldBuffer>() -> DomainKind<F> {
+    DomainKind::Arbitrary
+}
+
+#[cfg(not(feature = "fft"))]
+fn arbitrary_kind<F: FieldBuffer>() -> DomainKind<F> {
+    DomainKind::Arbitrary(core::marker::PhantomData)
+}
+
+#[cfg(feature = "fft")]
+impl<F: FieldBuffer> DomainKind<F> {
+    fn backend(&self, points: usize) -> EvaluationBackend {
+        match self {
+            Self::Arbitrary => arbitrary_backend(points),
+            Self::Structured(structured) => structured.backend(points),
+        }
+    }
+
+    fn evaluate_into(
+        &self,
+        polynomial: &Polynomial<F>,
+        points: &[Elem<F>],
+        scratch: &mut DomainScratch<F>,
+        values: &mut Vec<Elem<F>>,
+    ) -> Result<(), EvalError> {
+        match self {
+            Self::Arbitrary => {
+                evaluate_arbitrary_into(polynomial, points, &mut scratch.multipoint, values)
+            }
+            Self::Structured(structured) => structured.evaluate_into(polynomial, scratch, values),
+        }
+    }
+
+    fn interpolate_into(
+        &self,
+        values: &[Elem<F>],
+        points: &[Elem<F>],
+        scratch: &mut DomainScratch<F>,
+        output: &mut Polynomial<F>,
+    ) -> Result<(), EvalError> {
+        match self {
+            Self::Arbitrary => interpolate_arbitrary(points, values, output),
+            Self::Structured(structured) => structured.interpolate_into(values, scratch, output),
         }
     }
 }
 
 #[cfg(not(feature = "fft"))]
-mod sealed {
-    use super::EvaluationDomain;
-    use alloc::vec::Vec;
-
-    use fgf::{Elem, FieldBuffer};
-
-    #[derive(Clone, Debug)]
-    pub(super) enum DomainKind<F: FieldBuffer> {
-        Arbitrary,
-        Subspace {
-            #[allow(dead_code)]
-            basis: Vec<Elem<F>>,
-        },
-        Affine {
-            #[cfg(feature = "fft")]
-            shift: Elem<F>,
-            #[allow(dead_code)]
-            basis: Vec<Elem<F>>,
-        },
+impl<F: FieldBuffer> DomainKind<F> {
+    fn backend(&self, points: usize) -> EvaluationBackend {
+        match self {
+            Self::Arbitrary(_) => arbitrary_backend(points),
+        }
     }
 
-    impl<F: FieldBuffer> EvaluationDomain<F> {
-        pub(super) fn from_parts(points: Vec<Elem<F>>, kind: DomainKind<F>) -> Self {
-            Self { points, kind }
+    fn evaluate_into(
+        &self,
+        polynomial: &Polynomial<F>,
+        points: &[Elem<F>],
+        scratch: &mut DomainScratch<F>,
+        values: &mut Vec<Elem<F>>,
+    ) -> Result<(), EvalError> {
+        match self {
+            Self::Arbitrary(_) => {
+                evaluate_arbitrary_into(polynomial, points, &mut scratch.multipoint, values)
+            }
         }
+    }
 
-        pub(super) fn kind(&self) -> &DomainKind<F> {
-            &self.kind
+    fn interpolate_into(
+        &self,
+        values: &[Elem<F>],
+        points: &[Elem<F>],
+        _scratch: &mut DomainScratch<F>,
+        output: &mut Polynomial<F>,
+    ) -> Result<(), EvalError> {
+        match self {
+            Self::Arbitrary(_) => interpolate_arbitrary(points, values, output),
         }
     }
 }
-
-use sealed::DomainKind;
 
 /// Distinct evaluation points with an optional butterfly-fft execution plan.
 ///
-/// With the `fft` feature the field bound is the transform's
-/// `BinaryField + FieldBuffer`; without it, any `FieldBuffer` field works
-/// and every operation runs the arbitrary-point paths.
-#[cfg(feature = "fft")]
-#[derive(Clone, Debug)]
-pub struct EvaluationDomain<F: BinaryField + FieldBuffer> {
-    points: Vec<Elem<F>>,
-    kind: DomainKind<F>,
-}
-
-/// Distinct evaluation points over any field, always on the
-/// arbitrary-point paths.
-#[cfg(not(feature = "fft"))]
+/// The type and its `FieldBuffer` bound are identical in every feature set.
+/// With the `fft` feature a subspace or coset domain carries a
+/// `butterfly-fft` plan; without it, every operation runs the
+/// arbitrary-point paths over the enumerated points.
 #[derive(Clone, Debug)]
 pub struct EvaluationDomain<F: FieldBuffer> {
     points: Vec<Elem<F>>,
     kind: DomainKind<F>,
 }
 
-#[cfg(feature = "fft")]
-impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
-    /// Construct a domain from arbitrary distinct points.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError`] for an empty support, a support larger than
-    /// the field, duplicate points, or a failed reservation.
-    pub fn arbitrary(points: Vec<Elem<F>>) -> Result<Self, DomainError> {
-        validate_points::<F>(&points)?;
-        Ok(Self::from_parts(points, DomainKind::Arbitrary))
-    }
-
-    /// Evaluation points in transform order.
-    #[must_use]
-    pub fn points(&self) -> &[Elem<F>] {
-        &self.points
-    }
-
-    /// Number of evaluation points.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.points.len()
-    }
-
-    /// Whether the domain contains no points.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.points.is_empty()
-    }
-
-    /// Evaluate `polynomial` at every point of the domain.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EvalError`] when a supporting buffer cannot be reserved.
-    pub fn evaluate(
-        &self,
-        polynomial: &Polynomial<F>,
-        scratch: &mut DomainScratch<F>,
-    ) -> Result<Vec<Elem<F>>, EvalError> {
-        let mut values = Vec::new();
-        self.evaluate_into(polynomial, scratch, &mut values)?;
-        Ok(values)
-    }
-
-    /// Interpolate the minimal-degree polynomial through this domain's
-    /// points and `values`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EvalError`] for a length mismatch and when a supporting
-    /// buffer cannot be reserved.
-    pub fn interpolate(
-        &self,
-        values: &[Elem<F>],
-        scratch: &mut DomainScratch<F>,
-    ) -> Result<Polynomial<F>, EvalError> {
-        let mut output = Polynomial::zero();
-        self.interpolate_into(values, scratch, &mut output)?;
-        Ok(output)
-    }
-
-    /// Evaluation backend selected by this domain and build configuration.
-    #[must_use]
-    pub fn backend(&self) -> EvaluationBackend {
-        match self.kind() {
-            DomainKind::Arbitrary => arbitrary_backend(self.points.len()),
-            DomainKind::Subspace { .. } => EvaluationBackend::ButterflyFftAdditive,
-            DomainKind::Affine { .. } => EvaluationBackend::ButterflyFftAffineCoset,
-        }
-    }
-
-    fn interpolate_arbitrary(
-        &self,
-        values: &[Elem<F>],
-        output: &mut Polynomial<F>,
-    ) -> Result<(), EvalError> {
-        if values.len() != self.len() {
-            return Err(EvalError::Domain(DomainError::LengthMismatch {
-                expected: self.len(),
-                found: values.len(),
-            }));
-        }
-        if self.len() <= crate::eval::newton::NEWTON_INTERPOLATION_CROSSOVER {
-            crate::eval::newton::interpolate_newton_into(output, &self.points, values)
-        } else {
-            let interpolant = crate::eval::multipoint::interpolate_lagrange(&self.points, values)?;
-            output.assign_from(&interpolant);
-            Ok(())
-        }
-    }
-}
-
-#[cfg(not(feature = "fft"))]
 impl<F: FieldBuffer> EvaluationDomain<F> {
     /// Construct a domain from arbitrary distinct points.
     ///
@@ -229,7 +303,10 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     /// the field, duplicate points, or a failed reservation.
     pub fn arbitrary(points: Vec<Elem<F>>) -> Result<Self, DomainError> {
         validate_points::<F>(&points)?;
-        Ok(Self::from_parts(points, DomainKind::Arbitrary))
+        Ok(Self {
+            points,
+            kind: arbitrary_kind::<F>(),
+        })
     }
 
     /// Evaluation points in transform order.
@@ -285,126 +362,7 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     /// Evaluation backend selected by this domain and build configuration.
     #[must_use]
     pub fn backend(&self) -> EvaluationBackend {
-        match self.kind() {
-            DomainKind::Arbitrary | DomainKind::Subspace { .. } | DomainKind::Affine { .. } => {
-                arbitrary_backend(self.points.len())
-            }
-        }
-    }
-
-    fn interpolate_arbitrary(
-        &self,
-        values: &[Elem<F>],
-        output: &mut Polynomial<F>,
-    ) -> Result<(), EvalError> {
-        if values.len() != self.len() {
-            return Err(EvalError::Domain(DomainError::LengthMismatch {
-                expected: self.len(),
-                found: values.len(),
-            }));
-        }
-        if self.len() <= crate::eval::newton::NEWTON_INTERPOLATION_CROSSOVER {
-            crate::eval::newton::interpolate_newton_into(output, &self.points, values)
-        } else {
-            let interpolant = crate::eval::multipoint::interpolate_lagrange(&self.points, values)?;
-            output.assign_from(&interpolant);
-            Ok(())
-        }
-    }
-}
-
-#[cfg(feature = "fft")]
-impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
-    /// Construct the default bit-basis additive subspace of `size` points.
-    ///
-    /// Under the default basis, point `i` is the field element whose stable
-    /// representation holds the value `i`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or exceeds the field's plan cap.
-    pub fn additive_subspace(size: usize) -> Result<Self, DomainError> {
-        let log_size = validate_subspace_size::<F>(size)?;
-        let basis = default_bit_basis::<F>(log_size);
-        Self::additive_subspace_with_basis(size, &basis)
-    }
-
-    /// Construct an additive subspace from an explicit ordered basis prefix.
-    ///
-    /// Point `i` of the domain is the XOR of `basis[j]` over the set bits
-    /// `j` of `i` — the order the `butterfly-fft` plan produces.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError`] when the field's characteristic is not two,
-    /// `size` is not a power of two, exceeds the field, the basis prefix is
-    /// too short or dependent, or exceeds the field's plan cap.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `butterfly-fft` rejects a basis that this crate's
-    /// independence check accepted.
-    pub fn additive_subspace_with_basis(
-        size: usize,
-        basis: &[Elem<F>],
-    ) -> Result<Self, DomainError> {
-        validate_basis::<F>(size, basis)?;
-        validate_plan_size::<F>(size)?;
-        let plan = TransformPlan::<F>::with_basis(size, basis)
-            .expect("validate_basis proved the basis independent");
-        let points = enumerate_subspace::<F>(basis, size)?;
-        Ok(Self::from_parts(points, DomainKind::Subspace { plan }))
-    }
-
-    /// Construct a default bit-basis affine coset `shift + V`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or exceeds the field's plan cap.
-    pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, DomainError> {
-        let log_size = validate_subspace_size::<F>(size)?;
-        let basis = default_bit_basis::<F>(log_size);
-        Self::affine_coset_with_basis(size, &basis, shift)
-    }
-
-    /// Construct an affine coset `shift + span(basis[..log_size(size)])`
-    /// from an explicit ordered basis prefix.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError`] when the field's characteristic is not two,
-    /// `size` is not a power of two, exceeds the field, the basis prefix is
-    /// too short or dependent, or exceeds the field's plan cap.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `butterfly-fft` rejects a basis that this crate's
-    /// independence check accepted.
-    pub fn affine_coset_with_basis(
-        size: usize,
-        basis: &[Elem<F>],
-        shift: Elem<F>,
-    ) -> Result<Self, DomainError> {
-        validate_basis::<F>(size, basis)?;
-        validate_plan_size::<F>(size)?;
-        let plan = TransformPlan::<F>::with_basis_and_shift(size, basis, shift)
-            .expect("validate_basis proved the basis independent");
-        let mut points = enumerate_subspace::<F>(basis, size)?;
-        for point in &mut points {
-            *point = fgf::FieldElem::add(shift, *point);
-        }
-        Ok(Self::from_parts(points, DomainKind::Affine { plan }))
-    }
-
-    /// The butterfly-fft plan for subspace and coset domains.
-    #[must_use]
-    pub fn transform_plan(&self) -> Option<&TransformPlan<F>> {
-        match self.kind() {
-            DomainKind::Arbitrary => None,
-            DomainKind::Subspace { plan } | DomainKind::Affine { plan } => Some(plan),
-        }
+        self.kind.backend(self.points.len())
     }
 
     /// Write the evaluations at every point into `values`.
@@ -422,25 +380,8 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         scratch: &mut DomainScratch<F>,
         values: &mut Vec<Elem<F>>,
     ) -> Result<(), EvalError> {
-        match self.kind() {
-            DomainKind::Arbitrary => {
-                evaluate_arbitrary_into(polynomial, &self.points, &mut scratch.multipoint, values)
-            }
-            DomainKind::Subspace { plan } => crate::eval::transform::evaluate_subspace_into(
-                values,
-                polynomial,
-                plan,
-                &mut scratch.transform,
-            )
-            .map_err(EvalError::Polynomial),
-            DomainKind::Affine { plan } => crate::eval::transform::evaluate_coset_into(
-                values,
-                polynomial,
-                plan,
-                &mut scratch.transform,
-            )
-            .map_err(EvalError::Polynomial),
-        }
+        self.kind
+            .evaluate_into(polynomial, &self.points, scratch, values)
     }
 
     /// Write the interpolant through this domain's points and `values` into
@@ -456,23 +397,12 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
     ) -> Result<(), EvalError> {
-        match self.kind() {
-            DomainKind::Arbitrary => self.interpolate_arbitrary(values, output),
-            DomainKind::Subspace { plan } | DomainKind::Affine { plan } => {
-                crate::eval::transform::interpolate_subspace_into(
-                    output,
-                    plan,
-                    values,
-                    &mut scratch.transform,
-                )
-                .map_err(EvalError::Polynomial)
-            }
-        }
+        self.kind
+            .interpolate_into(values, &self.points, scratch, output)
     }
 }
 
-#[cfg(not(feature = "fft"))]
-impl<F: FieldBuffer> EvaluationDomain<F> {
+impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// Construct the default bit-basis additive subspace of `size` points.
     ///
     /// Under the default basis, point `i` is the field element whose stable
@@ -481,7 +411,34 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     /// # Errors
     ///
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or the basis is invalid.
+    /// the field, or — when the `fft` feature is enabled — exceeds the
+    /// field's plan cap.
+    ///
+    /// # Examples
+    ///
+    /// A binary field admits an additive subspace:
+    ///
+    /// ```
+    /// use fgf::binary::Rijndael16;
+    /// use fgf::extension::Extension;
+    /// use fgf::FiniteField;
+    /// use poly_ring::EvaluationDomain;
+    ///
+    /// type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
+    /// let domain = EvaluationDomain::<Gf16>::additive_subspace(8).unwrap();
+    /// assert_eq!(domain.len(), 8);
+    /// ```
+    ///
+    /// A prime field does not:
+    ///
+    /// ```compile_fail
+    /// use fgf::prime::Goldilocks;
+    /// use poly_ring::EvaluationDomain;
+    ///
+    /// // A Goldilocks additive subspace must not compile: the geometry is
+    /// // characteristic-two addition, so the constructor requires BinaryField.
+    /// let _ = EvaluationDomain::<Goldilocks>::additive_subspace(8);
+    /// ```
     pub fn additive_subspace(size: usize) -> Result<Self, DomainError> {
         let log_size = validate_subspace_size::<F>(size)?;
         let basis = default_bit_basis::<F>(log_size);
@@ -491,25 +448,27 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     /// Construct an additive subspace from an explicit ordered basis prefix.
     ///
     /// Point `i` of the domain is the XOR of `basis[j]` over the set bits
-    /// `j` of `i`.
+    /// `j` of `i` — the order the `butterfly-fft` plan produces.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when the field's characteristic is not two,
-    /// `size` is not a power of two, exceeds the field, or the basis prefix
-    /// is too short or dependent.
+    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
+    /// the field, the basis prefix is too short or dependent, or — when the
+    /// `fft` feature is enabled — exceeds the field's plan cap.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `butterfly-fft` rejects a basis that this crate's
+    /// independence check accepted.
     pub fn additive_subspace_with_basis(
         size: usize,
         basis: &[Elem<F>],
     ) -> Result<Self, DomainError> {
         validate_basis::<F>(size, basis)?;
+        check_transform_cap::<F>(size)?;
         let points = enumerate_subspace::<F>(basis, size)?;
-        Ok(Self::from_parts(
-            points,
-            DomainKind::Subspace {
-                basis: basis.to_vec(),
-            },
-        ))
+        let kind = structured_kind::<F>(size, basis, Elem::<F>::ZERO, false)?;
+        Ok(Self { points, kind })
     }
 
     /// Construct a default bit-basis affine coset `shift + V`.
@@ -517,69 +476,56 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     /// # Errors
     ///
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or the basis is invalid.
+    /// the field, or — when the `fft` feature is enabled — exceeds the
+    /// field's plan cap.
     pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, DomainError> {
         let log_size = validate_subspace_size::<F>(size)?;
         let basis = default_bit_basis::<F>(log_size);
         Self::affine_coset_with_basis(size, &basis, shift)
     }
 
-    /// Construct an affine coset `shift + span(basis[..log2(size)])` from an
-    /// explicit ordered basis prefix.
+    /// Construct an affine coset `shift + span(basis[..log_size(size)])`
+    /// from an explicit ordered basis prefix.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when the field's characteristic is not two,
-    /// `size` is not a power of two, exceeds the field, or the basis prefix
-    /// is too short or dependent.
+    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
+    /// the field, the basis prefix is too short or dependent, or exceeds
+    /// the field's plan cap.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `butterfly-fft` rejects a basis that this crate's
+    /// independence check accepted.
     pub fn affine_coset_with_basis(
         size: usize,
         basis: &[Elem<F>],
         shift: Elem<F>,
     ) -> Result<Self, DomainError> {
         validate_basis::<F>(size, basis)?;
+        check_transform_cap::<F>(size)?;
         let mut points = enumerate_subspace::<F>(basis, size)?;
         for point in &mut points {
             *point = fgf::FieldElem::add(shift, *point);
         }
-        Ok(Self::from_parts(
-            points,
-            DomainKind::Affine {
-                basis: basis.to_vec(),
-            },
-        ))
+        let kind = structured_kind::<F>(size, basis, shift, true)?;
+        Ok(Self { points, kind })
     }
+}
 
-    /// Write the evaluations at every point into `values`, on the
-    /// arbitrary-point paths.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EvalError`] when a supporting buffer cannot be reserved.
-    pub fn evaluate_into(
-        &self,
-        polynomial: &Polynomial<F>,
-        scratch: &mut DomainScratch<F>,
-        values: &mut Vec<Elem<F>>,
-    ) -> Result<(), EvalError> {
-        evaluate_arbitrary_into(polynomial, &self.points, &mut scratch.multipoint, values)
-    }
-
-    /// Write the interpolant through this domain's points and `values` into
-    /// `output`, on the arbitrary-point paths.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EvalError`] for a length mismatch and when a supporting
-    /// buffer cannot be reserved.
-    pub fn interpolate_into(
-        &self,
-        values: &[Elem<F>],
-        scratch: &mut DomainScratch<F>,
-        output: &mut Polynomial<F>,
-    ) -> Result<(), EvalError> {
-        let _ = scratch;
-        self.interpolate_arbitrary(values, output)
+#[cfg(feature = "fft")]
+impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
+    /// The butterfly-fft plan for subspace and coset domains.
+    #[must_use]
+    pub fn transform_plan(&self) -> Option<&TransformPlan<F>> {
+        match &self.kind {
+            DomainKind::Arbitrary => None,
+            DomainKind::Structured(structured) => structured
+                .plan
+                .0
+                .as_any()
+                .downcast_ref::<TransformPlan<F>>(),
+        }
     }
 }
 
@@ -638,6 +584,26 @@ fn evaluate_arbitrary_into<F: FieldBuffer>(
     }
 }
 
+fn interpolate_arbitrary<F: FieldBuffer>(
+    points: &[Elem<F>],
+    values: &[Elem<F>],
+    output: &mut Polynomial<F>,
+) -> Result<(), EvalError> {
+    if values.len() != points.len() {
+        return Err(EvalError::Domain(DomainError::LengthMismatch {
+            expected: points.len(),
+            found: values.len(),
+        }));
+    }
+    if points.len() <= crate::eval::newton::NEWTON_INTERPOLATION_CROSSOVER {
+        crate::eval::newton::interpolate_newton_into(output, points, values)
+    } else {
+        let interpolant = crate::eval::multipoint::interpolate_lagrange(points, values)?;
+        output.assign_from(&interpolant);
+        Ok(())
+    }
+}
+
 /// Validate an arbitrary support: nonempty, within field capacity,
 /// pairwise distinct.
 fn validate_points<F: FieldBuffer>(points: &[Elem<F>]) -> Result<(), DomainError> {
@@ -675,32 +641,12 @@ fn validate_subspace_size<F: FieldBuffer>(size: usize) -> Result<u32, DomainErro
     Ok(size.trailing_zeros())
 }
 
-/// Reject a power-of-two size beyond the field's transform plan cap.
-///
-/// Sizes above `TransformPlan::MAX_SIZE` are rejected before plan
-/// construction, and the rejection is reported as a domain error.
-#[cfg(feature = "fft")]
-fn validate_plan_size<F: BinaryField + FieldBuffer>(size: usize) -> Result<(), DomainError> {
-    let cap = TransformPlan::<F>::MAX_SIZE;
-    if size > cap {
-        return Err(DomainError::TransformPlan { size, cap });
-    }
-    Ok(())
-}
-
 /// Validate an explicit basis prefix for a subspace of `size` points:
-/// a binary extension field, a long enough prefix, and GF(2)-independent
-/// elements.
+/// a long enough prefix and GF(2)-independent elements.
 ///
-/// The subspace geometry is additive — point `i` combines basis elements
-/// with the characteristic-two addition — so non-binary fields are rejected
-/// rather than silently enumerated into a meaningless point set.
+/// The caller's `BinaryField + FieldBuffer` bound makes the additive
+/// geometry well-formed; only the size and the basis remain to check.
 fn validate_basis<F: FieldBuffer>(size: usize, basis: &[Elem<F>]) -> Result<(), DomainError> {
-    if characteristic::<F>() != 2 {
-        return Err(DomainError::FieldNotBinary {
-            characteristic: characteristic::<F>(),
-        });
-    }
     if size == 0 || !size.is_power_of_two() {
         return Err(DomainError::NotSubspace {
             size,
@@ -743,13 +689,71 @@ fn validate_basis<F: FieldBuffer>(size: usize, basis: &[Elem<F>]) -> Result<(), 
     Ok(())
 }
 
-/// The default bit basis `β_j = element with stable value 1 << j`.
+/// Reject a power-of-two size beyond the field's transform plan cap before
+/// the constructors reserve any points.
+///
+/// The cap belongs to the `fft` build's `butterfly-fft` plan; without that
+/// feature every power-of-two size within the field is representable.
+#[cfg(feature = "fft")]
+fn check_transform_cap<F: BinaryField + FieldBuffer>(size: usize) -> Result<(), DomainError> {
+    let cap = TransformPlan::<F>::MAX_SIZE;
+    if size > cap {
+        return Err(DomainError::TransformPlan { size, cap });
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "fft"))]
+#[allow(clippy::extra_unused_type_parameters, clippy::unnecessary_wraps)]
+fn check_transform_cap<F: BinaryField + FieldBuffer>(_size: usize) -> Result<(), DomainError> {
+    Ok(())
+}
+
+/// Reject a power-of-two size beyond the field's transform plan cap, then
+/// build the structured execution state.
+#[cfg(feature = "fft")]
+fn structured_kind<F: BinaryField + FieldBuffer>(
+    size: usize,
+    basis: &[Elem<F>],
+    shift: Elem<F>,
+    affine: bool,
+) -> Result<DomainKind<F>, DomainError> {
+    let cap = TransformPlan::<F>::MAX_SIZE;
+    if size > cap {
+        return Err(DomainError::TransformPlan { size, cap });
+    }
+    let plan = if affine {
+        TransformPlan::<F>::with_basis_and_shift(size, basis, shift)
+    } else {
+        TransformPlan::<F>::with_basis(size, basis)
+    }
+    .expect("validate_basis proved the basis independent");
+    Ok(DomainKind::Structured(Structured {
+        affine,
+        plan: AssertUnwindSafe(Box::new(plan)),
+    }))
+}
+
+/// Build the transform-free execution state for a structured domain.
+///
+/// Without `fft` there is no plan: every operation runs the arbitrary-point
+/// paths over the enumerated points, so the domain is stored as
+/// `DomainKind::Arbitrary`.
+#[cfg(not(feature = "fft"))]
+#[allow(clippy::unnecessary_wraps)]
+fn structured_kind<F: BinaryField + FieldBuffer>(
+    _size: usize,
+    _basis: &[Elem<F>],
+    _shift: Elem<F>,
+    _affine: bool,
+) -> Result<DomainKind<F>, DomainError> {
+    Ok(arbitrary_kind::<F>())
+}
+
+/// The default bit basis `β_j = element with presentation index 1 << j`.
 fn default_bit_basis<F: FieldBuffer>(log_size: u32) -> Vec<Elem<F>> {
     (0..log_size)
-        .map(|bit| {
-            let bytes = (1_u128 << bit).to_le_bytes();
-            F::decode(&bytes[..F::BYTES])
-        })
+        .map(|bit| Elem::<F>::from_index(1_u128 << bit).expect("basis index below the field order"))
         .collect()
 }
 

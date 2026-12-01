@@ -115,7 +115,9 @@ fn with_planted_roots<F: FieldBuffer>(roots: &[Elem<F>]) -> Polynomial<F> {
 
 /// The frozen-order root list of a small-field polynomial, taken from the
 /// independent Chien backend.
-fn chien_list<F: FieldBuffer + fgf::HasGenerator>(polynomial: &Polynomial<F>) -> Vec<Elem<F>> {
+fn chien_list<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>(
+    polynomial: &Polynomial<F>,
+) -> Vec<Elem<F>> {
     chien_roots(polynomial)
         .expect("chien")
         .into_finite()

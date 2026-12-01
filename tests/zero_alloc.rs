@@ -678,3 +678,37 @@ fn short_dividend_descents_do_not_allocate() {
 fn m31_from(value: u64) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value as u32)
 }
+
+/// A cloned affine coset domain keeps the transform plan; the warmed clone
+/// evaluates and interpolates without a heap allocation. Without `fft`,
+/// coset interpolation runs the allocating Lagrange path by design.
+#[cfg(feature = "fft")]
+#[test]
+fn warmed_cloned_coset_paths_do_not_allocate() {
+    let locator = noise::<Gf16>(9, 0x61);
+    let coset = EvaluationDomain::<Gf16>::affine_coset(32, Elem::<Gf16>::ONE).unwrap();
+    let coset = coset.clone();
+    let mut scratch = DomainScratch::new();
+    let mut values = Vec::new();
+    let mut interpolant = Polynomial::<Gf16>::zero();
+    for _ in 0..2 {
+        coset
+            .evaluate_into(&locator, &mut scratch, &mut values)
+            .unwrap();
+        coset
+            .interpolate_into(&values, &mut scratch, &mut interpolant)
+            .unwrap();
+    }
+    assert_eq!(
+        count_allocations(|| {
+            coset
+                .evaluate_into(&locator, &mut scratch, &mut values)
+                .unwrap();
+            coset
+                .interpolate_into(&values, &mut scratch, &mut interpolant)
+                .unwrap();
+        }),
+        0,
+        "warmed cloned coset evaluation and interpolation must not allocate"
+    );
+}

@@ -58,6 +58,47 @@ pub type Goldilocks = fgf::prime::Goldilocks;
 #[allow(dead_code)]
 pub type QuadMersenne31 = fgf::extension::QuadMersenne31;
 
+/// GF(4) = GF(2)[t]/(t² + t + 1), the binary base of the component rows
+/// below.
+#[allow(dead_code)]
+pub type Gf4 = FiniteField<2, 2, Polynomial<0x7>>;
+
+/// GF(32) = GF(2)[t]/(t⁵ + t² + 1), stored one GF(2) element per
+/// component: characteristic two without a packed binary layout.
+#[allow(dead_code)]
+pub struct Gf32ComponentsSpec;
+#[allow(dead_code)]
+impl ExtensionSpec<5> for Gf32ComponentsSpec {
+    type Base = FiniteField<2, 1>;
+    type Storage = Components;
+    const NAME: &'static str = "GF(32) Components";
+    // `t⁵ + t² + 1`, constant term first.
+    const RELATION: Relation = Relation::from_coordinates(&[1, 0, 1, 0, 0]);
+}
+
+/// GF(32) over [`Gf32ComponentsSpec`]: a `Components` presentation of a
+/// characteristic-two field, which is not a packed binary row.
+#[allow(dead_code)]
+pub type Gf32Components = FiniteField<2, 5, Extension<Gf32ComponentsSpec, 5>>;
+
+/// GF(16) = GF(4)[t]/(t² + t + ω), where `ω = 2` generates GF(4), stored
+/// one GF(4) element per component.
+#[allow(dead_code)]
+pub struct Gf16ComponentsSpec;
+#[allow(dead_code)]
+impl ExtensionSpec<2> for Gf16ComponentsSpec {
+    type Base = Gf4;
+    type Storage = Components;
+    const NAME: &'static str = "GF(16) Components";
+    // `t² + t + ω`: constant coefficient `ω = 2`, then the linear one.
+    const RELATION: Relation = Relation::from_binary_words::<Gf4>(&[2, 1]);
+}
+
+/// GF(16) over [`Gf16ComponentsSpec`]: binary (its base is binary) but
+/// stored one GF(4) lane per component.
+#[allow(dead_code)]
+pub type Gf16Components = FiniteField<2, 4, Extension<Gf16ComponentsSpec, 2>>;
+
 /// The degree-2 extension of GF(7) with `t^2 − 3`: a `Components` extension
 /// of a generic prime residue, GF(49).
 #[allow(dead_code)]

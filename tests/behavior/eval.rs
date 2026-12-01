@@ -223,7 +223,7 @@ fn domain_paths_agree_across_fields() {
 }
 
 #[cfg(not(feature = "fft"))]
-fn assert_domain_paths_nofft<F: FieldBuffer>() {
+fn assert_domain_paths_nofft<F: fgf::binary::BinaryField + FieldBuffer>() {
     let mut scratch = DomainScratch::<F>::new();
     let polynomial = noise_poly::<F>(20, 0x3800);
     let points: Vec<Elem<F>> = distinct_points::<F>(24, 0x3810);
@@ -356,4 +356,16 @@ fn tree_route_agrees_above_lane_step_crossover() {
     }
     assert_tree_route::<Gf8B>();
     assert_tree_route::<Goldilocks>();
+}
+
+/// The public domain keeps the standard auto traits in every feature build,
+/// including the erased immutable transform plan under `fft`.
+#[test]
+fn evaluation_domain_keeps_auto_traits() {
+    fn assert_auto_traits<
+        T: Send + Sync + Unpin + std::panic::UnwindSafe + std::panic::RefUnwindSafe,
+    >() {
+    }
+    assert_auto_traits::<EvaluationDomain<Gf16>>();
+    assert_auto_traits::<EvaluationDomain<Goldilocks>>();
 }

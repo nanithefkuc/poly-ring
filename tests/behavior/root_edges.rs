@@ -2,12 +2,11 @@
 //! linearized solver's field and shape contracts.
 //!
 //! The agreement suites scan and split typical locators; every test here
-//! takes a branch they never reach — unsupported fields, non-linearized
-//! shapes, inconsistent affine systems, empty root sets, and scratch reuse
-//! — each against exact root sets or error payloads.
+//! takes a branch they never reach — non-linearized shapes, inconsistent
+//! affine systems, empty root sets, and scratch reuse — each against exact
+//! root sets or error payloads.
 
-use crate::fields::{Gf8B, Gf16, Mersenne31};
-use fgf::FieldBuffer;
+use crate::fields::{Gf8B, Gf16};
 use fgf::{Elem, Field, FieldElem};
 use poly_ring::{BaseFieldRoots, BinaryRootScratch, ChienScratch, Polynomial, RootError};
 
@@ -16,48 +15,6 @@ use oracles::{naive_evaluate, noise_poly};
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
-}
-
-fn m31(value: u32) -> Elem<Mersenne31> {
-    Elem::<Mersenne31>::from_raw(value)
-}
-
-/// Prime fields remain outside the binary Chien and scratch-backed
-/// equal-degree paths, which report the field order and element width.
-#[test]
-fn prime_fields_are_unsupported_for_binary_scans() {
-    let polynomial = noise_poly::<Mersenne31>(5, 0xD401);
-    let mut scratch = ChienScratch::<Mersenne31>::new();
-    let mut roots = Vec::new();
-    assert_eq!(
-        poly_ring::chien_roots_into(&mut roots, &polynomial, &mut scratch).map(|_| ()),
-        Err(RootError::UnsupportedField {
-            field_order: Mersenne31::ORDER,
-            element_bytes: Mersenne31::BYTES,
-        })
-    );
-    assert_eq!(
-        poly_ring::chien_roots(&polynomial).map(|_| ()),
-        Err(RootError::UnsupportedField {
-            field_order: Mersenne31::ORDER,
-            element_bytes: Mersenne31::BYTES,
-        })
-    );
-    let mut field_scratch = BinaryRootScratch::<Mersenne31>::new();
-    assert_eq!(
-        poly_ring::binary_field_roots_into(&mut roots, &polynomial, &mut field_scratch).map(|_| ()),
-        Err(RootError::UnsupportedField {
-            field_order: Mersenne31::ORDER,
-            element_bytes: Mersenne31::BYTES,
-        })
-    );
-    assert_eq!(
-        poly_ring::linearized_roots(&polynomial, m31(1)).map(|_| ()),
-        Err(RootError::UnsupportedField {
-            field_order: Mersenne31::ORDER,
-            element_bytes: Mersenne31::BYTES,
-        })
-    );
 }
 
 /// The zero polynomial has every field element as a root; a nonzero

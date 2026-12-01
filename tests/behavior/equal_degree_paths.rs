@@ -2,8 +2,8 @@
 //! its boundary and abnormal-factor checks, recycles the factor stack and
 //! pool, and verifies that every returned root vanishes in the input.
 
-use crate::fields::{Gf8B, Gf16};
-use fgf::Elem;
+use crate::fields::{Gf8B, Gf16, Gf32Components};
+use fgf::{Elem, FieldElem};
 use poly_ring::{BinaryRootScratch, Polynomial, base_field_roots, binary_field_roots_into};
 
 use crate::oracles;
@@ -202,4 +202,34 @@ fn nonzero_constant_polynomial_has_no_roots() {
     let mut roots = Vec::new();
     assert!(!binary_field_roots_into(&mut roots, &poly, &mut scratch).expect("into"));
     assert!(roots.is_empty());
+}
+
+/// A characteristic-two `Components` presentation that is not a packed
+/// binary row still reaches the scratch extraction: the planted roots and
+/// an exhaustive field scan agree.
+#[test]
+fn components_presentation_extracts_planted_roots() {
+    let planted: Vec<Elem<Gf32Components>> = [1, 5, 17, 30]
+        .into_iter()
+        .map(|index| {
+            Elem::<Gf32Components>::from_index(index).expect("index below the field order")
+        })
+        .collect();
+    let mut polynomial = Polynomial::<Gf32Components>::one().expect("one");
+    for root in &planted {
+        polynomial = polynomial.multiply_x_plus(root.neg()).expect("X + root");
+    }
+
+    let mut scratch = BinaryRootScratch::<Gf32Components>::new();
+    let mut roots = Vec::new();
+    assert!(!binary_field_roots_into(&mut roots, &polynomial, &mut scratch).expect("into"));
+
+    let brute_force: Vec<Elem<Gf32Components>> = (0..32)
+        .map(|index| {
+            Elem::<Gf32Components>::from_index(index).expect("index below the field order")
+        })
+        .filter(|point| polynomial.evaluate(*point).is_zero())
+        .collect();
+    assert_eq!(roots, brute_force);
+    assert_eq!(roots.len(), planted.len());
 }

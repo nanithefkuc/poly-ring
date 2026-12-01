@@ -635,7 +635,10 @@ fn base_field_roots_gf16_wrapper_shapes() {
 /// wrapper agrees.
 #[test]
 fn base_field_roots_new_fields_split_deep_products() {
-    fn deep_split<F: FieldBuffer + fgf::HasGenerator>(exponents: &[u64], changed_exponent: u64) {
+    fn deep_split<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>(
+        exponents: &[u64],
+        changed_exponent: u64,
+    ) {
         let elements: Vec<Elem<F>> = exponents.iter().map(|&e| element::<F>(e)).collect();
         let mut polynomial = poly::<F>(&[one::<F>()]);
         for root in &elements {

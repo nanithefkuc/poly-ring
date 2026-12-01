@@ -19,11 +19,8 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use fgf::FieldBuffer;
-use fgf::{Elem, FieldElem};
-
-#[cfg(feature = "fft")]
 use fgf::binary::BinaryField;
+use fgf::{Elem, FieldBuffer, FieldElem};
 
 #[cfg(feature = "fft")]
 use crate::error::ProductError;
@@ -35,7 +32,7 @@ use crate::poly::binomial_odd;
 #[cfg(feature = "fft")]
 use crate::poly::substitute_y_affine_rows_truncated_into;
 
-use super::equal_degree::{BinaryRootScratch, binary_field_roots_into, validate_binary_field};
+use super::equal_degree::{BinaryRootScratch, binary_field_roots_into};
 
 /// Caller-provided limits for Roth–Ruckenstein prefix lifting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,9 +167,8 @@ impl<F: FieldBuffer> Frame<F> {
 /// # Errors
 ///
 /// Returns [`RootError`] when supporting arithmetic fails, the rows are
-/// empty, a caller-provided limit is reached, or the field is not a binary
-/// extension field ([`RootError::UnsupportedField`]).
-pub fn roth_ruckenstein_roots<F: FieldBuffer>(
+/// empty, or a caller-provided limit is reached.
+pub fn roth_ruckenstein_roots<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: RothRuckensteinLimits,
@@ -192,8 +188,7 @@ pub fn roth_ruckenstein_roots<F: FieldBuffer>(
 /// # Errors
 ///
 /// Returns [`RootError`] when supporting arithmetic fails, the rows are
-/// empty, a caller-provided limit is reached, or the field is not a binary
-/// extension field ([`RootError::UnsupportedField`]).
+/// empty, or a caller-provided limit is reached.
 ///
 /// # Panics
 ///
@@ -202,14 +197,13 @@ pub fn roth_ruckenstein_roots<F: FieldBuffer>(
 // A faithful lift of gs-engine's iterative prefix lifting; the explicit
 // frame loop reads as one traversal.
 #[allow(clippy::too_many_lines)]
-pub fn roth_ruckenstein_roots_into<F: FieldBuffer>(
+pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: RothRuckensteinLimits,
     scratch: &mut RothRuckensteinScratch<F>,
 ) -> Result<(), RootError> {
-    validate_binary_field::<F>()?;
     scratch.recycle_frames();
     while let Some(mut candidate) = output.pop() {
         candidate.set_zero();
@@ -379,7 +373,7 @@ pub fn roth_ruckenstein_roots_into<F: FieldBuffer>(
     Ok(())
 }
 
-fn fill_frame_roots<F: FieldBuffer>(
+fn fill_frame_roots<F: BinaryField + FieldBuffer>(
     transformed: &[Polynomial<F>],
     coeffs: &mut Vec<Elem<F>>,
     constant_y: &mut Polynomial<F>,

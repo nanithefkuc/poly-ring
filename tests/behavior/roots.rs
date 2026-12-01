@@ -30,7 +30,7 @@ fn with_roots<F: FieldBuffer + fgf::HasGenerator>(seed: u64, root_count: usize) 
         .expect("constant filler")
 }
 
-fn assert_backend_agreement<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_backend_agreement<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>() {
     for (seed, count) in [(0x11, 1), (0x22, 2), (0x33, 3), (0x44, 5), (0x55, 8)] {
         let polynomial = with_roots::<F>(seed, count);
         let chien = chien_roots(&polynomial).expect("chien");
@@ -109,7 +109,7 @@ fn chien_matches_naive_full_scan() {
     }
 }
 
-fn assert_linearized_agreement<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_linearized_agreement<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>() {
     // L(X) = a·X + b·X² over the field: roots form a GF(2)-affine space and
     // must match both the Chien scan and independent Horner checks.
     let a = noise::<F>(1, 0xB001)[0];

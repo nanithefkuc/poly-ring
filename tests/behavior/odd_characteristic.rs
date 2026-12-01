@@ -2,20 +2,16 @@
 //!
 //! Every generic operation here also exists for binary fields, where
 //! addition and subtraction coincide. These instantiations pin the
-//! sign-carrying paths — Newton denominators, root signs, Hasse factors,
-//! and the binary-only constructors' rejections — that characteristic two
-//! cannot distinguish.
+//! sign-carrying paths — Newton denominators, root signs, and Hasse
+//! factors — that characteristic two cannot distinguish.
 
 use crate::fields::{Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31, characteristic};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    BaseFieldRoots, DerivativePlan, NewtonBasis, Polynomial, PolynomialField, RootError,
-    RothRuckensteinLimits, base_field_roots, binomial, interpolate_lagrange, interpolate_newton,
-    roth_ruckenstein_roots,
+    BaseFieldRoots, DerivativePlan, DomainScratch, EvaluationDomain, NewtonBasis, Polynomial,
+    PolynomialField, base_field_roots, binomial, interpolate_lagrange, interpolate_newton,
 };
-#[cfg(not(feature = "fft"))]
-use poly_ring::{DomainError, EvaluationDomain};
 
 use crate::oracles;
 
@@ -147,46 +143,6 @@ fn hasse_derivatives_match_binomials_over_goldilocks() {
     assert_hasse_matches_binomials::<Goldilocks>(gld(123_456), 0x0DD_0004);
 }
 
-/// Additive subspace and coset geometry is characteristic-two addition, so
-/// non-binary fields are rejected at construction instead of being silently
-/// enumerated into a meaningless point set. Under `fft` the
-/// `TransformPlan` bound rejects the same fields at compile time.
-#[cfg(not(feature = "fft"))]
-#[test]
-fn subspace_domains_reject_nonbinary_fields() {
-    assert_eq!(
-        EvaluationDomain::<Mersenne31>::additive_subspace(8).map(|_| ()),
-        Err(DomainError::FieldNotBinary {
-            characteristic: M31_P as u64,
-        })
-    );
-    assert_eq!(
-        EvaluationDomain::<Mersenne31>::affine_coset(8, m31(5)).map(|_| ()),
-        Err(DomainError::FieldNotBinary {
-            characteristic: M31_P as u64,
-        })
-    );
-}
-
-/// Roth–Ruckenstein lifting runs over binary extension fields only; a
-/// non-binary field is rejected instead of silently miscomputing through
-/// the parity-masked `Y` substitution.
-#[test]
-fn root_lifting_rejects_nonbinary_fields() {
-    let rows = [
-        Polynomial::<Mersenne31>::from_coefficients(&[m31(1)]).expect("constant row"),
-        Polynomial::<Mersenne31>::from_coefficients(&[m31(2_147_483_646), m31(1)])
-            .expect("linear row"),
-    ];
-    assert_eq!(
-        roth_ruckenstein_roots(&rows, 4, RothRuckensteinLimits::new(64, 16)).map(|_| ()),
-        Err(RootError::UnsupportedField {
-            field_order: M31_P,
-            element_bytes: Mersenne31::BYTES,
-        })
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Equal-degree splitting termination regressions.
 // ---------------------------------------------------------------------------
@@ -244,4 +200,52 @@ fn t_line_pair_splits_over_quad_goldilocks() {
     let first = Elem::<QuadGoldilocks>::from_index(a * p).expect("index below the order");
     let second = Elem::<QuadGoldilocks>::from_index((a - 1) * p).expect("index below the order");
     assert_two_linear_roots_recover(first, second);
+}
+
+/// An arbitrary-point prime-field domain evaluates through the scalar path
+/// with Horner agreement and interpolates back to the input polynomial.
+fn assert_prime_domain_round_trip<F: PolynomialField>(points: &[Elem<F>], seed: u64) {
+    let polynomial = oracles::noise_poly::<F>(points.len() - 1, seed);
+    let domain = EvaluationDomain::<F>::arbitrary(points.to_vec()).expect("domain");
+    let mut scratch = DomainScratch::<F>::new();
+    let values = domain
+        .evaluate(&polynomial, &mut scratch)
+        .expect("evaluate");
+    for (point, value) in points.iter().zip(&values) {
+        assert_eq!(*value, polynomial.evaluate(*point));
+    }
+    let interpolant = domain
+        .interpolate(&values, &mut scratch)
+        .expect("interpolate");
+    assert_eq!(interpolant, polynomial);
+}
+
+#[test]
+fn arbitrary_domain_agrees_with_horner_over_mersenne31() {
+    let points = [
+        m31(0),
+        m31(1),
+        m31(5),
+        m31(5).neg(),
+        m31(123),
+        m31(1 << 20),
+        m31(77),
+        m31(3),
+    ];
+    assert_prime_domain_round_trip::<Mersenne31>(&points, 0x0DD_0003);
+}
+
+#[test]
+fn arbitrary_domain_agrees_with_horner_over_goldilocks() {
+    let points = [
+        gld(0),
+        gld(1),
+        gld(5),
+        gld(5).neg(),
+        gld(123),
+        gld(1 << 40),
+        gld(77),
+        gld(3),
+    ];
+    assert_prime_domain_round_trip::<Goldilocks>(&points, 0x0DD_0004);
 }
