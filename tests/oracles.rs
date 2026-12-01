@@ -269,3 +269,52 @@ pub fn naive_series_inverse<F: FieldBuffer>(polynomial: &Polynomial<F>, t: usize
     }
     Polynomial::from_coefficients(&coefficients).expect("naive series inverse")
 }
+
+/// Naive Hasse jets by the Horner recurrence on a shifted basis.
+///
+/// Writes `D^[j] f(point)` for `j < multiplicity` with one scalar
+/// multiply-add per slot and no binomial table, so it is structurally
+/// unrelated to the prepared translation.
+pub fn naive_hasse_jet<F: FieldBuffer>(
+    coefficients: &[Elem<F>],
+    point: Elem<F>,
+    multiplicity: usize,
+) -> Vec<Elem<F>> {
+    let mut jet = vec![Elem::<F>::ZERO; multiplicity];
+    if multiplicity == 0 {
+        return jet;
+    }
+    for &coefficient in coefficients.iter().rev() {
+        for order in (1..multiplicity).rev() {
+            jet[order] = point.mul(jet[order]).add(jet[order - 1]);
+        }
+        jet[0] = point.mul(jet[0]).add(coefficient);
+    }
+    jet
+}
+
+/// Naive order-`order` Hasse derivative by an integer Pascal triangle.
+///
+/// Builds `C(n, order)` row by row over the field before multiplying the
+/// coefficients, so Lucas' theorem and the production binomial path are not
+/// consulted.
+pub fn naive_hasse_derivative<F: FieldBuffer>(
+    coefficients: &[Elem<F>],
+    order: usize,
+) -> Vec<Elem<F>> {
+    if coefficients.len() <= order {
+        return Vec::new();
+    }
+    let max = coefficients.len() - 1;
+    let mut pascal = vec![vec![Elem::<F>::ZERO; max + 1]; max + 1];
+    pascal[0][0] = Elem::<F>::ONE;
+    for n in 1..=max {
+        pascal[n][0] = Elem::<F>::ONE;
+        for k in 1..=n {
+            pascal[n][k] = pascal[n - 1][k - 1].add(pascal[n - 1][k]);
+        }
+    }
+    (order..=max)
+        .map(|n| coefficients[n].mul(pascal[n][order]))
+        .collect()
+}

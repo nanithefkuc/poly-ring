@@ -8,11 +8,11 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fgf::{Elem, FieldElem};
-use fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
+use fields::{Gf8B, Gf12, Gf16, Goldilocks, Mersenne31};
 use poly_ring::{
-    BinaryRootScratch, ChienScratch, DomainScratch, EvaluationDomain, MultiplicityPlan,
-    MultipointScratch, Polynomial, RemainderTree, RothRuckensteinLimits, RothRuckensteinScratch,
-    truncated_eea,
+    BinaryRootScratch, ChienScratch, ConvolutionScratch, DomainScratch, EvaluationDomain,
+    MultiplicityPlan, MultipointScratch, Polynomial, RemainderTree, RothRuckensteinLimits,
+    RothRuckensteinScratch, multiply_rows_into, truncated_eea,
 };
 
 struct CountingAllocator;
@@ -710,5 +710,50 @@ fn warmed_cloned_coset_paths_do_not_allocate() {
         }),
         0,
         "warmed cloned coset evaluation and interpolation must not allocate"
+    );
+}
+
+/// A newly admitted flat binary field with padded lanes: the prepared product
+/// engine's steady state allocates nothing after one warm-up.
+#[test]
+fn newly_admitted_field_prepared_product_is_steady_state_zero_alloc() {
+    let left = noise::<Gf12>(48, 0x61);
+    let right = noise::<Gf12>(40, 0x62);
+    let left_count = left.coefficient_count();
+    let right_count = right.coefficient_count();
+    let full = left_count + right_count - 1;
+    let mut scratch =
+        ConvolutionScratch::<Gf12>::new(left_count, right_count, 1).expect("prepared scratch");
+    let left_rows = left.as_packed();
+    let right_rows = right.as_packed();
+    let mut output = vec![0_u8; full * Gf12::BYTES];
+    multiply_rows_into(
+        &mut output,
+        left_rows,
+        left_count,
+        right_rows,
+        right_count,
+        1,
+        full,
+        &mut scratch,
+    )
+    .expect("warm-up product");
+
+    assert_eq!(
+        count_allocations(|| {
+            multiply_rows_into(
+                &mut output,
+                left_rows,
+                left_count,
+                right_rows,
+                right_count,
+                1,
+                full,
+                &mut scratch,
+            )
+            .expect("steady-state product");
+        }),
+        0,
+        "a prepared product on a newly admitted field must not allocate"
     );
 }

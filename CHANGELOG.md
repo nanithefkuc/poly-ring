@@ -102,6 +102,16 @@ All notable changes to this project are documented in this file.
 - Without `fft`, subspace and coset domains accepted non-binary fields; the
   constructors now require `BinaryField` in every build.
 
+### Added
+
+- Every `fgf::FieldBuffer` presentation is a `PolynomialField`: the prepared
+  product engine, `HermitePlan`, `MultiplicityPlan`, `JetPlan`, and
+  `DerivativePlan` accept flat binary fields of any degree, `Normal` and
+  `Cantor` bases, generic prime residues, and `Components` extensions. These
+  presentations use the schoolbook and Karatsuba products; the additive FFT,
+  NTT, and embedded Mersenne31 routes stay exact-type fast paths for the
+  measured presentations.
+
 ## [1.0.0] - 2026-09-26
 
 ### Added

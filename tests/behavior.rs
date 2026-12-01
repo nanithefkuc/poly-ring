@@ -5,6 +5,8 @@ mod fields;
 mod formatting;
 mod oracles;
 
+#[path = "behavior/admitted_fields.rs"]
+mod admitted_fields;
 #[path = "behavior/affine_roots.rs"]
 mod affine_roots;
 #[path = "behavior/alekhnovich_edges.rs"]

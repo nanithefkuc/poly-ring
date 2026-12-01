@@ -100,8 +100,9 @@ assert!(step.remainder.degree().is_none_or(|d| d < 4));
 ## Supported fields
 
 Ring operations use `fgf` field types implementing `FieldBuffer`. The sealed
-prepared product engine supports the packed byte-lane fields below;
-bit-packed GF(2) is outside that engine's scope.
+prepared product engine accepts every packed byte-lane presentation; the
+table lists the measured transform fast paths. Bit-packed GF(2) is outside
+that engine's scope.
 
 | Field | `fgf` type | Available prepared transform with `fft` |
 | --- | --- | --- |
@@ -114,6 +115,11 @@ bit-packed GF(2) is outside that engine's scope.
 | GF((2^31 − 1)²) | `extension::QuadMersenne31` | number-theoretic transform |
 | GF(2^31 − 1) | `prime::Mersenne31` | embedded into `QuadMersenne31` |
 | GF(2^8), polynomial `0x11D` | `FiniteField<2, 8, Polynomial<{ RS }>>` | schoolbook/Karatsuba only |
+
+Every other `FieldBuffer` presentation — flat binary fields of any degree,
+`Normal` and `Cantor` bases, generic prime residues, and `Components`
+extensions — is a `PolynomialField` with schoolbook and Karatsuba products
+and no transform route.
 
 Availability does not imply automatic selection. Goldilocks and
 QuadMersenne31 automatic products use the NTT once the shorter operand
