@@ -125,9 +125,13 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// The returned factors are monic and sorted by their canonical packed
     /// coefficient representation. The algorithm uses absolute traces in
     /// characteristic two and quadratic characters in odd characteristic.
-    /// Candidate polynomials are enumerated deterministically until a proper
-    /// divisor is found. The enumeration always terminates, but its worst-case
-    /// cost is not polynomially bounded.
+    /// Odd characteristics draw pseudo-random Cantor–Zassenhaus candidates
+    /// from a fixed-seed LCG, each separating a given factor pair with
+    /// probability about one half, and fall back to an exhaustive
+    /// deterministic sweep after 64 failed draws; characteristic two sweeps
+    /// a bounded coordinate-basis set that always contains a separator.
+    /// Every split terminates after at most 64 pseudo-random draws plus one
+    /// exhaustive sweep.
     ///
     /// # Errors
     ///
@@ -337,40 +341,177 @@ fn ensure_square_free<F: FieldBuffer>(
     }
 }
 
+/// Pseudo-random Cantor–Zassenhaus draws before the exhaustive sweep.
+const PSEUDORANDOM_DRAWS: usize = 64;
+
+/// A split of one equal-degree factor: the proper divisor and its exact
+/// cofactor.
+type Split<F> = (Polynomial<F>, Polynomial<F>);
+
 fn split_equal_degree<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
-) -> Result<(Polynomial<F>, Polynomial<F>), FactorizationError> {
+) -> Result<Split<F>, FactorizationError> {
+    if characteristic::<F>() == 2 {
+        split_binary_equal_degree(factor, irreducible_degree)
+    } else {
+        split_odd_equal_degree(factor, irreducible_degree)
+    }
+}
+
+/// Try one candidate against `factor`: a direct common divisor first, then
+/// the characteristic's splitting trace or character. Returns `None` when
+/// the candidate separates nothing.
+fn split_with_candidate<F: FieldBuffer>(
+    factor: &Polynomial<F>,
+    candidate: &Polynomial<F>,
+    irreducible_degree: usize,
+) -> Result<Option<Split<F>>, FactorizationError> {
     let factor_degree = factor.degree().ok_or(FactorizationError::Invariant {
         reason: "equal-degree splitting received zero",
     })?;
-    let mut digits = try_zeroed::<u128>("factorization candidate digits", factor_degree)?;
+    let direct = factor.gcd(candidate)?;
+    if is_proper_factor(&direct, factor_degree) {
+        let quotient = factor.divide_exact(&direct)?;
+        return Ok(Some((direct, quotient)));
+    }
 
-    loop {
-        for candidate_degree in 1..factor_degree {
-            let candidate = candidate_polynomial::<F>(&digits, candidate_degree)?;
-            let direct = factor.gcd(&candidate)?;
-            if is_proper_factor(&direct, factor_degree) {
-                let quotient = factor.divide_exact(&direct)?;
-                return Ok((direct, quotient));
+    let separator = if characteristic::<F>() == 2 {
+        absolute_trace(candidate, factor, irreducible_degree)?
+    } else {
+        quadratic_character(candidate, factor, irreducible_degree)?.sub(&Polynomial::one()?)?
+    };
+    let divisor = factor.gcd(&separator)?;
+    if is_proper_factor(&divisor, factor_degree) {
+        let quotient = factor.divide_exact(&divisor)?;
+        return Ok(Some((divisor, quotient)));
+    }
+    Ok(None)
+}
+
+/// Split over a binary field by sweeping the bounded trace-basis set.
+///
+/// The candidates are `from_index(1 << i) · X^k` for `i < F::DEGREE` and
+/// `k < factor degree`. The coordinate unit vectors span the coefficient
+/// field over GF(2), so these monomials span the whole quotient algebra
+/// `F[X]/(factor)`. For two distinct irreducible components the difference
+/// of their absolute-trace functionals is a nonzero linear functional, and
+/// a spanning set cannot lie inside its kernel, so some candidate
+/// separates that pair: the sweep splits within `F::DEGREE · degree`
+/// candidates and never needs a fallback.
+fn split_binary_equal_degree<F: FieldBuffer>(
+    factor: &Polynomial<F>,
+    irreducible_degree: usize,
+) -> Result<Split<F>, FactorizationError> {
+    let factor_degree = factor.degree().ok_or(FactorizationError::Invariant {
+        reason: "equal-degree splitting received zero",
+    })?;
+    let extension_degree =
+        usize::try_from(F::DEGREE).map_err(|_| ConfigError::GeometryOverflow {
+            context: "field extension degree",
+        })?;
+    for monomial_degree in 0..factor_degree {
+        for unit in 0..extension_degree {
+            let candidate = basis_monomial::<F>(unit, monomial_degree)?;
+            if let Some(split) = split_with_candidate(factor, &candidate, irreducible_degree)? {
+                return Ok(split);
             }
+        }
+    }
+    Err(FactorizationError::Invariant {
+        reason: "the trace basis exhausted without an equal-degree separator",
+    })
+}
 
-            let separator = if characteristic::<F>() == 2 {
-                absolute_trace(&candidate, factor, irreducible_degree)?
-            } else {
-                quadratic_character(&candidate, factor, irreducible_degree)?
-                    .sub(&Polynomial::one()?)?
-            };
-            let divisor = factor.gcd(&separator)?;
-            if is_proper_factor(&divisor, factor_degree) {
-                let quotient = factor.divide_exact(&divisor)?;
-                return Ok((divisor, quotient));
+/// The monomial `from_index(1 << unit) · X^degree`.
+fn basis_monomial<F: FieldBuffer>(
+    unit: usize,
+    monomial_degree: usize,
+) -> Result<Polynomial<F>, FactorizationError> {
+    let mut coefficients = try_zeroed::<Elem<F>>("factorization candidate", monomial_degree + 1)?;
+    coefficients[monomial_degree] =
+        Elem::<F>::from_index(1_u128 << unit).expect("a unit index below the field order");
+    Ok(Polynomial::from_coefficients(&coefficients)?)
+}
+
+/// Split over an odd-characteristic field by Cantor–Zassenhaus draws.
+///
+/// Each draw is a pseudo-random polynomial of degree below the factor
+/// degree, its coefficients read from a fixed-seed LCG over the whole
+/// element index range. Independent draws over the full field separate any
+/// given factor pair with probability about one half, so 64 draws fail
+/// with probability around two to the minus 64. The exhaustive
+/// digit-reversed sweep then runs as a deterministic fallback: it contains
+/// every monic candidate of degree at most the irreducible degree, hence
+/// each irreducible factor itself, so it always splits.
+fn split_odd_equal_degree<F: FieldBuffer>(
+    factor: &Polynomial<F>,
+    irreducible_degree: usize,
+) -> Result<Split<F>, FactorizationError> {
+    let factor_degree = factor.degree().ok_or(FactorizationError::Invariant {
+        reason: "equal-degree splitting received zero",
+    })?;
+    let mut stream = CandidateStream::new();
+    for _ in 0..PSEUDORANDOM_DRAWS {
+        let candidate = stream_candidate::<F>(&mut stream, factor_degree)?;
+        if let Some(split) = split_with_candidate(factor, &candidate, irreducible_degree)? {
+            return Ok(split);
+        }
+    }
+
+    let mut digits = try_zeroed::<u128>("factorization candidate digits", factor_degree)?;
+    loop {
+        for candidate_degree in 1..=factor_degree {
+            let candidate = candidate_polynomial::<F>(&digits, candidate_degree)?;
+            if let Some(split) = split_with_candidate(factor, &candidate, irreducible_degree)? {
+                return Ok(split);
             }
         }
         assert!(
             increment_digits(&mut digits, F::ORDER),
             "the complete candidate set contains an equal-degree separator"
         );
+    }
+}
+
+/// The next pseudo-random candidate: `coefficient_count` coefficients read
+/// from the stream, so the degree stays below the factor degree.
+fn stream_candidate<F: FieldBuffer>(
+    stream: &mut CandidateStream,
+    coefficient_count: usize,
+) -> Result<Polynomial<F>, FactorizationError> {
+    let mut coefficients = try_zeroed::<Elem<F>>("factorization candidate", coefficient_count)?;
+    for coefficient in &mut coefficients {
+        *coefficient = stream.element::<F>();
+    }
+    Ok(Polynomial::from_coefficients(&coefficients)?)
+}
+
+/// Fixed-seed pseudo-random candidate stream for Cantor–Zassenhaus splits.
+///
+/// A 128-bit LCG in the shape of `fgf`'s `noise` generator: the same
+/// multiplier and increment, widened to the element index range so every
+/// draw ranges over the whole field. A candidate stream confined to any
+/// Frobenius-stable substructure — a base-field line, base-field
+/// coefficients — cannot separate conjugate-twisted factor pairs; draws
+/// over the full index range are not so confined.
+struct CandidateStream(u128);
+
+impl CandidateStream {
+    const SEED: u128 = 1;
+    const MULTIPLIER: u128 = 6_364_136_223_846_793_005;
+    const INCREMENT: u128 = 1_442_695_040_888_963_407;
+
+    fn new() -> Self {
+        Self(Self::SEED)
+    }
+
+    fn element<F: FieldBuffer>(&mut self) -> Elem<F> {
+        self.0 = self
+            .0
+            .wrapping_mul(Self::MULTIPLIER)
+            .wrapping_add(Self::INCREMENT);
+        Elem::<F>::from_index(self.0 % F::ORDER).expect("a residue below the field order")
     }
 }
 
@@ -386,18 +527,19 @@ fn candidate_polynomial<F: FieldBuffer>(
     Ok(Polynomial::from_coefficients(&coefficients)?)
 }
 
-/// The candidate element named by a digit below the field order.
+/// The candidate element named by a digit below the field order in the
+/// exhaustive fallback sweep.
 ///
 /// The digit is read as the little-endian base-characteristic numeral it
 /// names and re-read with its digits reversed before
 /// [`FieldElem::from_index`]. Plain index order would spend the entire
-/// prime-subfield prefix of the sweep inside the base field, and a
+/// prime-subfield prefix of the fallback inside the base field, and a
 /// base-field-rational input splits into Frobenius-conjugate factor pairs
-/// that no base-field candidate separates: equal-degree splitting would
-/// stall for base-field-order many rounds. The reversal is a bijection of
-/// the index range, so the candidate set is unchanged and the sweep
-/// reaches outside the base field immediately. Candidate enumeration never
-/// reads a field generator and works over every presentation.
+/// that no base-field candidate separates: the fallback would stall for
+/// base-field-order many rounds. The reversal is a bijection of the index
+/// range, so the candidate set is unchanged and the fallback reaches
+/// outside the base field immediately. Candidate enumeration never reads a
+/// field generator and works over every presentation.
 fn digit_element<F: FieldBuffer>(digit: u128) -> Elem<F> {
     let characteristic = u128::from(characteristic::<F>());
     let degree = <F as Field>::DEGREE;

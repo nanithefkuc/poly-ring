@@ -11,18 +11,19 @@ use fgf::{Elem, FieldElem};
 use poly_ring::Polynomial;
 
 /// Fixed-seed LCG coefficients in `fgf`'s `noise` shape.
+///
+/// The 64-bit LCG constants drive a 128-bit state and every element is
+/// drawn as `from_index(state % F::ORDER)`, so each coordinate lane
+/// participates: copying 8 LCG bytes into wider lanes left the upper
+/// coordinates of extension elements permanently zero.
 pub fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
-    let mut state = seed;
+    let mut state = u128::from(seed);
     (0..len)
         .map(|_| {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1_442_695_040_888_963_407);
-            let bytes = state.to_le_bytes();
-            let mut lane = vec![0_u8; F::BYTES];
-            let copied = bytes.len().min(F::BYTES);
-            lane[..copied].copy_from_slice(&bytes[..copied]);
-            F::decode(&lane)
+            Elem::<F>::from_index(state % F::ORDER).expect("a residue below the field order")
         })
         .collect()
 }

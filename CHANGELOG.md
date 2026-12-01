@@ -13,28 +13,29 @@ All notable changes to this project are documented in this file.
   elements as `Elem<F>`. See poly-ring
   [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
 - **Breaking:** `Polynomial::factor`,
-  `Polynomial::equal_degree_factorization`, `chien_roots`,
-  `chien_roots_into`, `base_field_roots`, `binary_field_roots_into`,
-  `linearized_roots`, `roth_ruckenstein_roots`,
-  `roth_ruckenstein_roots_into`, `alekhnovich_roots`, and
-  `alekhnovich_roots_into` took `F: fgf::HasGenerator` during the migration
-  because they read the field's multiplicative generator. Generator-free
-  enumeration lands in the same release: candidate enumeration, trace
-  splitting, and the linearized coordinate basis now use
-  `FieldElem::from_index` / `FieldElem::to_index`, so `factor`,
-  `equal_degree_factorization`, `base_field_roots`,
+  `Polynomial::equal_degree_factorization`, `base_field_roots`,
   `binary_field_roots_into`, `linearized_roots`, `roth_ruckenstein_roots`,
   `roth_ruckenstein_roots_into`, `alekhnovich_roots`, and
-  `alekhnovich_roots_into` require only `F: fgf::FieldBuffer` (plus
-  `BinaryField` where it already applied). Only `chien_roots` and
-  `chien_roots_into` still require `F: fgf::HasGenerator`, because the
-  Chien scan walks the field by generator steps; the NTT product route
-  keeps the bound as well. Fixtures over flat binary, `Normal`, `Cantor`,
-  generic-prime-extension, and `Components` presentations prove the root
-  order is unchanged where a generator existed: the ordering key is the
-  presentation index (`FieldElem::to_index`), which sorts identically to
-  the retired little-endian packed key on every field 1.0.0 served.
-  `PolynomialField` does not require `HasGenerator`.
+  `alekhnovich_roots_into` take only `F: fgf::FieldBuffer` (plus
+  `BinaryField` where they already applied). In 1.0.0 these functions
+  required `F: fgf::HasGenerator` because candidate enumeration, trace
+  splitting, and the linearized coordinate basis read the field's
+  multiplicative generator; they now name elements through
+  `FieldElem::from_index` and `FieldElem::to_index` and never read a
+  generator. `chien_roots` and `chien_roots_into` gain
+  `F: fgf::HasGenerator`, because the Chien scan walks the field by
+  generator steps; the NTT product route keeps the bound as well.
+  `PolynomialField` does not require `HasGenerator`. Migration: for the
+  first group, drop generator-driven code that fed these calls; for
+  `chien_roots` and `chien_roots_into`, supply a field presentation that
+  exposes a checked generator.
+- **Breaking:** `internals::element_key` is removed. The root and factor
+  ordering key is the presentation index (`FieldElem::to_index`), which
+  sorts identically to the retired little-endian packed key on every field
+  1.0.0 served, so root and factor order is unchanged for 1.0.0 callers on
+  those fields. Migration: replace `element_key(element)` with
+  `FieldElem::to_index(element)`; code that read the raw packed
+  little-endian bytes uses `Elem::to_raw` instead.
 - **Breaking:** `ProductError::Plan` and `DomainError::TransformPlan` carry
   the rejected size and the field's plan cap (`{ size, cap }`).
   `DomainError` no longer implements `From<PlanError>`, and `ProductError`

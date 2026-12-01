@@ -97,6 +97,33 @@ impl ExtensionSpec<2> for QuadGoldilocksSpec {
 #[allow(dead_code)]
 pub type QuadGoldilocks = FiniteField<0xFFFF_FFFF_0000_0001, 2, Extension<QuadGoldilocksSpec, 2>>;
 
+/// The generic 41-bit prime residue `GF(2^41 + 65)`. An eight-byte lane,
+/// like every prime above 32 bits.
+#[allow(dead_code)]
+pub type Prime41 = FiniteField<2_199_023_255_617, 1>;
+
+/// The degree-3 extension of [`Prime41`] with `t^3 − 2` (`3` divides
+/// `p − 1` and `2` is not a cube modulo the prime, so a cubic with no
+/// rational root is irreducible), stored as `Components`: one eight-byte
+/// lane per component, twenty-four bytes per element — wider than the
+/// 16-byte lanes the fixtures previously topped out at. A cubic extension
+/// of [`Goldilocks`] itself cannot be named: its order overflows `u128`.
+#[allow(dead_code)]
+pub struct CubicPrime41Spec;
+#[allow(dead_code)]
+impl ExtensionSpec<3> for CubicPrime41Spec {
+    type Base = Prime41;
+    type Storage = Components;
+    const NAME: &'static str = "GF((2^41+65)^3)";
+    // `t^3 - 2`: constant coefficient `-2 mod p` first, then the zero
+    // quadratic and linear coefficients.
+    const RELATION: Relation = Relation::from_coordinates(&[2_199_023_255_615, 0, 0]);
+}
+
+/// GF((2^41 + 65)^3) over [`CubicPrime41Spec`].
+#[allow(dead_code)]
+pub type CubicPrime41 = FiniteField<2_199_023_255_617, 3, Extension<CubicPrime41Spec, 3>>;
+
 /// The prime characteristic `p`, the prime with `p · x = 0` for every `x`.
 #[allow(dead_code)]
 pub fn characteristic<F: fgf::Field>() -> u64 {

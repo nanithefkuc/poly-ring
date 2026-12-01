@@ -124,7 +124,7 @@ fn monomial<F: FieldBuffer + fgf::HasGenerator>(degree: usize) -> Polynomial<F> 
 
 /// Whether the absolute trace of a binary-field element is one, evaluated as
 /// the sum of its conjugates.
-fn has_absolute_trace_one<F: Field + fgf::HasGenerator>(value: Elem<F>) -> bool {
+fn has_absolute_trace_one<F: Field>(value: Elem<F>) -> bool {
     let extension = u64::from(F::ORDER.trailing_zeros());
     let mut trace = value;
     let mut conjugate = value;
@@ -233,7 +233,7 @@ fn irreducible_cubics<F: FieldBuffer + fgf::HasGenerator>() -> Vec<Polynomial<F>
         .collect()
 }
 
-fn square_free_multiplicities_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn square_free_multiplicities_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let first = linear::<F>(element::<F>(0));
     let second = linear::<F>(element::<F>(5));
     let input = power(&first, 2)
@@ -280,7 +280,7 @@ fn square_free_multiplicities_recover_for<F: FieldBuffer + PartialEq + fgf::HasG
 
 /// Frobenius squares and fourth powers have zero derivative, so the
 /// decomposition extracts p-th roots before splitting multiplicities.
-fn frobenius_powers_decompose_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn frobenius_powers_decompose_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let square_free = linear::<F>(element::<F>(0))
         .multiply(&linear::<F>(element::<F>(5)))
         .expect("square-free base");
@@ -308,7 +308,7 @@ fn frobenius_powers_decompose_for<F: FieldBuffer + PartialEq + fgf::HasGenerator
     assert_eq!(reconstructed, deep.monic());
 }
 
-fn distinct_degree_groups_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn distinct_degree_groups_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(3);
     let cubics = irreducible_cubics::<F>();
     let linears = [
@@ -393,7 +393,7 @@ fn distinct_degree_groups_recover_for<F: FieldBuffer + PartialEq + fgf::HasGener
     );
 }
 
-fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn equal_degree_splits_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(3);
     let cubics = irreducible_cubics::<F>();
 
@@ -472,7 +472,7 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
     );
 }
 
-fn complete_factorization_recovers_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn complete_factorization_recovers_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let cubics = irreducible_cubics::<F>();
     let first = linear::<F>(element::<F>(0));
@@ -543,7 +543,7 @@ fn complete_factorization_recovers_for<F: FieldBuffer + PartialEq + fgf::HasGene
     );
 }
 
-fn quotient_ring_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn quotient_ring_routes_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let modulus = quadratics[0].clone();
     let plan = ModulusPlan::new(&modulus).expect("plan");
@@ -668,7 +668,7 @@ fn quotient_ring_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>
     );
 }
 
-fn euclidean_identities_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn euclidean_identities_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let left = linear::<F>(element::<F>(0))
         .multiply(&linear::<F>(element::<F>(5)))
@@ -781,7 +781,7 @@ fn euclidean_identities_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>
     assert!(immediate.b_cofactor.is_one());
 }
 
-fn truncated_series_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn truncated_series_routes_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let series = poly::<F>(&[
         Elem::<F>::ONE,
         element::<F>(1),
@@ -873,7 +873,7 @@ fn truncated_series_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerat
 
 /// Every factorization stage over one field of characteristic two,
 /// including the Frobenius root extractions only binary fields admit.
-fn binary_factorization_stages_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+fn binary_factorization_stages_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     square_free_multiplicities_recover_for::<F>();
     frobenius_powers_decompose_for::<F>();
     distinct_degree_groups_recover_for::<F>();

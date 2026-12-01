@@ -1,6 +1,6 @@
 //! Factor splitting behavior and error boundaries.
 
-use crate::fields::{Gf8B, Gf16};
+use crate::fields::{Gf8B, Gf16, Gf64};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{BaseFieldRoots, Polynomial, base_field_roots, binary_field_roots_into};
@@ -137,4 +137,35 @@ fn zero_and_constant_extremes_hold() {
             .expect("zero into")
     );
     let _ = poly_ring::BinaryRootScratch::<Gf8B>::default();
+}
+
+/// Two linear factors whose roots share an absolute trace: the round-1
+/// candidate enumeration produced only the bare monomial `x` here and spun
+/// forever, because `factor_degree - 1` free coefficients leave no free
+/// coefficient at degree one. The trace-basis sweep separates the pair
+/// within `DEGREE · deg` candidates.
+#[test]
+fn equal_trace_linear_pair_splits_over_gf64() {
+    // The absolute trace of 1 in GF(2^64) is 64 mod 2 = 0, so `r` and
+    // `r + 1` carry the same absolute trace and differ from it by a
+    // trace-zero element.
+    let first = Elem::<Gf64>::from_index(0x0123_4567_89AB_CDEF).expect("index below the order");
+    let second = first.add(Elem::<Gf64>::ONE);
+    let polynomial = Polynomial::<Gf64>::one()
+        .expect("one")
+        .multiply_x_plus(first)
+        .expect("linear factor")
+        .multiply_x_plus(second)
+        .expect("linear factor");
+    let started = std::time::Instant::now();
+    let factors = polynomial.factor().expect("factorization");
+    assert!(
+        started.elapsed().as_secs_f64() < 30.0,
+        "the equal-degree split stalled past the loose completion bound"
+    );
+    assert_eq!(factors.len(), 2, "two linear factors were expected");
+    for entry in &factors {
+        assert_eq!(entry.factor.degree(), Some(1));
+        assert_eq!(entry.multiplicity, 1);
+    }
 }

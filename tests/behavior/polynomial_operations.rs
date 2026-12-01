@@ -479,7 +479,7 @@ fn cost_selectors_route_by_geometry() {
         RootLiftingBackend::RothRuckenstein
     );
     // Base-root selection splits at the measured crossover.
-    let crossover = chien_equal_degree_crossover(256);
+    let crossover = chien_equal_degree_crossover(256).expect("a representable crossover");
     assert_eq!(
         select_base_roots(BaseRootCostKey {
             degree: crossover + 10,

@@ -73,7 +73,7 @@ pub fn chien_roots<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 /// Write every distinct root of `polynomial` into `roots`, reusing
-/// scratch. Returns `true` when every field element is a root (the zero
+/// `scratch`. Returns `true` when every field element is a root (the zero
 /// polynomial); otherwise `roots` holds the root set in the canonical
 /// element-index order ([`fgf::FieldElem::to_index`]) — the same frozen order
 /// [`crate::base_field_roots`] produces, so the two

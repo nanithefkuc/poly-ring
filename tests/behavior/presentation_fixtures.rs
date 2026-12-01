@@ -1,7 +1,7 @@
 //! Presentation-generic invariants over the fields 1.0.0 served and the
 //! presentations `fgf` 4.x added: flat binary fields of every degree,
 //! normal and Cantor bases, generic prime residues, and `Components`
-//! extension rows.
+//! extension rows up to 24-byte lanes.
 //!
 //! The ordering contract: root and candidate ordering keys are the
 //! presentation index ([`fgf::FieldElem::to_index`]). For every field 1.0.0
@@ -9,8 +9,8 @@
 //! little-endian packed key, so the frozen wire order is unchanged.
 
 use crate::fields::{
-    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf8Cantor, Gf8D, Gf8Normal, Gf12, Gf16, Gf32,
-    Gf49, Gf64, Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31,
+    CubicPrime41, FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf8Cantor, Gf8D, Gf8Normal,
+    Gf12, Gf16, Gf32, Gf49, Gf64, Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31,
 };
 use crate::oracles;
 use fgf::{Elem, FieldBuffer, FieldElem};
@@ -224,6 +224,7 @@ fn ring_division_gcd_hold_on_new_presentations() {
     assert_ring_division_gcd::<Gf8Cantor>();
     assert_ring_division_gcd::<Gf49>();
     assert_ring_division_gcd::<QuadGoldilocks>();
+    assert_ring_division_gcd::<CubicPrime41>();
 }
 
 #[test]
@@ -233,6 +234,7 @@ fn factorization_reconstructs_the_input_on_new_presentations() {
     assert_factorization_reconstructs::<Gf8Cantor>();
     assert_factorization_reconstructs::<Gf49>();
     assert_factorization_reconstructs::<QuadGoldilocks>();
+    assert_factorization_reconstructs::<CubicPrime41>();
 }
 
 #[test]
@@ -242,6 +244,7 @@ fn base_field_roots_recover_planted_roots_on_new_presentations() {
     assert_base_field_roots_planted::<Gf8Cantor>();
     assert_base_field_roots_planted::<Gf49>();
     assert_base_field_roots_planted::<QuadGoldilocks>();
+    assert_base_field_roots_planted::<CubicPrime41>();
 }
 
 #[test]
@@ -259,6 +262,7 @@ fn evaluation_and_interpolation_round_trip_on_new_presentations() {
     assert_evaluation_interpolation_round_trip::<Gf8Cantor>();
     assert_evaluation_interpolation_round_trip::<Gf49>();
     assert_evaluation_interpolation_round_trip::<QuadGoldilocks>();
+    assert_evaluation_interpolation_round_trip::<CubicPrime41>();
 }
 
 #[test]
