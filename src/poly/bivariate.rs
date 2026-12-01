@@ -213,15 +213,10 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
         }
         let mut y_power = Elem::<F>::ONE;
         let mut value = Elem::<F>::ZERO;
-        for y_degree in y_order..self.y_coefficients.len() {
+        for (y_degree, row) in self.y_coefficients.iter().enumerate().skip(y_order) {
             let factor = binomial::<F>(y_degree, y_order);
             if !factor.is_zero() {
-                value = value.add(
-                    self.y_coefficients[y_degree]
-                        .evaluate_hasse(x, x_order)
-                        .mul(factor)
-                        .mul(y_power),
-                );
+                value = value.add(row.evaluate_hasse(x, x_order).mul(factor).mul(y_power));
             }
             y_power = y_power.mul(y);
         }
