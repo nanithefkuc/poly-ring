@@ -713,31 +713,23 @@ fn warmed_cloned_coset_paths_do_not_allocate() {
     );
 }
 
-/// A newly admitted flat binary field with padded lanes: the prepared product
-/// engine's steady state allocates nothing after one warm-up.
+/// A newly admitted flat binary field with padded lanes: the first prepared
+/// product on a fresh scratch reaches the recursive Karatsuba tier (the
+/// shorter operand is 2048 coefficients, at the crossover) and allocates
+/// nothing.
 #[test]
-fn newly_admitted_field_prepared_product_is_steady_state_zero_alloc() {
-    let left = noise::<Gf12>(48, 0x61);
-    let right = noise::<Gf12>(40, 0x62);
+fn newly_admitted_field_prepared_karatsuba_first_call_is_zero_alloc() {
+    let left = noise::<Gf12>(2052, 0x61);
+    let right = noise::<Gf12>(2048, 0x62);
     let left_count = left.coefficient_count();
     let right_count = right.coefficient_count();
+    assert_eq!((left_count, right_count), (2052, 2048));
     let full = left_count + right_count - 1;
-    let mut scratch =
-        ConvolutionScratch::<Gf12>::new(left_count, right_count, 1).expect("prepared scratch");
     let left_rows = left.as_packed();
     let right_rows = right.as_packed();
+    let mut scratch =
+        ConvolutionScratch::<Gf12>::new(left_count, right_count, 1).expect("prepared scratch");
     let mut output = vec![0_u8; full * Gf12::BYTES];
-    multiply_rows_into(
-        &mut output,
-        left_rows,
-        left_count,
-        right_rows,
-        right_count,
-        1,
-        full,
-        &mut scratch,
-    )
-    .expect("warm-up product");
 
     assert_eq!(
         count_allocations(|| {
@@ -751,9 +743,9 @@ fn newly_admitted_field_prepared_product_is_steady_state_zero_alloc() {
                 full,
                 &mut scratch,
             )
-            .expect("steady-state product");
+            .expect("first product");
         }),
         0,
-        "a prepared product on a newly admitted field must not allocate"
+        "the first prepared Karatsuba product on a fresh scratch must not allocate"
     );
 }

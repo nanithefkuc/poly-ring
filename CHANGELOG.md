@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### Added
+
+- Every `fgf::FieldBuffer` presentation is a `PolynomialField`: the prepared
+  product engine, `HermitePlan`, `MultiplicityPlan`, `JetPlan`, and
+  `DerivativePlan` accept flat binary fields of any degree, `Normal` and
+  `Cantor` bases, generic prime residues, and `Components` extensions. These
+  presentations use the schoolbook and Karatsuba products; the additive FFT,
+  NTT, and embedded Mersenne31 routes stay exact-type fast paths for the
+  measured presentations. See poly-ring
+  [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
+
 ### Changed
 
 - **Breaking:** The crate pins `fgf =4.1.0` and `butterfly-fft =2.0.0`, and
@@ -101,16 +112,6 @@ All notable changes to this project are documented in this file.
   characteristic two; the bound now rejects those fields at compile time.
 - Without `fft`, subspace and coset domains accepted non-binary fields; the
   constructors now require `BinaryField` in every build.
-
-### Added
-
-- Every `fgf::FieldBuffer` presentation is a `PolynomialField`: the prepared
-  product engine, `HermitePlan`, `MultiplicityPlan`, `JetPlan`, and
-  `DerivativePlan` accept flat binary fields of any degree, `Normal` and
-  `Cantor` bases, generic prime residues, and `Components` extensions. These
-  presentations use the schoolbook and Karatsuba products; the additive FFT,
-  NTT, and embedded Mersenne31 routes stay exact-type fast paths for the
-  measured presentations.
 
 ## [1.0.0] - 2026-09-26
 

@@ -63,14 +63,18 @@ use {
 /// byte-lane rows are the engine's only input, and the schoolbook and
 /// Karatsuba products are exact for all of them.
 ///
-/// Sealed, so downstream crates cannot add a route. Transform routes are
-/// measured fast paths for the presentations `fgf` supplied before 2.0.0:
-/// the additive transform over `Gf8B`, `Gf16`, `Gf32`, `Gf64`, and the four
-/// Fan–Paar towers; the multiplicative NTT over `Goldilocks` and
-/// `QuadMersenne31`; and the exact embedded Mersenne31 product. Every other
-/// presentation — flat binary fields of any degree, `Normal` and `Cantor`
-/// bases, generic prime residues, and `Components` extensions — takes the
-/// schoolbook/Karatsuba route and reports no transform.
+/// Sealed, so downstream crates cannot add a route. With `fft`, transform
+/// routes are measured fast paths for exactly these presentations:
+/// `FiniteField<2, 8, Polynomial<{ binary::AES }>>`,
+/// `FiniteField<2, N, Extension<binary::RijndaelN, 2>>` for `N` in 16, 32,
+/// and 64, and `FiniteField<2, N, Extension<binary::FanPaarN, 2>>` for `N`
+/// in 8, 16, 32, and 64, through the additive transform;
+/// `fgf::prime::Goldilocks` and `fgf::extension::QuadMersenne31` through the
+/// number-theoretic transform; and `fgf::prime::Mersenne31` embedded into
+/// `QuadMersenne31`. The README's supported-fields table lists each route.
+/// Every other presentation — flat binary fields of any degree, `Normal`
+/// and `Cantor` bases, generic prime residues, and `Components` extensions
+/// — takes the schoolbook/Karatsuba route and reports no transform.
 pub trait PolynomialField: FieldBuffer + private::Sealed {}
 impl<F: FieldBuffer> PolynomialField for F {}
 
@@ -114,35 +118,27 @@ pub(crate) struct TransformRows<'a, P> {
 /// a field whose `TypeId` matches its variant, so the byte rows it operates
 /// on have the variant's element width, component layout, and coefficient
 /// kernels. Other presentations never cache a plan.
+#[cfg(feature = "fft")]
 #[derive(Clone, Debug)]
 pub(crate) enum RoutePlan {
-    /// No transform route; never cached, and only reachable as an internal
-    /// "no route" marker.
-    #[allow(dead_code)]
-    None,
-    #[cfg(feature = "fft")]
     AfftGf8B(TransformPlan<Gf8B>),
-    #[cfg(feature = "fft")]
     AfftGf16(TransformPlan<Gf16>),
-    #[cfg(feature = "fft")]
     AfftGf32(TransformPlan<Gf32>),
-    #[cfg(feature = "fft")]
     AfftGf64(TransformPlan<Gf64>),
-    #[cfg(feature = "fft")]
     AfftFanPaar8(TransformPlan<FanPaar8>),
-    #[cfg(feature = "fft")]
     AfftFanPaar16(TransformPlan<FanPaar16>),
-    #[cfg(feature = "fft")]
     AfftFanPaar32(TransformPlan<FanPaar32>),
-    #[cfg(feature = "fft")]
     AfftFanPaar64(TransformPlan<FanPaar64>),
-    #[cfg(feature = "fft")]
     NttGoldilocks(NttRoute<Goldilocks>),
-    #[cfg(feature = "fft")]
     NttQuadMersenne31(NttRoute<QuadMersenne31>),
-    #[cfg(feature = "fft")]
     Embedded(NttRoute<QuadMersenne31>),
 }
+
+/// Without `fft` no presentation has a transform route, so the plan type is
+/// uninhabited and the execution path never builds one.
+#[cfg(not(feature = "fft"))]
+#[derive(Clone, Debug)]
+pub(crate) enum RoutePlan {}
 
 /// Route selection for the prepared product engine.
 ///
@@ -505,34 +501,6 @@ fn ntt_rows_convolve<F: FieldBuffer>(
 // embedding's image), convolves there, and reads back only the real
 // component. The imaginary component of every input and product is zero.
 
-#[cfg(feature = "fft")]
-#[allow(clippy::too_many_arguments)]
-fn ntt_transform_rows<T: FieldBuffer>(
-    left: &[u8],
-    left_count: usize,
-    right: &[u8],
-    right_count: usize,
-    batch: usize,
-    precision: usize,
-    plan: &mut NttRoute<T>,
-    operands: &mut [u8],
-    products: &mut [u8],
-    output: &mut [u8],
-) {
-    ntt_rows_convolve::<T>(
-        left,
-        left_count,
-        right,
-        right_count,
-        batch,
-        precision,
-        plan,
-        operands,
-        products,
-        output,
-    );
-}
-
 /// Run the embedded Mersenne31 convolution over `QuadMersenne31` lanes.
 #[cfg(feature = "fft")]
 #[allow(clippy::too_many_arguments)]
@@ -658,7 +626,7 @@ fn transform_rows(rows: TransformRows<'_, RoutePlan>) {
     }
     macro_rules! ntt_call {
         ($field:ty, $plan:expr) => {
-            ntt_transform_rows::<$field>(
+            ntt_rows_convolve::<$field>(
                 left,
                 left_count,
                 right,
@@ -695,13 +663,13 @@ fn transform_rows(rows: TransformRows<'_, RoutePlan>) {
             products,
             output,
         ),
-        RoutePlan::None => unreachable!("this field has no transform route"),
     }
 }
 
 #[cfg(not(feature = "fft"))]
-fn transform_rows(_rows: TransformRows<'_, RoutePlan>) {
-    unreachable!("this field has no transform route")
+#[allow(clippy::needless_pass_by_value)]
+fn transform_rows(rows: TransformRows<'_, RoutePlan>) {
+    match *rows.plan {}
 }
 
 // ---------------------------------------------------------------------------
@@ -1139,10 +1107,13 @@ fn multiply_rows_route<F: PolynomialField>(
         if let Some(index) = plan_slot {
             let (operand_bytes, product_bytes, conversion_bytes) =
                 work_bytes::<F>(transform_size, batch)?;
-            let mut plan = scratch.plans.swap_remove(index).1;
-            let mut operands = core::mem::take(&mut scratch.operands);
-            let mut products = core::mem::take(&mut scratch.products);
-            let mut conversion = core::mem::take(&mut scratch.conversion);
+            let ConvolutionScratch {
+                plans,
+                operands,
+                products,
+                conversion,
+                ..
+            } = scratch;
             transform_rows(TransformRows {
                 left,
                 left_count,
@@ -1150,16 +1121,12 @@ fn multiply_rows_route<F: PolynomialField>(
                 right_count,
                 batch,
                 precision,
-                plan: &mut plan,
+                plan: &mut plans[index].1,
                 operands: &mut operands[..operand_bytes],
                 products: &mut products[..product_bytes],
                 conversion: &mut conversion[..conversion_bytes],
                 output,
             });
-            scratch.operands = operands;
-            scratch.products = products;
-            scratch.conversion = conversion;
-            scratch.plans.push((transform_size, plan));
             return Ok(());
         }
         if selection == RouteSelection::Transform {
@@ -1446,26 +1413,6 @@ mod tests {
         assert_eq!(work_bytes::<Gf8D>(8, 2), Ok((0, 0, 0)));
         let mut scratch = ConvolutionScratch::<Gf8D>::new(0, 0, 1).unwrap();
         scratch.prepare_transform_size(0, 1).unwrap();
-    }
-
-    #[test]
-    #[should_panic(expected = "this field has no transform route")]
-    fn transform_free_domain_rejects_transform_execution() {
-        let mut plan = RoutePlan::None;
-        let mut empty = [];
-        transform_rows(TransformRows {
-            left: &[],
-            left_count: 0,
-            right: &[],
-            right_count: 0,
-            batch: 0,
-            precision: 0,
-            plan: &mut plan,
-            operands: &mut empty,
-            products: &mut [],
-            conversion: &mut [],
-            output: &mut [],
-        });
     }
 
     #[test]
