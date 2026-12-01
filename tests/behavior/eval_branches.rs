@@ -10,12 +10,32 @@ use crate::fields::{Gf8B, Gf16, Mersenne31};
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    ConfigError, DomainError, EvalError, HermiteError, eval::EvaluationDomain, eval::HermitePlan,
-    eval::MultiplicityPlan, eval::NewtonBasis, poly::Polynomial,
+    ArbitraryDomainError, DivisionByZeroError, DuplicatePointError, FieldCapacityError,
+    HermiteError, eval::EvaluationDomain, eval::HermitePlan, eval::MultiplicityPlan,
+    eval::NewtonBasis, poly::Polynomial,
 };
+#[cfg(feature = "fft")]
+use poly_ring::{NotSubspaceError, SubspaceDomainError};
 
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -43,18 +63,15 @@ fn newton_basis_names_duplicate_points() {
     let points = [b(1), b(2), b(1)];
     assert_eq!(
         NewtonBasis::<Gf8B>::new(&points).map(|_| ()),
-        Err(EvalError::Domain(DomainError::DuplicatePoint {
+        Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
             first: 0,
             second: 2
         }))
     );
     // Empty support and over-capacity support are domain errors too.
-    assert!(matches!(
-        NewtonBasis::<Gf8B>::new(&[]),
-        Err(EvalError::Domain(DomainError::Config(
-            ConfigError::ZeroParameter { .. }
-        )))
-    ));
+    panics_with("", || {
+        let _ = NewtonBasis::<Gf8B>::new(&[]);
+    });
 }
 
 /// Newton interpolation through duplicate points fails before any basis
@@ -65,7 +82,7 @@ fn newton_interpolation_rejects_duplicate_supports() {
     let values = [b(1), b(2)];
     assert_eq!(
         poly_ring::eval::interpolate_newton::<Gf8B>(&points, &values).map(|_| ()),
-        Err(EvalError::Domain(DomainError::DuplicatePoint {
+        Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
             first: 0,
             second: 1
         }))
@@ -133,19 +150,17 @@ fn multipoint_evaluation_matches_naive_on_both_sides() {
 fn lagrange_rejects_length_and_duplicate_inputs() {
     let points = distinct_points::<Gf16>(4, 0xC306);
     let short = noise::<Gf16>(3, 0xC307);
-    assert_eq!(
-        poly_ring::eval::interpolate_lagrange::<Gf16>(&points, &short).map(|_| ()),
-        Err(EvalError::Domain(DomainError::LengthMismatch {
-            expected: 4,
-            found: 3
-        }))
-    );
+    panics_with("", || {
+        let _ = poly_ring::eval::interpolate_lagrange::<Gf16>(&points, &short);
+    });
     let mut duplicated = points.clone();
     duplicated[3] = duplicated[0];
     let values = noise::<Gf16>(4, 0xC308);
     assert!(matches!(
         poly_ring::eval::interpolate_lagrange::<Gf16>(&duplicated, &values),
-        Err(EvalError::Domain(DomainError::DuplicatePoint { .. }))
+        Err(ArbitraryDomainError::DuplicatePoint(
+            DuplicatePointError { .. }
+        ))
     ));
 }
 
@@ -164,17 +179,16 @@ fn lagrange_inverts_multipoint_above_crossover() {
 /// duplicate points are domain errors with payloads.
 #[test]
 fn arbitrary_domains_validate_supports() {
-    assert!(matches!(
-        EvaluationDomain::<Gf8B>::arbitrary(vec![]),
-        Err(DomainError::Config(ConfigError::ZeroParameter { .. }))
-    ));
+    panics_with("", || {
+        let _ = EvaluationDomain::<Gf8B>::arbitrary(vec![]);
+    });
     let dup = [b(1), b(2), b(1)];
     assert_eq!(
         EvaluationDomain::<Gf8B>::arbitrary(dup.to_vec()).map(|_| ()),
-        Err(DomainError::DuplicatePoint {
+        Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
             first: 0,
             second: 2
-        })
+        }))
     );
     // Over capacity: 257 points exceed the 256-element field.
     let mut too_many = Vec::new();
@@ -183,8 +197,8 @@ fn arbitrary_domains_validate_supports() {
     }
     assert!(matches!(
         EvaluationDomain::<Gf8B>::arbitrary(too_many),
-        Err(DomainError::Config(
-            ConfigError::FieldCapacityExceeded { .. }
+        Err(ArbitraryDomainError::FieldCapacity(
+            FieldCapacityError { .. }
         ))
     ));
     // Backend selection: small supports are Horner, large ones the tree.
@@ -213,24 +227,24 @@ fn subspace_construction_validates_sizes_and_bases() {
 
     assert!(matches!(
         EvaluationDomain::<Gf16>::additive_subspace(7),
-        Err(DomainError::NotSubspace { .. })
+        Err(SubspaceDomainError::NotSubspace(NotSubspaceError { .. }))
     ));
     assert!(matches!(
         EvaluationDomain::<Gf16>::additive_subspace(1 << 17),
-        Err(DomainError::Config(
-            ConfigError::FieldCapacityExceeded { .. }
+        Err(SubspaceDomainError::FieldCapacity(
+            FieldCapacityError { .. }
         ))
     ));
     // A short basis prefix cannot span the requested size.
     assert!(matches!(
         EvaluationDomain::<Gf16>::additive_subspace_with_basis(8, &[Gf16::decode(&[1_u8, 0])]),
-        Err(DomainError::NotSubspace { .. })
+        Err(SubspaceDomainError::NotSubspace(NotSubspaceError { .. }))
     ));
     // A dependent basis (repeated element) is rejected.
     let element = Gf16::decode(&[9_u8, 0]);
     assert!(matches!(
         EvaluationDomain::<Gf16>::additive_subspace_with_basis(8, &[element, element]),
-        Err(DomainError::NotSubspace { .. })
+        Err(SubspaceDomainError::NotSubspace(NotSubspaceError { .. }))
     ));
 }
 
@@ -239,13 +253,13 @@ fn subspace_construction_validates_sizes_and_bases() {
 /// touching the output.
 #[test]
 fn remainder_trees_validate_geometry_before_descending() {
-    use poly_ring::{ProductError, eval::RemainderTree};
+    use poly_ring::eval::RemainderTree;
 
     let zero = Polynomial::<Gf8B>::zero();
     assert_eq!(
         RemainderTree::<Gf8B>::new(&[zero], 4).map(|_| ()),
-        Err(ProductError::Polynomial(
-            poly_ring::PolynomialError::DivisionByZero
+        Err(poly_ring::DivisionError::DivisionByZero(
+            DivisionByZeroError
         ))
     );
     // All-constant moduli: no tree nodes, zero total rows, empty output.
@@ -257,40 +271,34 @@ fn remainder_trees_validate_geometry_before_descending() {
     assert_eq!(tree.leaf_offsets(), &[0, 0, 0]);
     let mut scratch = tree.scratch(1).expect("scratch");
     // total_rows == 0 returns Ok without touching anything.
-    tree.remainders_into(&[], 0, 1, &mut scratch, &mut [])
-        .expect("empty descent");
+    tree.remainders_into(&[], 0, 1, &mut scratch, &mut []);
     // Batch zero is a valid empty geometry on a nontrivial tree.
     let moduli = [noise_poly::<Gf8B>(3, 0xC30D)];
     let live = RemainderTree::<Gf8B>::new(&moduli, 4).expect("live");
     let mut live_scratch = live.scratch(1).expect("scratch");
-    live.remainders_into(&[], 0, 0, &mut live_scratch, &mut [])
-        .expect("batch zero");
+    live.remainders_into(&[], 0, 0, &mut live_scratch, &mut []);
     // Wrong input length names both byte counts.
-    assert!(matches!(
-        live.remainders_into(&[0u8; 3], 1, 1, &mut live_scratch, &mut [0u8; 2]),
-        Err(ProductError::Config(ConfigError::BufferLength { .. }))
-    ));
+    panics_with("", || {
+        live.remainders_into(&[0u8; 3], 1, 1, &mut live_scratch, &mut [0u8; 2]);
+    });
     // Over-capacity coefficients and over-capacity lanes name their bounds.
     let coefficients = vec![0u8; 8 * Gf8B::BYTES];
     let mut too_short = vec![0u8; 2 * Gf8B::BYTES];
-    assert!(matches!(
-        live.remainders_into(&coefficients, 8, 1, &mut live_scratch, &mut too_short),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall { .. }))
-    ));
-    assert!(matches!(
-        live.remainders_into(&[], 0, 2, &mut live_scratch, &mut []),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall { .. }))
-    ));
+    panics_with("", || {
+        live.remainders_into(&coefficients, 8, 1, &mut live_scratch, &mut too_short);
+    });
+    panics_with("", || {
+        live.remainders_into(&[], 0, 2, &mut live_scratch, &mut []);
+    });
     // A scratch from a different tree is rejected before any mutation.
     let other = RemainderTree::<Gf8B>::new(&[noise_poly::<Gf8B>(5, 0xC311)], 6).expect("other");
     let mut foreign = other.scratch(1).expect("scratch");
     let total = live.leaf_offsets().last().copied().unwrap_or(0);
     let mut output = vec![0xAA_u8; total * Gf8B::BYTES];
     let before = output.clone();
-    assert!(matches!(
-        live.remainders_into(&[0u8; 2 * Gf8B::BYTES], 2, 1, &mut foreign, &mut output),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall { .. }))
-    ));
+    panics_with("", || {
+        live.remainders_into(&[0u8; 2 * Gf8B::BYTES], 2, 1, &mut foreign, &mut output);
+    });
     assert_eq!(output, before);
 }
 
@@ -309,10 +317,9 @@ fn multiplicity_zero_weight_and_scratch_mismatch() {
     // A scratch built for a different plan is a mismatch, not garbage.
     let other = MultiplicityPlan::<Gf8B>::new(&points, &[1, 1], 4).expect("other");
     let mut other_scratch = other.scratch(1).expect("scratch");
-    assert!(
-        plan.evaluate_into(&[], &mut other_scratch, &mut Vec::new())
-            .is_err()
-    );
+    panics_with("multipoint output", || {
+        let _ = plan.evaluate_into(&[], &mut other_scratch, &mut Vec::new());
+    });
     let _ = scratch;
 }
 
@@ -360,33 +367,25 @@ fn prime_multiplicity_batch_matches_scalar() {
 fn hermite_rejects_mismatches_and_conflicts() {
     let points = [b(1), b(2)];
     let multiplicities = [1_usize];
-    assert_eq!(
-        HermitePlan::<Gf8B>::new(&points, &multiplicities).map(|_| ()),
-        Err(HermiteError::LengthMismatch {
-            expected: 2,
-            actual: 1
-        })
-    );
+    panics_with("", || {
+        let _ = HermitePlan::<Gf8B>::new(&points, &multiplicities);
+    });
     // Two positive weights on the same point conflict; a zero weight does not.
     assert_eq!(
         HermitePlan::<Gf8B>::new(&[b(1), b(1)], &[1, 1]).map(|_| ()),
-        Err(HermiteError::DuplicatePoint {
+        Err(HermiteError::DuplicatePoint(DuplicatePointError {
             first: 0,
             second: 1
-        })
+        }))
     );
     let peaceful =
         HermitePlan::<Gf8B>::new(&[b(1), b(1)], &[1, 0]).expect("zero weight never conflicts");
     assert_eq!(peaceful.total_weight(), 1);
     // Interpolation with a short value vector names both lengths.
     let plan = HermitePlan::<Gf8B>::new(&[b(1)], &[2]).expect("plan");
-    assert_eq!(
-        plan.interpolate(&[b(1)]).map(|_| ()),
-        Err(HermiteError::LengthMismatch {
-            expected: 2,
-            actual: 1
-        })
-    );
+    panics_with("", || {
+        let _ = plan.interpolate(&[b(1)]);
+    });
 }
 
 /// Hermite round-trip through multiplicity evaluation: interpolating the

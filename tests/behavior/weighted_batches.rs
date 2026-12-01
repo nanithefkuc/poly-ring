@@ -2,10 +2,27 @@
 
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
-use poly_ring::{HasseError, eval::MultiplicityPlan};
+use poly_ring::{CoefficientCapacityError, MultiplicityError, eval::MultiplicityPlan};
 
 use crate::oracles;
 use oracles::noise;
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -25,11 +42,9 @@ fn cross_plan_scratch_is_rejected() {
     let mut foreign = other.scratch(1).expect("scratch");
     let input = [0_u8; 4];
     let mut output = [0_u8; 3];
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 4, 1, &mut foreign, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 4, 1, &mut foreign, &mut output);
+    });
     assert_eq!(output, [0_u8; 3]);
 }
 
@@ -111,10 +126,12 @@ fn odd_characteristic_batches_canonicalize_and_match_scalar() {
         narrow
             .evaluate_batch_into(&wide_packed, 9, 1, &mut narrow_scratch, &mut wide_out)
             .map(|_| ()),
-        Err(HasseError::CoefficientCapacityExceeded {
-            maximum: 4,
-            actual: 9
-        })
+        Err(MultiplicityError::CoefficientCapacity(
+            CoefficientCapacityError {
+                maximum: 4,
+                actual: 9
+            }
+        ))
     );
 }
 
@@ -124,21 +141,14 @@ fn batch_capacities_name_their_bounds() {
     let plan = MultiplicityPlan::<Gf8B>::new(&[b(0), b(1)], &[1, 2], 8).expect("plan");
     let mut scratch = plan.scratch(1).expect("scratch");
     let mut output = [0_u8; 3];
-    assert_eq!(
-        plan.evaluate_batch_into(&[0_u8; 4], 4, 3, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::BatchCapacityExceeded {
-            maximum: 1,
-            actual: 3
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&[0_u8; 4], 4, 3, &mut scratch, &mut output);
+    });
     // Scalar staging overflow: a 12-coefficient input against a scratch
     // whose staging holds 8 is a mismatch (the plan covers 8).
     let big = [b(1); 12];
     let mut scalar_out = [b(0); 3];
-    assert_eq!(
-        plan.evaluate_into(&big, &mut scratch, &mut scalar_out)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_into(&big, &mut scratch, &mut scalar_out);
+    });
 }

@@ -6,7 +6,7 @@ use crate::poly::{ConvolutionScratch, PolynomialField, multiply_rows_into};
 use fgf::ops::{self, Coeff};
 use fgf::{Elem, FieldElem};
 
-use crate::error::HasseError;
+use crate::error::{AllocationError, CoefficientCapacityError};
 use crate::fields::characteristic;
 
 /// Recursion base: at or below this many coefficients the translation runs
@@ -16,16 +16,11 @@ use crate::fields::characteristic;
 const HORNER_BASE: usize = 16;
 
 /// A checked byte length for `count` rows of `batch` lanes.
-fn rows_bytes(
-    context: &'static str,
-    count: usize,
-    batch: usize,
-    element_bytes: usize,
-) -> Result<usize, HasseError> {
+fn rows_bytes(context: &'static str, count: usize, batch: usize, element_bytes: usize) -> usize {
     count
         .checked_mul(batch)
         .and_then(|lanes| lanes.checked_mul(element_bytes))
-        .ok_or(HasseError::GeometryOverflow { context })
+        .unwrap_or_else(|| panic!("{context} exceeds the address space"))
 }
 
 /// A prepared one-point truncated Taylor translation.
@@ -79,13 +74,13 @@ impl<F: PolynomialField> JetPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::Product`] when a translation power cannot be
-    /// computed, and the geometry/allocation errors of the factor tables.
+    /// Returns [`AllocationError`] when a translation power or factor table
+    /// cannot be reserved.
     pub fn new(
         point: Elem<F>,
         multiplicity: usize,
         max_coefficients: usize,
-    ) -> Result<Self, HasseError> {
+    ) -> Result<Self, AllocationError> {
         let prepared_point = Coeff::<F>::new(point);
         let mut powers = Vec::new();
         if multiplicity > 0 && max_coefficients > 1 {
@@ -125,35 +120,42 @@ impl<F: PolynomialField> JetPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::AllocationFailed`] or
-    /// [`HasseError::GeometryOverflow`] when the workspace cannot be
-    /// reserved.
-    pub fn scratch(&self, batch_capacity: usize) -> Result<JetScratch<F>, HasseError> {
+    /// Returns [`AllocationError`] when the workspace cannot be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a work-buffer byte count is not representable.
+    pub fn scratch(&self, batch_capacity: usize) -> Result<JetScratch<F>, AllocationError> {
         let lanes = batch_capacity.max(1);
-        let reserve = |bytes: usize, context: &'static str| -> Result<Vec<u8>, HasseError> {
+        let reserve = |bytes: usize, context: &'static str| -> Result<Vec<u8>, AllocationError> {
             let mut buffer = Vec::new();
             buffer
                 .try_reserve_exact(bytes)
-                .map_err(|_| HasseError::AllocationFailed { context })?;
+                .map_err(|_| AllocationError {
+                    context,
+                    elements: bytes,
+                    element_size: 1,
+                })?;
             buffer.resize(bytes, 0);
             Ok(buffer)
         };
         let s = self.multiplicity;
         // Every product this plan runs is `s × s` rows truncated to `s`.
         let mut convolution =
-            ConvolutionScratch::<F>::new(s.max(1), s.max(1), batch_capacity.max(1))
-                .map_err(HasseError::from)?;
+            ConvolutionScratch::<F>::new(s.max(1), s.max(1), batch_capacity.max(1))?;
         let full = s.saturating_add(s).saturating_sub(1);
         if s > 1 {
             convolution.prepare_transform(full, batch_capacity.max(1))?;
         }
         let levels = recursion_depth(self.max_coefficients);
-        let slot_bytes = rows_bytes("jet slot bytes", s, batch_capacity.max(1), F::BYTES)?;
+        let slot_bytes = rows_bytes("jet slot bytes", s, batch_capacity.max(1), F::BYTES);
         let mut slots = Vec::new();
         slots
             .try_reserve_exact(4 * levels)
-            .map_err(|_| HasseError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "jet recursion slots",
+                elements: 4 * levels,
+                element_size: core::mem::size_of::<Vec<u8>>(),
             })?;
         for _ in 0..4 * levels {
             slots.push(reserve(slot_bytes, "jet recursion slot")?);
@@ -164,15 +166,15 @@ impl<F: PolynomialField> JetPlan<F> {
             convolution,
             slots,
             scalar_input: reserve(
-                rows_bytes("jet scalar input", self.max_coefficients, 1, F::BYTES)?,
+                rows_bytes("jet scalar input", self.max_coefficients, 1, F::BYTES),
                 "jet scalar input",
             )?,
             scalar_output: reserve(
-                rows_bytes("jet scalar output", s, 1, F::BYTES)?,
+                rows_bytes("jet scalar output", s, 1, F::BYTES),
                 "jet scalar output",
             )?,
             batch_input: reserve(
-                rows_bytes("jet batch input", self.max_coefficients, lanes, F::BYTES)?,
+                rows_bytes("jet batch input", self.max_coefficients, lanes, F::BYTES),
                 "jet batch input",
             )?,
         })
@@ -182,27 +184,30 @@ impl<F: PolynomialField> JetPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns the capacity and length errors of
-    /// [`JetPlan::evaluate_batch_into`], which this wraps at batch one.
-    /// `output` must hold exactly `multiplicity` elements.
+    /// Returns the capacity error of [`JetPlan::evaluate_batch_into`], which
+    /// this wraps at batch one.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `output` does not hold exactly `multiplicity` elements or
+    /// the scratch does not match this plan.
     pub fn evaluate_into(
         &self,
         coefficients: &[Elem<F>],
         scratch: &mut JetScratch<F>,
         output: &mut [Elem<F>],
-    ) -> Result<(), HasseError> {
+    ) -> Result<(), CoefficientCapacityError> {
         let count = coefficients.len();
-        let input_bytes = rows_bytes("jet coefficients", count, 1, F::BYTES)?;
-        if scratch.scalar_input.len() < input_bytes {
-            return Err(HasseError::ScratchMismatch);
-        }
-        if output.len() != self.multiplicity {
-            return Err(HasseError::LengthMismatch {
-                argument: "jet output",
-                expected: self.multiplicity,
-                actual: output.len(),
-            });
-        }
+        let input_bytes = rows_bytes("jet coefficients", count, 1, F::BYTES);
+        assert!(
+            scratch.scalar_input.len() >= input_bytes,
+            "JetPlan::evaluate_into: scratch input is smaller than the request"
+        );
+        crate::geometry::require_len(
+            "JetPlan::evaluate_into jet output",
+            self.multiplicity,
+            output.len(),
+        );
         let mut input = core::mem::take(&mut scratch.scalar_input);
         let mut staged = core::mem::take(&mut scratch.scalar_output);
         for (destination, value) in input[..input_bytes]
@@ -235,10 +240,13 @@ impl<F: PolynomialField> JetPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::CoefficientCapacityExceeded`],
-    /// [`HasseError::BatchCapacityExceeded`], [`HasseError::LengthMismatch`],
-    /// or [`HasseError::ScratchMismatch`] — all before any mutation of
-    /// `output`.
+    /// Returns [`CoefficientCapacityError`] when the input exceeds the
+    /// prepared bound.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a batch, length, or scratch mismatch, before any mutation
+    /// of `output`.
     pub fn evaluate_batch_into(
         &self,
         coefficients: &[u8],
@@ -246,7 +254,7 @@ impl<F: PolynomialField> JetPlan<F> {
         batch: usize,
         scratch: &mut JetScratch<F>,
         output: &mut [u8],
-    ) -> Result<(), HasseError> {
+    ) -> Result<(), CoefficientCapacityError> {
         self.validate_batch(
             coefficients.len(),
             coefficient_count,
@@ -261,19 +269,25 @@ impl<F: PolynomialField> JetPlan<F> {
         // so the direct path needs no staging buffer: it reads the caller's
         // rows in place for zero-point truncation and the recursion alike.
         if canonical_raw_lanes::<F>() {
-            return self.run_translation(coefficients, coefficient_count, batch, output, scratch);
+            self.run_translation(coefficients, coefficient_count, batch, output, scratch);
+            return Ok(());
         }
         // Run through a canonicalizing copy: the caller's raw lane bytes
         // never reach a packed kernel.
-        let input_bytes_total = coefficient_count * batch * F::BYTES;
+        let input_bytes_total = rows_bytes(
+            "JetPlan::evaluate_batch_into jet batch input",
+            coefficient_count,
+            batch,
+            F::BYTES,
+        );
         let mut staged = core::mem::take(&mut scratch.batch_input);
-        if staged.len() < input_bytes_total {
-            scratch.batch_input = staged;
-            return Err(HasseError::ScratchMismatch);
-        }
+        assert!(
+            staged.len() >= input_bytes_total,
+            "JetPlan::evaluate_batch_into: batch-input staging is smaller than the request"
+        );
         staged[..input_bytes_total].copy_from_slice(coefficients);
         ops::canonicalize_assign::<F>(&mut staged[..input_bytes_total]);
-        let result = self.run_translation(
+        self.run_translation(
             &staged[..input_bytes_total],
             coefficient_count,
             batch,
@@ -281,7 +295,7 @@ impl<F: PolynomialField> JetPlan<F> {
             scratch,
         );
         scratch.batch_input = staged;
-        result
+        Ok(())
     }
 
     /// Translate coefficient-major batched lane rows whose encodings are
@@ -290,8 +304,7 @@ impl<F: PolynomialField> JetPlan<F> {
     /// Crate-internal companion of [`JetPlan::evaluate_batch_into`] for a
     /// caller that already canonicalized the rows — the remainder tree's
     /// output. It shares the same validation and the same
-    /// [`HasseError::ScratchMismatch`] contract; only the canonicalizing
-    /// copy is skipped.
+    /// scratch and length panics; only the canonicalizing copy is skipped.
     pub(crate) fn evaluate_canonical_batch_into(
         &self,
         coefficients: &[u8],
@@ -299,7 +312,7 @@ impl<F: PolynomialField> JetPlan<F> {
         batch: usize,
         scratch: &mut JetScratch<F>,
         output: &mut [u8],
-    ) -> Result<(), HasseError> {
+    ) -> Result<(), CoefficientCapacityError> {
         self.validate_batch(
             coefficients.len(),
             coefficient_count,
@@ -310,7 +323,8 @@ impl<F: PolynomialField> JetPlan<F> {
         if self.multiplicity == 0 || batch == 0 {
             return Ok(());
         }
-        self.run_translation(coefficients, coefficient_count, batch, output, scratch)
+        self.run_translation(coefficients, coefficient_count, batch, output, scratch);
+        Ok(())
     }
 
     /// Validate one batch request in full, before any mutation.
@@ -321,38 +335,26 @@ impl<F: PolynomialField> JetPlan<F> {
         batch: usize,
         scratch: &JetScratch<F>,
         output_len: usize,
-    ) -> Result<(), HasseError> {
-        if batch > scratch.max_batch {
-            return Err(HasseError::BatchCapacityExceeded {
-                maximum: scratch.max_batch,
-                actual: batch,
-            });
-        }
-        if scratch.multiplicity != self.multiplicity {
-            return Err(HasseError::ScratchMismatch);
-        }
-        let input_bytes = rows_bytes("jet coefficients", coefficient_count, batch, F::BYTES)?;
-        if coefficients_len != input_bytes {
-            return Err(HasseError::LengthMismatch {
-                argument: "jet coefficients",
-                expected: input_bytes,
-                actual: coefficients_len,
-            });
-        }
+    ) -> Result<(), CoefficientCapacityError> {
+        assert!(
+            batch <= scratch.max_batch,
+            "JetPlan batch lane capacity needs {batch}, scratch holds {}",
+            scratch.max_batch
+        );
+        assert!(
+            scratch.multiplicity == self.multiplicity,
+            "JetPlan scratch multiplicity does not match this plan"
+        );
+        let input_bytes = rows_bytes("jet coefficients", coefficient_count, batch, F::BYTES);
+        crate::geometry::require_len("JetPlan jet coefficients", input_bytes, coefficients_len);
         if coefficient_count > self.max_coefficients {
-            return Err(HasseError::CoefficientCapacityExceeded {
+            return Err(CoefficientCapacityError {
                 maximum: self.max_coefficients,
                 actual: coefficient_count,
             });
         }
-        let output_bytes = rows_bytes("jet output", self.multiplicity, batch, F::BYTES)?;
-        if output_len != output_bytes {
-            return Err(HasseError::LengthMismatch {
-                argument: "jet output",
-                expected: output_bytes,
-                actual: output_len,
-            });
-        }
+        let output_bytes = rows_bytes("jet output", self.multiplicity, batch, F::BYTES);
+        crate::geometry::require_len("JetPlan jet output", output_bytes, output_len);
         Ok(())
     }
 
@@ -364,7 +366,7 @@ impl<F: PolynomialField> JetPlan<F> {
         batch: usize,
         output: &mut [u8],
         scratch: &mut JetScratch<F>,
-    ) -> Result<(), HasseError> {
+    ) {
         let row_bytes = batch * F::BYTES;
         if self.point.is_zero() {
             // Translation by zero is truncation: copy the low s rows and
@@ -372,24 +374,25 @@ impl<F: PolynomialField> JetPlan<F> {
             let kept = self.multiplicity.min(coefficient_count) * row_bytes;
             output[..kept].copy_from_slice(&coefficients[..kept]);
             output[kept..].fill(0);
-            return Ok(());
+            return;
         }
         if coefficient_count == 0 {
             // The empty polynomial translates to the empty jet.
             output.fill(0);
-            return Ok(());
+            return;
         }
         if coefficient_count == 1 {
             // f = c0: the jet is c0 followed by zeros.
             output[..row_bytes].copy_from_slice(&coefficients[..row_bytes]);
             output[row_bytes..].fill(0);
-            return Ok(());
+            return;
         }
         let slot_bytes = self.multiplicity * row_bytes;
         let levels = recursion_depth(self.max_coefficients);
-        if scratch.slots.len() < 4 * levels || scratch.slots[0].len() < slot_bytes {
-            return Err(HasseError::ScratchMismatch);
-        }
+        assert!(
+            scratch.slots.len() >= 4 * levels && scratch.slots[0].len() >= slot_bytes,
+            "JetPlan::run_translation: scratch recursion slots are smaller than the request"
+        );
         // A translation of a `count`-coefficient polynomial has at most
         // `count` nonzero coefficients, so the recursion below carries
         // `min(s, count)` live orders: subtree work is bounded by the
@@ -404,7 +407,6 @@ impl<F: PolynomialField> JetPlan<F> {
             orders,
             scratch,
         );
-        Ok(())
     }
 
     /// The divide-and-conquer translation, writing `orders` rows into
@@ -555,12 +557,11 @@ impl<F: PolynomialField> JetPlan<F> {
         point: Elem<F>,
         multiplicity: usize,
         max_coefficients: usize,
-    ) -> Result<Vec<Vec<u8>>, HasseError> {
+    ) -> Result<Vec<Vec<u8>>, AllocationError> {
         let depth = recursion_depth(max_coefficients);
-        let s_bytes = rows_bytes("jet translation power rows", multiplicity, 1, F::BYTES)?;
+        let s_bytes = rows_bytes("jet translation power rows", multiplicity, 1, F::BYTES);
         let full = multiplicity.saturating_add(multiplicity).saturating_sub(1);
-        let mut convolution = ConvolutionScratch::<F>::new(multiplicity, multiplicity, 1)
-            .map_err(HasseError::from)?;
+        let mut convolution = ConvolutionScratch::<F>::new(multiplicity, multiplicity, 1)?;
         if multiplicity > 1 {
             convolution.prepare_transform(full, 1)?;
         }
@@ -568,8 +569,10 @@ impl<F: PolynomialField> JetPlan<F> {
         let mut powers = Vec::new();
         powers
             .try_reserve_exact(depth)
-            .map_err(|_| HasseError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "jet translation powers",
+                elements: depth,
+                element_size: core::mem::size_of::<Vec<u8>>(),
             })?;
         // p_0 = a + T, truncated: coefficient row 0 is `a`, row 1 is one.
         let mut current = zeroed(s_bytes, "jet translation power rows")?;
@@ -589,7 +592,7 @@ impl<F: PolynomialField> JetPlan<F> {
                     multiplicity,
                     &mut convolution,
                 )
-                .map_err(HasseError::from)?;
+                .map_err(crate::error::ProductError::into_allocation)?;
                 current.copy_from_slice(&scratch_product);
             }
             // The level takes its own copy (one fallible allocation per
@@ -603,11 +606,15 @@ impl<F: PolynomialField> JetPlan<F> {
 }
 
 /// A zero-filled buffer reserved fallibly.
-fn zeroed(bytes: usize, context: &'static str) -> Result<Vec<u8>, HasseError> {
+fn zeroed(bytes: usize, context: &'static str) -> Result<Vec<u8>, AllocationError> {
     let mut buffer = Vec::new();
     buffer
         .try_reserve_exact(bytes)
-        .map_err(|_| HasseError::AllocationFailed { context })?;
+        .map_err(|_| AllocationError {
+            context,
+            elements: bytes,
+            element_size: 1,
+        })?;
     buffer.resize(bytes, 0);
     Ok(buffer)
 }

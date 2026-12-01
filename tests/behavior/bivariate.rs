@@ -12,6 +12,23 @@ use poly_ring::{poly::BivariatePolynomial, poly::Polynomial, poly::WeightedTerm,
 #[cfg(feature = "fft")]
 use poly_ring::poly::PolynomialProductScratch;
 
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
+
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
 }
@@ -159,7 +176,7 @@ fn weighted_order_and_geometry_hold() {
     )
     .unwrap();
     assert_eq!(
-        tied.weighted_leading_term(2).expect("leading"),
+        tied.weighted_leading_term(2),
         Some(WeightedTerm {
             x_degree: 0,
             y_degree: 1,
@@ -171,10 +188,9 @@ fn weighted_order_and_geometry_hold() {
     // wrapped value: a row above Y^0 scales by the huge weight.
     let huge = rows::<Mersenne31>(&[&[], &[], &[m31(1)]]);
     let overflow = (usize::MAX / 2) + 2;
-    assert!(matches!(
-        huge.weighted_leading_term(overflow),
-        Err(poly_ring::ConfigError::GeometryOverflow { .. })
-    ));
+    panics_with("", || {
+        let _ = huge.weighted_leading_term(overflow);
+    });
 
     // Setting the top row to zero re-normalizes; the zero polynomial has
     // no rows.
@@ -267,12 +283,9 @@ fn packed_row_ingress_holds_its_contract() {
     let mut intact = rows::<Mersenne31>(&[&[m31(1)]]);
     let partial = vec![0_u8; element - 1];
     let before = intact.clone();
-    assert!(matches!(
-        intact.assign_y_coefficients_packed([&partial[..]].into_iter()),
-        Err(poly_ring::PolynomialError::Config(
-            poly_ring::ConfigError::BufferLength { .. }
-        ))
-    ));
+    panics_with("", || {
+        let _ = intact.assign_y_coefficients_packed([&partial[..]].into_iter());
+    });
     assert_eq!(intact, before);
 
     // Empty input resets to zero.

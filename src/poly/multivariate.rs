@@ -17,7 +17,7 @@ use fgf::{Elem, FieldElem};
 use super::bivariate::BivariatePolynomial;
 use super::dense::Polynomial;
 use super::monomial::{MonomialOrder, MultiIndex, Term};
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::AllocationError;
 
 /// A sparse multivariate polynomial in `N` variables.
 ///
@@ -86,10 +86,13 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::GeometryOverflow`] when the term count cannot
-    /// be represented and [`ConfigError::AllocationFailed`] when the merged
-    /// storage cannot be reserved.
-    pub fn add(&self, rhs: &Self) -> Result<Self, ConfigError> {
+    /// Returns [`AllocationError`] when the merged storage cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the merged term count cannot be represented.
+    pub fn add(&self, rhs: &Self) -> Result<Self, AllocationError> {
         Ok(Self {
             terms: merge_terms::<F, N>(&self.terms, &rhs.terms, false)?,
         })
@@ -100,7 +103,7 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     /// # Errors
     ///
     /// As [`Self::add`].
-    pub fn sub(&self, rhs: &Self) -> Result<Self, ConfigError> {
+    pub fn sub(&self, rhs: &Self) -> Result<Self, AllocationError> {
         Ok(Self {
             terms: merge_terms::<F, N>(&self.terms, &rhs.terms, true)?,
         })
@@ -110,9 +113,9 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] reserved for later allocation-tracking
-    /// strategies; a zero scale yields the canonical zero polynomial.
-    pub fn scaled(&self, scale: Elem<F>) -> Result<Self, ConfigError> {
+    /// Returns [`AllocationError`] when the copied term storage cannot be
+    /// reserved; a zero scale yields the canonical zero polynomial.
+    pub fn scaled(&self, scale: Elem<F>) -> Result<Self, AllocationError> {
         let mut terms = self.terms.clone();
         if scale.is_zero() {
             terms.clear();
@@ -128,25 +131,27 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::GeometryOverflow`] when a pair count or an
-    /// exponent sum cannot be represented and
-    /// [`ConfigError::AllocationFailed`] when the product storage cannot be
+    /// Returns [`AllocationError`] when the product storage cannot be
     /// reserved.
-    pub fn multiply(&self, rhs: &Self) -> Result<Self, ConfigError> {
+    ///
+    /// # Panics
+    ///
+    /// Panics when a pair count or an exponent sum cannot be represented.
+    pub fn multiply(&self, rhs: &Self) -> Result<Self, AllocationError> {
         if self.is_zero() || rhs.is_zero() {
             return Ok(Self::zero());
         }
-        let pair_count =
-            self.terms
-                .len()
-                .checked_mul(rhs.terms.len())
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "multivariate product term count",
-                })?;
+        let pair_count = self
+            .terms
+            .len()
+            .checked_mul(rhs.terms.len())
+            .unwrap_or_else(|| {
+                panic!("SparsePolynomial::multiply: product term count exceeds the address space")
+            });
         let mut products = Vec::new();
         products
             .try_reserve_exact(pair_count)
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "multivariate product terms",
                 elements: pair_count,
                 element_size: core::mem::size_of::<Term<F, N>>(),
@@ -154,7 +159,7 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
         for left in &self.terms {
             for right in &rhs.terms {
                 products.push(Term {
-                    exponents: left.exponents.checked_add(&right.exponents)?,
+                    exponents: left.exponents.checked_add(&right.exponents),
                     coefficient: left.coefficient.mul(right.coefficient),
                 });
             }
@@ -184,14 +189,13 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::GeometryOverflow`] when the term count cannot
-    /// be represented and [`ConfigError::AllocationFailed`] when the
-    /// derivative storage cannot be reserved.
-    pub fn hasse_derivative(&self, order: &MultiIndex<N>) -> Result<Self, ConfigError> {
+    /// Returns [`AllocationError`] when the derivative storage cannot be
+    /// reserved.
+    pub fn hasse_derivative(&self, order: &MultiIndex<N>) -> Result<Self, AllocationError> {
         let mut terms = Vec::new();
         terms
             .try_reserve_exact(self.terms.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "multivariate derivative terms",
                 elements: self.terms.len(),
                 element_size: core::mem::size_of::<Term<F, N>>(),
@@ -270,66 +274,48 @@ impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::BufferLength`] (context
-    /// `"multivariate jet output"`, byte counts) when `output` does not hold
-    /// exactly `orders.len()` elements; nothing is written. Returns
-    /// [`ConfigError::GeometryOverflow`] when a byte count cannot be
-    /// represented.
+    /// # Panics
+    ///
+    /// Panics when `output` does not hold exactly `orders.len()` elements;
+    /// nothing is written.
     pub fn evaluate_jet_into(
         &self,
         point: &[Elem<F>; N],
         orders: &[MultiIndex<N>],
         output: &mut [Elem<F>],
-    ) -> Result<(), ConfigError> {
-        let unit = core::mem::size_of::<Elem<F>>();
-        if output.len() != orders.len() {
-            let expected = orders
-                .len()
-                .checked_mul(unit)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "multivariate jet output",
-                })?;
-            let actual = output
-                .len()
-                .checked_mul(unit)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "multivariate jet output",
-                })?;
-            return Err(ConfigError::BufferLength {
-                context: "multivariate jet output",
-                expected,
-                actual,
-            });
-        }
+    ) {
+        assert!(
+            output.len() == orders.len(),
+            "evaluate_jet_into: multivariate jet output expects {} elements, found {}",
+            orders.len(),
+            output.len()
+        );
         for (slot, order) in output.iter_mut().zip(orders) {
             *slot = self.evaluate_hasse(point, order);
         }
-        Ok(())
     }
 
     /// The leading term under `order`, if any term exists.
     ///
     /// Storage order is untouched; only the answer is ranked.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// Returns [`ConfigError::GeometryOverflow`] when a weighted or total
-    /// degree comparison cannot be represented.
-    pub fn leading_term(
-        &self,
-        order: &MonomialOrder<N>,
-    ) -> Result<Option<&Term<F, N>>, ConfigError> {
+    /// Panics when a weighted or total degree comparison cannot be
+    /// represented.
+    #[must_use]
+    pub fn leading_term(&self, order: &MonomialOrder<N>) -> Option<&Term<F, N>> {
         let mut leading: Option<&Term<F, N>> = None;
         for term in &self.terms {
             let is_larger = match leading {
                 None => true,
-                Some(current) => order.compare(&term.exponents, &current.exponents)?.is_gt(),
+                Some(current) => order.compare(&term.exponents, &current.exponents).is_gt(),
             };
             if is_larger {
                 leading = Some(term);
             }
         }
-        Ok(leading)
+        leading
     }
 }
 
@@ -345,17 +331,14 @@ fn merge_terms<F: FieldBuffer, const N: usize>(
     left: &[Term<F, N>],
     right: &[Term<F, N>],
     negate_right: bool,
-) -> Result<Vec<Term<F, N>>, ConfigError> {
-    let capacity = left
-        .len()
-        .checked_add(right.len())
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "multivariate sum term count",
-        })?;
+) -> Result<Vec<Term<F, N>>, AllocationError> {
+    let capacity = left.len().checked_add(right.len()).unwrap_or_else(|| {
+        panic!("SparsePolynomial::add: multivariate sum term count exceeds the address space")
+    });
     let mut terms = Vec::new();
     terms
         .try_reserve_exact(capacity)
-        .map_err(|_| ConfigError::AllocationFailed {
+        .map_err(|_| AllocationError {
             context: "multivariate sum terms",
             elements: capacity,
             element_size: core::mem::size_of::<Term<F, N>>(),
@@ -440,24 +423,25 @@ impl<F: FieldBuffer> SparsePolynomial<F, 2> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::GeometryOverflow`] when the term count cannot
-    /// be represented and [`ConfigError::AllocationFailed`] when the term
-    /// storage cannot be reserved.
-    pub fn from_bivariate(value: &BivariatePolynomial<F>) -> Result<Self, ConfigError> {
+    /// Returns [`AllocationError`] when the term storage cannot be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the term count cannot be represented.
+    pub fn from_bivariate(value: &BivariatePolynomial<F>) -> Result<Self, AllocationError> {
         let term_count = value
             .y_coefficients()
             .iter()
             .try_fold(0_usize, |total, row| {
-                total
-                    .checked_add(row.coefficient_count())
-                    .ok_or(ConfigError::GeometryOverflow {
-                        context: "sparse term count",
-                    })
-            })?;
+                total.checked_add(row.coefficient_count())
+            })
+            .unwrap_or_else(|| {
+                panic!("SparsePolynomial::from_bivariate: term count exceeds the address space")
+            });
         let mut terms = Vec::new();
         terms
             .try_reserve_exact(term_count)
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "sparse bivariate terms",
                 elements: term_count,
                 element_size: core::mem::size_of::<Term<F, 2>>(),
@@ -480,9 +464,13 @@ impl<F: FieldBuffer> SparsePolynomial<F, 2> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] for geometry overflow or a
-    /// failed row or row-buffer reservation.
-    pub fn to_bivariate(&self) -> Result<BivariatePolynomial<F>, PolynomialError> {
+    /// Returns [`AllocationError`] for a failed row or row-buffer
+    /// reservation.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a row or column count cannot be represented.
+    pub fn to_bivariate(&self) -> Result<BivariatePolynomial<F>, AllocationError> {
         if self.is_zero() {
             return Ok(BivariatePolynomial::zero());
         }
@@ -493,22 +481,21 @@ impl<F: FieldBuffer> SparsePolynomial<F, 2> {
             y_max = y_max.max(y_degree);
             x_max = x_max.max(x_degree);
         }
-        let row_count = y_max.checked_add(1).ok_or(ConfigError::GeometryOverflow {
-            context: "dense bivariate row count",
-        })?;
+        let row_count = y_max.checked_add(1).unwrap_or_else(|| {
+            panic!("SparsePolynomial::to_bivariate: dense bivariate row count exceeds the address space")
+        });
         // Column bound: rows grow lazily up to x_max + 1 coefficients, so
-        // the check is the allocation guard.
-        x_max.checked_add(1).ok_or(ConfigError::GeometryOverflow {
-            context: "dense bivariate column count",
-        })?;
+        // the check is the geometry guard.
+        x_max.checked_add(1).unwrap_or_else(|| {
+            panic!("SparsePolynomial::to_bivariate: dense bivariate column count exceeds the address space")
+        });
         let mut rows = Vec::new();
-        rows.try_reserve_exact(row_count).map_err(|_| {
-            PolynomialError::Config(ConfigError::AllocationFailed {
+        rows.try_reserve_exact(row_count)
+            .map_err(|_| AllocationError {
                 context: "dense bivariate rows",
                 elements: row_count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
-            })
-        })?;
+            })?;
         rows.resize_with(row_count, Polynomial::zero);
         for term in &self.terms {
             let [x_degree, y_degree] = *term.exponents.exponents();
@@ -524,13 +511,12 @@ impl<F: FieldBuffer> SparsePolynomial<F, 1> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::AllocationFailed`] when the term storage
-    /// cannot be reserved.
-    pub fn from_univariate(value: &Polynomial<F>) -> Result<Self, ConfigError> {
+    /// Returns [`AllocationError`] when the term storage cannot be reserved.
+    pub fn from_univariate(value: &Polynomial<F>) -> Result<Self, AllocationError> {
         let mut terms = Vec::new();
         terms
             .try_reserve_exact(value.coefficient_count())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "sparse univariate terms",
                 elements: value.coefficient_count(),
                 element_size: core::mem::size_of::<Term<F, 1>>(),
@@ -548,9 +534,8 @@ impl<F: FieldBuffer> SparsePolynomial<F, 1> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the dense buffer cannot be
-    /// reserved.
-    pub fn to_univariate(&self) -> Result<Polynomial<F>, PolynomialError> {
+    /// Returns [`AllocationError`] when the dense buffer cannot be reserved.
+    pub fn to_univariate(&self) -> Result<Polynomial<F>, AllocationError> {
         let mut result = Polynomial::zero();
         for term in &self.terms {
             result.set_coefficient(term.exponents.exponents()[0], term.coefficient)?;

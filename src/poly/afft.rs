@@ -16,7 +16,7 @@ use fgf::ops;
 use fgf::{Elem, FieldBuffer, binary::BinaryField};
 
 use super::ring::binomial_odd;
-use crate::error::{ConfigError, ProductError};
+use crate::error::{AllocationError, PlanCapacityError, ProductError};
 use crate::geometry::{checked_buffer_len, checked_product};
 use crate::poly::dense::Polynomial;
 
@@ -174,7 +174,7 @@ where
     let mut max_right = 0_usize;
     for index in 0..pair_count {
         let (left, right) = pair(index);
-        let full_count = full_product_count(left, right)?;
+        let full_count = full_product_count(left, right);
         max_full_count = max_full_count.max(full_count);
         max_left = max_left.max(left.coefficient_count());
         max_right = max_right.max(right.coefficient_count());
@@ -201,36 +201,37 @@ where
         }
     };
     let Some(transform_size) = max_full_count.checked_next_power_of_two() else {
-        if strategy == ProductStrategy::Afft {
-            return Err(ConfigError::GeometryOverflow {
-                context: "AFFT polynomial product size",
-            }
-            .into());
-        }
-        return schoolbook_batch_with(pair_count, pair, coefficient_count, output);
+        assert!(
+            strategy != ProductStrategy::Afft,
+            "multiply_batch_truncated_into: AFFT polynomial product size exceeds the address space"
+        );
+        return schoolbook_batch_with(pair_count, pair, coefficient_count, output)
+            .map_err(ProductError::from);
     };
 
     if !use_afft {
-        return schoolbook_batch_with(pair_count, pair, coefficient_count, output);
+        return schoolbook_batch_with(pair_count, pair, coefficient_count, output)
+            .map_err(ProductError::from);
     }
     // Sizes above `MAX_SIZE` are rejected before plan construction; `Auto`
     // falls back and a forced route reports the cap.
     let cap = TransformPlan::<F>::MAX_SIZE;
     if transform_size > cap {
         if strategy == ProductStrategy::Afft {
-            return Err(ProductError::Plan {
+            return Err(ProductError::PlanCapacity(PlanCapacityError {
                 size: transform_size,
                 cap,
-            });
+            }));
         }
-        return schoolbook_batch_with(pair_count, pair, coefficient_count, output);
+        return schoolbook_batch_with(pair_count, pair, coefficient_count, output)
+            .map_err(ProductError::from);
     }
 
     // Validate every work-buffer size, including the `Vec` byte limit,
     // before any plan is constructed: a geometry that cannot be represented
     // never allocates a plan first.
     let (pair_bytes, operand_row_bytes, operand_bytes, product_bytes, conversion_bytes) =
-        product_geometry::<F>(pair_count, transform_size)?;
+        product_geometry::<F>(pair_count, transform_size);
 
     if scratch.plan.as_ref().map(TransformPlan::size) != Some(transform_size) {
         scratch.plan = Some(TransformPlan::<F>::new(transform_size));
@@ -274,13 +275,11 @@ where
 
     for (lane, polynomial) in output.iter_mut().enumerate().take(pair_count) {
         let (left, right) = pair(lane);
-        let full_count = full_product_count(left, right)?;
+        let full_count = full_product_count(left, right);
         let result_count = full_count.min(coefficient_count);
-        let byte_len = result_count
-            .checked_mul(F::BYTES)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "AFFT result bytes",
-            })?;
+        let byte_len = result_count.checked_mul(F::BYTES).unwrap_or_else(|| {
+            panic!("multiply_batch_truncated_into: AFFT result bytes exceeds the address space")
+        });
         polynomial.set_zero();
         polynomial.resize_coefficients(result_count)?;
         for degree in 0..result_count {
@@ -360,8 +359,12 @@ pub(crate) fn afft_rows_convolve<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`ProductError`] when storage geometry fails or a batched product
-/// cannot be computed.
+/// Returns [`ProductError`] when a supporting buffer cannot be reserved or a
+/// batched product cannot be computed.
+///
+/// # Panics
+///
+/// Panics when a geometry count or byte length is not representable.
 pub fn substitute_y_affine_rows_truncated_into<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
     prefix: &Polynomial<F>,
@@ -379,11 +382,11 @@ pub fn substitute_y_affine_rows_truncated_into<F: BinaryField + FieldBuffer>(
         recycle_into_pool(output, pool);
         return Ok(());
     }
-    let power_count = y_degree
-        .checked_add(1)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "fast affine substitution powers",
-        })?;
+    let power_count = y_degree.checked_add(1).unwrap_or_else(|| {
+        panic!(
+            "substitute_y_affine_rows_truncated_into: fast affine substitution powers exceeds the address space"
+        )
+    });
 
     let mut prefix_powers = core::mem::take(&mut scratch.affine_powers);
     let mut products = core::mem::take(&mut scratch.affine_products);
@@ -392,7 +395,7 @@ pub fn substitute_y_affine_rows_truncated_into<F: BinaryField + FieldBuffer>(
         if prefix_powers.capacity() < power_count {
             prefix_powers
                 .try_reserve_exact(power_count.saturating_sub(prefix_powers.len()))
-                .map_err(|_| ConfigError::AllocationFailed {
+                .map_err(|_| AllocationError {
                     context: "fast affine substitution powers",
                     elements: power_count,
                     element_size: core::mem::size_of::<Polynomial<F>>(),
@@ -415,7 +418,7 @@ pub fn substitute_y_affine_rows_truncated_into<F: BinaryField + FieldBuffer>(
         if pair_indices.capacity() < power_count {
             pair_indices
                 .try_reserve_exact(power_count.saturating_sub(pair_indices.len()))
-                .map_err(|_| ConfigError::AllocationFailed {
+                .map_err(|_| AllocationError {
                     context: "fast affine substitution descriptors",
                     elements: power_count,
                     element_size: core::mem::size_of::<(usize, usize)>(),
@@ -492,16 +495,14 @@ pub(crate) fn prepare_rows<F: fgf::FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     count: usize,
     pool: &mut Vec<Polynomial<F>>,
-) -> Result<(), ProductError> {
+) -> Result<(), AllocationError> {
     recycle_into_pool(output, pool);
     if output.capacity() < count {
-        output
-            .try_reserve(count)
-            .map_err(|_| ConfigError::AllocationFailed {
-                context: "affine substitution rows",
-                elements: count,
-                element_size: core::mem::size_of::<Polynomial<F>>(),
-            })?;
+        output.try_reserve(count).map_err(|_| AllocationError {
+            context: "affine substitution rows",
+            elements: count,
+            element_size: core::mem::size_of::<Polynomial<F>>(),
+        })?;
     }
     for _ in 0..count {
         let mut row = pool.pop().unwrap_or_default();
@@ -516,7 +517,7 @@ fn schoolbook_batch_with<'a, F, P>(
     pair: P,
     coefficient_count: usize,
     output: &mut [Polynomial<F>],
-) -> Result<(), ProductError>
+) -> Result<(), AllocationError>
 where
     F: BinaryField + FieldBuffer,
     P: Fn(usize) -> (&'a Polynomial<F>, &'a Polynomial<F>),
@@ -531,11 +532,11 @@ where
 fn prepare_output<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     count: usize,
-) -> Result<(), ProductError> {
+) -> Result<(), AllocationError> {
     if output.capacity() < count {
         output
             .try_reserve(count - output.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "polynomial product outputs",
                 elements: count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
@@ -551,14 +552,16 @@ fn prepare_output<F: BinaryField + FieldBuffer>(
 fn full_product_count<F: BinaryField + FieldBuffer>(
     left: &Polynomial<F>,
     right: &Polynomial<F>,
-) -> Result<usize, ConfigError> {
+) -> usize {
     match (left.coefficient_count(), right.coefficient_count()) {
-        (0, _) | (_, 0) => Ok(0),
+        (0, _) | (_, 0) => 0,
         (left, right) => left
             .checked_add(right)
             .and_then(|sum| sum.checked_sub(1))
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "polynomial product coefficients",
+            .unwrap_or_else(|| {
+                panic!(
+                    "multiply_batch_truncated_into: polynomial product coefficients exceed the address space"
+                )
             }),
     }
 }
@@ -578,44 +581,43 @@ fn write_lane<F: BinaryField + FieldBuffer>(
 /// Check the packed row geometry for one `pair_count`-lane, `transform_size`
 /// row transform.
 ///
-/// Arithmetic overflow of a size computation is a [`ConfigError::GeometryOverflow`].
-/// A byte length that fits `usize` but exceeds the `Vec` limit is a
-/// [`ConfigError::AllocationFailed`] naming the buffer that cannot be
-/// reserved, matching what the reservation itself reports.
+/// Arithmetic overflow of a size computation and a byte length beyond the
+/// `Vec` limit both panic: they are geometry violations, before any buffer is
+/// reserved.
 fn product_geometry<F: BinaryField + FieldBuffer>(
     pair_count: usize,
     transform_size: usize,
-) -> Result<(usize, usize, usize, usize, usize), ConfigError> {
-    let pair_bytes = checked_product("AFFT product row bytes", pair_count, F::BYTES)?;
-    let operand_row_bytes = checked_product("AFFT operand row bytes", pair_bytes, 2)?;
-    let operand_bytes = checked_product("AFFT operand bytes", transform_size, operand_row_bytes)?;
-    let product_bytes = checked_product("AFFT product bytes", transform_size, pair_bytes)?;
+) -> (usize, usize, usize, usize, usize) {
+    let pair_bytes = checked_product("AFFT product row bytes", pair_count, F::BYTES);
+    let operand_row_bytes = checked_product("AFFT operand row bytes", pair_bytes, 2);
+    let operand_bytes = checked_product("AFFT operand bytes", transform_size, operand_row_bytes);
+    let product_bytes = checked_product("AFFT product bytes", transform_size, pair_bytes);
     let conversion_bytes = checked_product(
         "AFFT conversion bytes",
         conversion_scratch_elements(transform_size),
         operand_row_bytes,
-    )?;
-    checked_buffer_len("AFFT operands", operand_bytes)?;
-    checked_buffer_len("AFFT products", product_bytes)?;
-    checked_buffer_len("AFFT conversion scratch", conversion_bytes)?;
-    Ok((
+    );
+    checked_buffer_len("AFFT operands", operand_bytes);
+    checked_buffer_len("AFFT products", product_bytes);
+    checked_buffer_len("AFFT conversion scratch", conversion_bytes);
+    (
         pair_bytes,
         operand_row_bytes,
         operand_bytes,
         product_bytes,
         conversion_bytes,
-    ))
+    )
 }
 
 fn ensure_len(
     values: &mut Vec<u8>,
     required: usize,
     context: &'static str,
-) -> Result<(), ProductError> {
+) -> Result<(), AllocationError> {
     if required > values.len() {
         values
             .try_reserve_exact(required - values.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context,
                 elements: required,
                 element_size: 1,
@@ -631,22 +633,15 @@ mod tests {
 
     use crate::fields::Gf64;
 
-    /// A representable byte count beyond the `Vec` limit is reported as the
-    /// allocation failure the reservation produces, not as an arithmetic
-    /// overflow.
+    /// A representable byte count beyond the `Vec` limit is a geometry
+    /// violation and panics before any reservation.
     #[test]
-    fn operand_bytes_beyond_the_vec_limit_are_an_allocation_failure() {
+    #[should_panic(expected = "AFFT operands exceeds the maximum buffer length")]
+    fn operand_bytes_beyond_the_vec_limit_panic() {
         // Gf64: 2^39 lanes pack into 2^42-byte rows, doubled to 2^43; a
         // 2^20-row transform then needs 2^63 operand bytes. The `usize`
         // multiplication is exact, but no `Vec<u8>` can reserve it
         // (`isize::MAX` is 2^63 - 1).
-        assert_eq!(
-            product_geometry::<Gf64>(1 << 39, 1 << 20).map(|_| ()),
-            Err(ConfigError::AllocationFailed {
-                context: "AFFT operands",
-                elements: 1 << 63,
-                element_size: 1,
-            })
-        );
+        let _ = product_geometry::<Gf64>(1 << 39, 1 << 20);
     }
 }

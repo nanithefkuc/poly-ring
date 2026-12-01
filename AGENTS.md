@@ -185,6 +185,28 @@ covers export paths only; methods, impls, or signatures added under
 `cfg(feature = "internals")` are excluded by rule F4 and review, not by this
 check.
 
+## Error classification
+
+Umbrella E1–E4 decides whether a broken contract is a compile-time
+assertion, a panic, or a value. Moving a row is an API change.
+
+| Check | Class | Evidence test |
+| --- | --- | --- |
+| Const-generic capacities and type-parameter bounds | E1, compile time | Sealed `PolynomialField`, `BinaryField`/`HasGenerator` bounds in `tests/behavior/admitted_fields.rs` |
+| Type-dependent construction limits | E2, none | Every such limit is an E1 bound or an E3 representable-range check |
+| Representable-size geometry: a derived length, offset, or byte count that overflows `usize` or exceeds the `Vec` limit | E3, panic before writes | `capacity_limits::convolution_huge_maxima…`, `transform_limits::unrepresentable…`, `eval_instantiations::validation…` |
+| Caller buffer geometry: slice and byte lengths that disagree with the declared operand, output, or plan | E3, panic before writes | `remainder::zero_modulus…`, `eval_branches::remainder_validation…`, `convolution_coverage::buffer_and_capacity…` |
+| Caller scratch geometry: coefficient, lane, or batch capacity, or a scratch built for another plan/tree | E3, panic before writes | `eval_branches::multiplicity_zero_weight_and_scratch_mismatch`, `prepared_evaluation::remainder_validation…`, `capacity_limits::remainder_tree…` |
+| Empty support or zero size where a count is required | E3, panic before writes | `eval_branches::empty_and_zero_support…` |
+| Allocation refusal of a reservation poly-ring makes itself | E4, `AllocationError` | `behavior::alloc_resistance`, `eval_error_coverage::*_reservation_failure` |
+| Data-dependent algebraic outcome (zero divisor, non-exact division, constant modulus, non-invertible residue, zero constant term, zero polynomial factorization, not square-free, mixed factor degree, duplicate points, not a subspace, field capacity, plan capacity, resource limit, zero bivariate polynomial, not linearized, internal invariant) | E4, one struct or a small operation-family enum | `behavior::factorization`, `behavior::roots`, `behavior::eval_edges`, `behavior::quotient`, `eval_error_coverage` |
+| Input polynomial above a plan's prepared coefficient bound | E4, `CoefficientCapacityError` | `eval_error_coverage::prime_derivative…`, `eval_instantiations::validation…` |
+
+Every E3 panic names the operation. Every E4 type represents one documented
+condition; operation-family enums only combine a data outcome with
+`AllocationError`. `#[non_exhaustive]` is reserved for types whose payloads
+may grow.
+
 ## Backend selection
 
 This crate owns no SIMD kernels and no detection. `simdispatch`, reached

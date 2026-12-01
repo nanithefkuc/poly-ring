@@ -4,7 +4,7 @@
 use crate::fields::{FanPaar8, Gf8B, Gf16, Gf32, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{PolynomialError, poly::Polynomial, poly::truncated_eea};
+use poly_ring::{SeriesError, ZeroConstantTermError, poly::Polynomial, poly::truncated_eea};
 
 use crate::oracles;
 use oracles::{naive_series_inverse, noise, noise_unit, reference_berlekamp_massey};
@@ -52,15 +52,15 @@ fn assert_series_identities<F: FieldBuffer>() {
     .expect("zero-constant polynomial");
     assert_eq!(
         zero_constant.inverse_mod_x_power(4),
-        Err(PolynomialError::ZeroConstantTerm {
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
             context: "truncated power-series inversion"
-        })
+        }))
     );
     assert_eq!(
         Polynomial::<F>::zero().inverse_mod_x_power(4),
-        Err(PolynomialError::ZeroConstantTerm {
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
             context: "truncated power-series inversion"
-        })
+        }))
     );
 
     // reverse: X^d · p(1/X) has the coefficients in the opposite order.
@@ -230,7 +230,7 @@ fn prime_series_identities_hold() {
         let shifted = unit.shifted(1).expect("X · a");
         assert!(matches!(
             shifted.inverse_mod_x_power(4),
-            Err(PolynomialError::ZeroConstantTerm { .. })
+            Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError { .. }))
         ));
     }
     check::<Mersenne31>();

@@ -5,8 +5,9 @@ use crate::fields::{Gf8B, Gf16};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    RootError, poly::Polynomial, roots::BaseFieldRoots, roots::chien_roots,
-    roots::linearized_roots, roots::roth_ruckenstein_roots,
+    NotLinearizedError, RootError, ZeroBivariatePolynomialError, poly::Polynomial,
+    roots::BaseFieldRoots, roots::chien_roots, roots::linearized_roots,
+    roots::roth_ruckenstein_roots,
 };
 
 use crate::oracles;
@@ -155,7 +156,7 @@ fn assert_linearized_agreement<F: fgf::binary::BinaryField + FieldBuffer + fgf::
     .expect("degree 3");
     assert_eq!(
         linearized_roots(&bad, Elem::<F>::ZERO),
-        Err(RootError::NotLinearized { degree: 3 })
+        Err(RootError::NotLinearized(NotLinearizedError { degree: 3 }))
     );
 }
 
@@ -231,7 +232,9 @@ fn roth_ruckenstein_finds_planted_roots() {
             2,
             poly_ring::roots::RothRuckensteinLimits::new(10_000, 64)
         ),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(RootError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
 }
 

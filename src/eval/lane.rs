@@ -23,7 +23,7 @@ use fgf::Elem;
 use fgf::FieldBuffer;
 use fgf::ops;
 
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::AllocationError;
 
 /// Caller-owned reusable storage for the lane-parallel Horner route.
 ///
@@ -51,10 +51,13 @@ impl<F: FieldBuffer> LaneScratch<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] through [`PolynomialError`] when the byte
-    /// geometry overflows or a reservation fails.
-    pub(crate) fn ensure(&mut self, count: usize) -> Result<(), PolynomialError> {
-        let bytes = lane_bytes::<F>(count)?;
+    /// Returns [`AllocationError`] when a reservation fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the byte geometry overflows `usize`.
+    pub(crate) fn ensure(&mut self, count: usize) -> Result<(), AllocationError> {
+        let bytes = lane_bytes::<F>(count);
         ensure_buffer(&mut self.accumulator, bytes)?;
         ensure_buffer(&mut self.points, bytes)?;
         Ok(())
@@ -67,24 +70,19 @@ impl<F: FieldBuffer> LaneScratch<F> {
         coefficients: &[u8],
         coefficient_count: usize,
         points: &[Elem<F>],
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         if points.is_empty() {
             return Ok(());
         }
-        let coefficient_bytes =
-            coefficient_count
-                .checked_mul(F::BYTES)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "lane evaluation coefficients",
-                })?;
-        if coefficients.len() != coefficient_bytes {
-            return Err(PolynomialError::Config(ConfigError::BufferLength {
-                context: "lane evaluation coefficients",
-                expected: coefficient_bytes,
-                actual: coefficients.len(),
-            }));
-        }
-        let lane_bytes = lane_bytes::<F>(points.len())?;
+        let coefficient_bytes = coefficient_count.checked_mul(F::BYTES).unwrap_or_else(|| {
+            panic!("LaneScratch::horner: lane evaluation coefficients exceeds the address space")
+        });
+        crate::geometry::require_len(
+            "LaneScratch::horner lane evaluation coefficients",
+            coefficient_bytes,
+            coefficients.len(),
+        );
+        let lane_bytes = lane_bytes::<F>(points.len());
         self.ensure(points.len())?;
         for (slot, &point) in self.points[..lane_bytes]
             .chunks_exact_mut(F::BYTES)
@@ -123,24 +121,21 @@ impl<F: FieldBuffer> LaneScratch<F> {
 ///
 /// # Errors
 ///
-/// Returns [`ConfigError`] through [`PolynomialError`] when a buffer length
-/// disagrees with the geometry or a reservation fails.
+/// Returns [`AllocationError`] when a reservation fails.
+///
+/// # Panics
+///
+/// Panics when a buffer length disagrees with the geometry.
 pub(crate) fn evaluate_lane_into<F: FieldBuffer>(
     values: &mut [Elem<F>],
     coefficients: &[u8],
     coefficient_count: usize,
     points: &[Elem<F>],
     scratch: &mut LaneScratch<F>,
-) -> Result<(), PolynomialError> {
-    if values.len() != points.len() {
-        return Err(PolynomialError::Config(ConfigError::BufferLength {
-            context: "lane evaluation values",
-            expected: points.len(),
-            actual: values.len(),
-        }));
-    }
+) -> Result<(), AllocationError> {
+    crate::geometry::require_len("evaluate_lane_into", points.len(), values.len());
     scratch.horner(coefficients, coefficient_count, points)?;
-    let lane_bytes = lane_bytes::<F>(points.len())?;
+    let lane_bytes = lane_bytes::<F>(points.len());
     let accumulator = scratch.values(lane_bytes);
     for (destination, source) in values.iter_mut().zip(accumulator.chunks_exact(F::BYTES)) {
         *destination = F::decode(source);
@@ -156,23 +151,20 @@ pub(crate) fn evaluate_lane_into<F: FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`ConfigError`] through [`PolynomialError`] when a buffer length
-/// disagrees with the geometry or a reservation fails.
+/// Returns [`AllocationError`] when a reservation fails.
+///
+/// # Panics
+///
+/// Panics when a buffer length disagrees with the geometry.
 pub(crate) fn evaluate_lane_packed_into<F: FieldBuffer>(
     values: &mut [u8],
     coefficients: &[u8],
     coefficient_count: usize,
     points: &[Elem<F>],
     scratch: &mut LaneScratch<F>,
-) -> Result<(), PolynomialError> {
-    let lane_bytes = lane_bytes::<F>(points.len())?;
-    if values.len() != lane_bytes {
-        return Err(PolynomialError::Config(ConfigError::BufferLength {
-            context: "lane evaluation values",
-            expected: lane_bytes,
-            actual: values.len(),
-        }));
-    }
+) -> Result<(), AllocationError> {
+    let lane_bytes = lane_bytes::<F>(points.len());
+    crate::geometry::require_len("evaluate_lane_packed_into", lane_bytes, values.len());
     scratch.horner(coefficients, coefficient_count, points)?;
     let accumulator = scratch.values(lane_bytes);
     values.copy_from_slice(accumulator);
@@ -180,21 +172,18 @@ pub(crate) fn evaluate_lane_packed_into<F: FieldBuffer>(
 }
 
 /// The packed byte length of `count` field lanes.
-fn lane_bytes<F: FieldBuffer>(count: usize) -> Result<usize, PolynomialError> {
+fn lane_bytes<F: FieldBuffer>(count: usize) -> usize {
     count
         .checked_mul(F::BYTES)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "lane evaluation points",
-        })
-        .map_err(PolynomialError::from)
+        .unwrap_or_else(|| panic!("lane evaluation points exceeds the address space"))
 }
 
 /// Reserve a byte buffer up to `required` without shrinking it.
-fn ensure_buffer(buffer: &mut Vec<u8>, required: usize) -> Result<(), PolynomialError> {
+fn ensure_buffer(buffer: &mut Vec<u8>, required: usize) -> Result<(), AllocationError> {
     if required > buffer.len() {
         buffer
             .try_reserve_exact(required - buffer.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "lane evaluation buffers",
                 elements: required,
                 element_size: 1,

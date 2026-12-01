@@ -14,9 +14,24 @@ use fgf::Field;
 use fgf::FieldBuffer;
 use fgf::FieldElem;
 use fgf::binary::BinaryField;
-use poly_ring::{
-    ConfigError, PolynomialError, RootError, poly::Polynomial, roots::linearized_roots,
-};
+use poly_ring::{NotLinearizedError, RootError, poly::Polynomial, roots::linearized_roots};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -39,14 +54,9 @@ fn zero_linearized_nonzero_affine_returns_empty() {
 /// geometry overflow.
 #[test]
 fn zero_linearized_over_gf64_reports_geometry_overflow() {
-    assert_eq!(
-        linearized_roots(&Polynomial::<Gf64>::zero(), Elem::<Gf64>::ZERO).map(|_| ()),
-        Err(RootError::Polynomial(PolynomialError::Config(
-            ConfigError::GeometryOverflow {
-                context: "linearized roots of the zero polynomial",
-            }
-        )))
-    );
+    panics_with("linearized roots of the zero polynomial", || {
+        let _ = linearized_roots(&Polynomial::<Gf64>::zero(), Elem::<Gf64>::ZERO);
+    });
 }
 
 /// The zero linearized polynomial with zero affine constant enumerates
@@ -174,7 +184,7 @@ fn non_linearized_coefficient_names_the_offending_degree() {
             b(0)
         )
         .map(|_| ()),
-        Err(RootError::NotLinearized { degree: 0 })
+        Err(RootError::NotLinearized(NotLinearizedError { degree: 0 }))
     );
     assert_eq!(
         linearized_roots(
@@ -182,7 +192,7 @@ fn non_linearized_coefficient_names_the_offending_degree() {
             b(0)
         )
         .map(|_| ()),
-        Err(RootError::NotLinearized { degree: 3 })
+        Err(RootError::NotLinearized(NotLinearizedError { degree: 3 }))
     );
 }
 

@@ -9,11 +9,13 @@ mod fields;
 use fgf::Elem;
 use fields::{Gf8B, Mersenne31};
 use poly_ring::{
-    ConfigError, DomainError, EvalError, FactorizationError, HasseError, HermiteError,
-    PolynomialError, RootError, derivative::DerivativePlan, eval::MultiplicityPlan,
-    eval::MultipointScratch, eval::RemainderTree, eval::evaluate_multipoint_into,
-    eval::interpolate_lagrange, internals::MULTIPOINT_LANE_STEP_CROSSOVER, jet::JetPlan,
-    poly::ModulusPlan, poly::Polynomial,
+    AllocationError, ArbitraryDomainError, CoefficientCapacityError, ConstantModulusError,
+    DuplicatePointError, FactorizationError, FactorizationInvariantError, InverseError,
+    ModulusError, NotEqualDegreeError, NotInvertibleError, NotLinearizedError, NotSquareFreeError,
+    ResourceLimitError, RootError, RootInvariantError, ZeroFactorDegreeError, ZeroPolynomialError,
+    derivative::DerivativePlan, eval::MultiplicityPlan, eval::MultipointScratch,
+    eval::RemainderTree, eval::evaluate_multipoint_into, eval::interpolate_lagrange,
+    internals::MULTIPOINT_LANE_STEP_CROSSOVER, jet::JetPlan, poly::ModulusPlan, poly::Polynomial,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -114,121 +116,99 @@ fn refuse_after<R>(size: usize, allowed: usize, operation: impl FnOnce() -> R) -
 fn quotient_ring_rejects_constant_modulus_and_noninvertible_residue() {
     let unit = Polynomial::<Gf8B>::from_coefficients(&[b(1)]).expect("unit");
     let error = ModulusPlan::new(&unit).expect_err("constant modulus");
-    assert_eq!(error, PolynomialError::ConstantModulus);
+    assert_eq!(error, ModulusError::ConstantModulus(ConstantModulusError));
     assert!(format!("{error}").contains("modulus"));
 
     let modulus = Polynomial::<Gf8B>::from_coefficients(&[b(1), b(0), b(1)]).expect("modulus");
     let plan = ModulusPlan::new(&modulus).expect("plan");
     let zero = Polynomial::<Gf8B>::zero();
     let error = plan.inverse(&zero).expect_err("zero residue");
-    assert_eq!(error, PolynomialError::NotInvertibleModulo);
+    assert_eq!(error, InverseError::NotInvertible(NotInvertibleError));
     assert!(format!("{error}").contains("invertible"));
 }
 
-/// Conversions into `FactorizationError` wrap their cause, and every variant
-/// renders its payload so distinct failures stay distinct.
+/// Every factorization error type renders its single condition.
 #[test]
-fn factorization_errors_wrap_causes_and_render_payloads() {
-    let from_polynomial = FactorizationError::from(PolynomialError::DivisionByZero);
-    assert_eq!(
-        from_polynomial,
-        FactorizationError::Polynomial(PolynomialError::DivisionByZero)
-    );
-    assert!(format!("{from_polynomial}").contains("division by zero"));
-
-    let config = ConfigError::FieldCapacityExceeded {
-        points: 300,
-        field_order: 256,
-    };
-    let from_config = FactorizationError::from(config);
-    assert_eq!(
-        from_config,
-        FactorizationError::Polynomial(PolynomialError::Config(config))
-    );
-    let rendered = format!("{from_config}");
-    assert!(rendered.contains("300") && rendered.contains("256"));
-
-    let not_equal_degree = FactorizationError::NotEqualDegree { factor_degree: 7 };
-    let invariant = FactorizationError::Invariant {
+fn factorization_errors_render_their_conditions() {
+    let not_equal_degree =
+        FactorizationError::NotEqualDegree(NotEqualDegreeError { factor_degree: 7 });
+    let invariant = FactorizationError::Invariant(FactorizationInvariantError {
         reason: "synthetic identity",
-    };
+    });
+    let allocation = FactorizationError::Allocation(AllocationError {
+        context: "factor table",
+        elements: 8,
+        element_size: 1,
+    });
     let rendered = [
-        format!("{}", FactorizationError::ZeroPolynomial),
-        format!("{}", FactorizationError::ZeroFactorDegree),
-        format!("{}", FactorizationError::NotSquareFree),
+        format!(
+            "{}",
+            FactorizationError::ZeroPolynomial(ZeroPolynomialError)
+        ),
+        format!(
+            "{}",
+            FactorizationError::ZeroFactorDegree(ZeroFactorDegreeError)
+        ),
+        format!("{}", FactorizationError::NotSquareFree(NotSquareFreeError)),
         format!("{not_equal_degree}"),
         format!("{invariant}"),
-        format!("{from_config}"),
+        format!("{allocation}"),
     ];
     assert!(rendered[3].contains('7'));
     assert!(rendered[4].contains("synthetic identity"));
+    assert!(rendered[5].contains("factor table"));
     let mut distinct = rendered.to_vec();
     distinct.sort();
     distinct.dedup();
     assert_eq!(distinct.len(), rendered.len());
 }
 
-/// Conversions into `RootError` preserve the nested failure, and the
-/// product- and factorization-carrying arms render their payloads.
+/// Root error types render their single conditions.
 #[test]
-fn root_errors_wrap_nested_causes() {
-    let zero_polynomial = FactorizationError::ZeroPolynomial;
-    let from_factorization = RootError::from(zero_polynomial);
-    assert_eq!(
-        from_factorization,
-        RootError::Factorization(zero_polynomial)
-    );
-    assert!(format!("{from_factorization}").contains("256").eq(&false));
-
-    let limit = RootError::ResourceLimitExceeded {
+fn root_errors_render_their_conditions() {
+    let limit = RootError::ResourceLimit(ResourceLimitError {
         resource: "lift budget",
         required: 12,
         limit: 8,
-    };
+    });
     let rendered = format!("{limit}");
     assert!(rendered.contains("12") && rendered.contains("8"));
 
-    let product = RootError::Product(poly_ring::ProductError::Polynomial(
-        PolynomialError::DivisionByZero,
-    ));
-    assert!(format!("{product}").contains("division by zero"));
-    assert_ne!(product, from_factorization);
+    let not_linearized = RootError::NotLinearized(NotLinearizedError { degree: 3 });
+    assert!(format!("{not_linearized}").contains('3'));
+
+    let invariant = RootError::Invariant(RootInvariantError {
+        reason: "synthetic identity",
+    });
+    assert!(format!("{invariant}").contains("synthetic identity"));
+
+    let allocation = RootError::Allocation(AllocationError {
+        context: "root output",
+        elements: 4,
+        element_size: 1,
+    });
+    assert!(format!("{allocation}").contains("root output"));
+    assert_ne!(format!("{allocation}"), format!("{invariant}"));
 }
 
-/// Config, polynomial, domain, evaluation, and Hermite errors render the
-/// nested payload through their forwarding arms.
+/// Allocation and arbitrary-domain errors render their payloads.
 #[test]
-fn wrapped_evaluation_errors_render_the_nested_payload() {
-    let scratch_too_small = ConfigError::ScratchTooSmall {
+fn allocation_and_domain_errors_render_the_payload() {
+    let allocation = AllocationError {
         context: "lane capacity probe",
-        required: 9,
-        available: 2,
+        elements: 9,
+        element_size: 1,
     };
-    let domain = DomainError::from(scratch_too_small);
-    assert_eq!(domain, DomainError::Config(scratch_too_small));
-    let rendered = format!("{domain}");
-    assert!(rendered.contains('9') && rendered.contains('2'));
+    let rendered = format!("{allocation}");
+    assert!(rendered.contains("lane capacity probe") && rendered.contains('9'));
 
-    let evaluation = EvalError::from(PolynomialError::DivisionByZero);
-    assert_eq!(
-        evaluation,
-        EvalError::Polynomial(PolynomialError::DivisionByZero)
-    );
-    assert!(format!("{evaluation}").contains("division by zero"));
-
-    let overflow = ConfigError::GeometryOverflow {
-        context: "hermite geometry probe",
-    };
-    let hermite_config = HermiteError::from(overflow);
-    assert_eq!(hermite_config, HermiteError::Config(overflow));
-    assert!(format!("{hermite_config}").contains("hermite geometry probe"));
-
-    let hermite_polynomial = HermiteError::from(PolynomialError::NonExactDivision);
-    assert_eq!(
-        hermite_polynomial,
-        HermiteError::Polynomial(PolynomialError::NonExactDivision)
-    );
-    assert_ne!(format!("{hermite_polynomial}"), format!("{hermite_config}"));
+    let duplicate = ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
+        first: 1,
+        second: 2,
+    });
+    let rendered = format!("{duplicate}");
+    assert!(rendered.contains('1') && rendered.contains('2'));
+    assert_ne!(rendered, format!("{allocation}"));
 }
 
 // ── Odd-characteristic derivative factor table ───────────────────────────────
@@ -251,7 +231,7 @@ fn prime_derivative_plan_zeroes_the_prime_multiple_factor() {
     // capacity, an error one row beyond it.
     assert_eq!(
         plan.output_coefficients(PRIME + 2),
-        Err(HasseError::CoefficientCapacityExceeded {
+        Err(CoefficientCapacityError {
             maximum: PRIME + 1,
             actual: PRIME + 2,
         })
@@ -271,12 +251,13 @@ fn multiplicity_scratch_reports_leaf_staging_reservation_failure() {
     // Three weighted rows over two lanes: the leaf staging buffer is the
     // first six-byte reservation on this path.
     let error = refuse_after(6, 0, || plan.scratch(2)).expect_err("leaf staging");
-    assert_eq!(
+    assert!(matches!(
         error,
-        HasseError::AllocationFailed {
-            context: "leaf remainder staging"
+        AllocationError {
+            context: "leaf remainder staging",
+            ..
         }
-    );
+    ));
     assert!(plan.scratch(2).is_ok());
 }
 
@@ -295,12 +276,13 @@ fn jet_scratch_reports_scalar_output_reservation_failure() {
     let allowed = 14;
     drop(plan.scratch(1).expect("warm-up"));
     let error = refuse_after(3, allowed, || plan.scratch(1)).expect_err("scalar output");
-    assert_eq!(
+    assert!(matches!(
         error,
-        HasseError::AllocationFailed {
-            context: "jet scalar output"
+        AllocationError {
+            context: "jet scalar output",
+            ..
         }
-    );
+    ));
     assert!(plan.scratch(1).is_ok());
 }
 
@@ -318,12 +300,13 @@ fn prime_jet_scratch_reports_scalar_output_reservation_failure() {
     let allowed = 14;
     drop(plan.scratch(1).expect("warm-up"));
     let error = refuse_after(8, allowed, || plan.scratch(1)).expect_err("scalar output");
-    assert_eq!(
+    assert!(matches!(
         error,
-        HasseError::AllocationFailed {
-            context: "jet scalar output"
+        AllocationError {
+            context: "jet scalar output",
+            ..
         }
-    );
+    ));
     assert!(plan.scratch(1).is_ok());
 }
 
@@ -352,11 +335,11 @@ fn multipoint_evaluation_reports_remainder_slot_reservation_failure() {
     .expect_err("remainder slot");
     assert_eq!(
         error,
-        PolynomialError::Config(ConfigError::AllocationFailed {
+        AllocationError {
             context: "multipoint remainder slots",
             elements: 1,
             element_size: slot_bytes,
-        })
+        }
     );
 
     // The same geometry succeeds once the gate opens, and the tree descent
@@ -386,11 +369,11 @@ fn multipoint_evaluation_reports_value_reservation_failure() {
     .expect_err("value reservation");
     assert_eq!(
         error,
-        PolynomialError::Config(ConfigError::AllocationFailed {
+        AllocationError {
             context: "multipoint values",
             elements: 17,
             element_size: element_bytes,
-        })
+        }
     );
 }
 /// Lagrange interpolation surfaces the failure of its internal multipoint
@@ -407,14 +390,14 @@ fn lagrange_interpolation_reports_evaluation_reservation_failure() {
     // evaluation; the fourth is its first lane buffer.
     let error = refuse_after(17, 3, || interpolate_lagrange::<Gf8B>(&points, &values))
         .expect_err("inner evaluation");
-    assert_eq!(
+    assert!(matches!(
         error,
-        EvalError::Polynomial(PolynomialError::Config(ConfigError::AllocationFailed {
+        ArbitraryDomainError::Allocation(AllocationError {
             context: "lane evaluation buffers",
             elements: 17,
             element_size: 1,
-        }))
-    );
+        })
+    ));
 
     let interpolated =
         interpolate_lagrange::<Gf8B>(&points, &values).expect("open-gate interpolation");
@@ -435,9 +418,6 @@ fn remainder_scratch_names_staging_reservation_failure() {
     let tree = RemainderTree::<Gf8B>::new(&moduli, 8).expect("tree");
     drop(tree.scratch(1).expect("warm-up"));
     let error = with_threshold(0, || tree.scratch(1)).expect_err("closed gate");
-    assert!(matches!(
-        error,
-        poly_ring::ProductError::Config(ConfigError::AllocationFailed { .. })
-    ));
+    assert!(matches!(error, AllocationError { .. }));
     assert!(tree.scratch(1).is_ok());
 }

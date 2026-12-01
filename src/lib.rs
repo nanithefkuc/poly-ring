@@ -132,6 +132,12 @@ mod fields;
 mod geometry;
 
 pub use error::{
-    ConfigError, DomainError, EvalError, FactorizationError, HasseError, HermiteError,
-    PolynomialError, ProductError, RootError,
+    AllocationError, ArbitraryDomainError, CoefficientCapacityError, ComposeModError,
+    ConstantModulusError, DivisionByZeroError, DivisionError, DuplicatePointError,
+    FactorizationError, FactorizationInvariantError, FieldCapacityError, HermiteError,
+    InverseError, ModulusError, MultiplicityError, NonExactDivisionError, NotEqualDegreeError,
+    NotInvertibleError, NotLinearizedError, NotSquareFreeError, NotSubspaceError,
+    PlanCapacityError, ProductError, ResourceLimitError, RootError, RootInvariantError,
+    SeriesError, SubspaceDomainError, ZeroBivariatePolynomialError, ZeroConstantTermError,
+    ZeroFactorDegreeError, ZeroPolynomialError,
 };

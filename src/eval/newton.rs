@@ -12,7 +12,9 @@ use alloc::vec::Vec;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
-use crate::error::{ConfigError, DomainError, EvalError, PolynomialError};
+use crate::error::{
+    AllocationError, ArbitraryDomainError, DuplicatePointError, FieldCapacityError,
+};
 use crate::poly::Polynomial;
 
 /// Point count at or below which incremental Newton interpolation wins over
@@ -36,24 +38,22 @@ impl<F: FieldBuffer> NewtonBasis<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`EvalError::Domain`] for an empty support, a support larger
-    /// than the field, or duplicate points, and [`EvalError::Polynomial`]
-    /// when a basis buffer cannot be reserved.
-    pub fn new(points: &[Elem<F>]) -> Result<Self, EvalError> {
-        if points.is_empty() {
-            return Err(EvalError::Domain(DomainError::Config(
-                ConfigError::ZeroParameter {
-                    parameter: "interpolation support",
-                },
-            )));
-        }
+    /// Returns [`ArbitraryDomainError`] for a support larger than the field
+    /// or duplicate points.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the support is empty.
+    pub fn new(points: &[Elem<F>]) -> Result<Self, ArbitraryDomainError> {
+        assert!(
+            !points.is_empty(),
+            "NewtonBasis::new: interpolation support must be nonzero"
+        );
         if points.len() as u128 > F::ORDER {
-            return Err(EvalError::Domain(DomainError::Config(
-                ConfigError::FieldCapacityExceeded {
-                    points: points.len(),
-                    field_order: F::ORDER,
-                },
-            )));
+            return Err(ArbitraryDomainError::FieldCapacity(FieldCapacityError {
+                points: points.len(),
+                field_order: F::ORDER,
+            }));
         }
         let mut partials = Vec::new();
         let mut denominators = Vec::new();
@@ -61,11 +61,11 @@ impl<F: FieldBuffer> NewtonBasis<F> {
             .try_reserve_exact(points.len())
             .and_then(|()| denominators.try_reserve_exact(points.len()))
             .map_err(|_| {
-                EvalError::Polynomial(PolynomialError::Config(ConfigError::AllocationFailed {
+                ArbitraryDomainError::Allocation(AllocationError {
                     context: "Newton basis",
                     elements: points.len(),
                     element_size: core::mem::size_of::<Polynomial<F>>(),
-                }))
+                })
             })?;
         let mut current = Polynomial::<F>::one()?;
         for (second, &point) in points.iter().enumerate() {
@@ -75,7 +75,7 @@ impl<F: FieldBuffer> NewtonBasis<F> {
                 // one; recover the indices for the domain error.
                 let (first, second) = super::duplicate::find_duplicate::<F>(points)
                     .unwrap_or((second.saturating_sub(1), second));
-                return Err(EvalError::Domain(DomainError::DuplicatePoint {
+                return Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
                     first,
                     second,
                 }));
@@ -129,20 +129,19 @@ impl<F: FieldBuffer> NewtonBasis<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`EvalError::Domain`] when `values` does not match the
-    /// support length and [`EvalError::Polynomial`] when an intermediate
-    /// buffer cannot be reserved.
+    /// Returns [`AllocationError`] when an intermediate buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `values` does not match the support length; `output` is
+    /// untouched.
     pub fn interpolate_into(
         &self,
         values: &[Elem<F>],
         output: &mut Polynomial<F>,
-    ) -> Result<(), EvalError> {
-        if values.len() != self.len() {
-            return Err(EvalError::Domain(DomainError::LengthMismatch {
-                expected: self.len(),
-                found: values.len(),
-            }));
-        }
+    ) -> Result<(), AllocationError> {
+        crate::geometry::require_len("NewtonBasis::interpolate_into", self.len(), values.len());
         output.set_zero();
         for (((value, point), denominator), partial) in values
             .iter()
@@ -164,13 +163,16 @@ impl<F: FieldBuffer> NewtonBasis<F> {
 ///
 /// # Errors
 ///
-/// Returns [`EvalError::Domain`] for mismatched lengths, duplicate points,
-/// or an over-capacity support, and [`EvalError::Polynomial`] when an
-/// intermediate buffer cannot be reserved.
+/// Returns [`ArbitraryDomainError`] for duplicate points or an over-capacity
+/// support.
+///
+/// # Panics
+///
+/// Panics for mismatched lengths or an empty support.
 pub fn interpolate_newton<F: FieldBuffer>(
     points: &[Elem<F>],
     values: &[Elem<F>],
-) -> Result<Polynomial<F>, EvalError> {
+) -> Result<Polynomial<F>, ArbitraryDomainError> {
     let mut output = Polynomial::zero();
     interpolate_newton_into(&mut output, points, values)?;
     Ok(output)
@@ -180,14 +182,18 @@ pub fn interpolate_newton<F: FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`EvalError::Domain`] for mismatched lengths, duplicate points,
-/// or an over-capacity support, and [`EvalError::Polynomial`] when an
-/// intermediate buffer cannot be reserved.
+/// Returns [`ArbitraryDomainError`] for duplicate points or an over-capacity
+/// support.
+///
+/// # Panics
+///
+/// Panics for mismatched lengths or an empty support.
 pub fn interpolate_newton_into<F: FieldBuffer>(
     output: &mut Polynomial<F>,
     points: &[Elem<F>],
     values: &[Elem<F>],
-) -> Result<(), EvalError> {
+) -> Result<(), ArbitraryDomainError> {
     let basis = NewtonBasis::new(points)?;
-    basis.interpolate_into(values, output)
+    basis.interpolate_into(values, output)?;
+    Ok(())
 }

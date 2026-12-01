@@ -18,11 +18,28 @@ use fields::Gf8D;
 use fields::Gf16;
 use fields::{Gf8B, Goldilocks, Mersenne31};
 use poly_ring::{
-    ConfigError, PolynomialError, ProductError, poly::ConvolutionScratch, poly::Polynomial,
-    poly::multiply_rows_into, poly::series_divide,
+    AllocationError, DivisionError, NonExactDivisionError, SeriesError, ZeroConstantTermError,
+    poly::ConvolutionScratch, poly::Polynomial, poly::multiply_rows_into, poly::series_divide,
 };
 
 mod oracles;
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 // ---------------------------------------------------------------------------
 // Local packing helpers: coefficient-major lane rows for the prepared engine.
@@ -321,14 +338,9 @@ fn empty_geometries_write_no_rows() {
 #[test]
 fn row_count_overflow_is_a_checked_failure() {
     let mut scratch = ConvolutionScratch::<Gf8B>::new(0, 0, 0).expect("scratch");
-    let result = multiply_rows_into::<Gf8B>(&mut [], &[], usize::MAX, &[], 2, 0, 1, &mut scratch)
-        .map(|_| ());
-    assert_eq!(
-        result,
-        Err(ProductError::Config(ConfigError::GeometryOverflow {
-            context: "prepared product rows",
-        }))
-    );
+    panics_with("prepared product rows", || {
+        let _ = multiply_rows_into::<Gf8B>(&mut [], &[], usize::MAX, &[], 2, 0, 1, &mut scratch);
+    });
 }
 
 /// Mis-sized operand and output buffers, and capacities exceeded, each report
@@ -344,69 +356,48 @@ fn buffer_and_capacity_violations_report_their_contexts() {
     let mut output = vec![0_u8; full * Gf8B::BYTES];
 
     // A left operand one row short.
-    let result = multiply_rows_into::<Gf8B>(
-        &mut output,
-        &packed_left[..3 * Gf8B::BYTES],
-        4,
-        &packed_right,
-        3,
-        1,
-        full,
-        &mut exact_scratch,
-    )
-    .map(|_| ());
-    assert_eq!(
-        result,
-        Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared left operand rows",
-            expected: 4,
-            actual: 3,
-        }))
-    );
+    panics_with("prepared left operand rows", || {
+        let _ = multiply_rows_into::<Gf8B>(
+            &mut output,
+            &packed_left[..3 * Gf8B::BYTES],
+            4,
+            &packed_right,
+            3,
+            1,
+            full,
+            &mut exact_scratch,
+        );
+    });
 
     // An output one row too long.
     let mut long_output = vec![0_u8; (full + 1) * Gf8B::BYTES];
-    let result = multiply_rows_into::<Gf8B>(
-        &mut long_output,
-        &packed_left,
-        4,
-        &packed_right,
-        3,
-        1,
-        full,
-        &mut exact_scratch,
-    )
-    .map(|_| ());
-    assert_eq!(
-        result,
-        Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared output rows",
-            expected: full,
-            actual: full + 1,
-        }))
-    );
+    panics_with("prepared output rows", || {
+        let _ = multiply_rows_into::<Gf8B>(
+            &mut long_output,
+            &packed_left,
+            4,
+            &packed_right,
+            3,
+            1,
+            full,
+            &mut exact_scratch,
+        );
+    });
 
     // Operand coefficients beyond the prepared capacity.
     let mut small_scratch = ConvolutionScratch::<Gf8B>::new(3, 3, 1).expect("scratch");
-    let result = multiply_rows_into::<Gf8B>(
-        &mut output,
-        &packed_left,
-        4,
-        &packed_right,
-        3,
-        1,
-        full,
-        &mut small_scratch,
-    )
-    .map(|_| ());
-    assert_eq!(
-        result,
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared operand coefficient capacity",
-            required: 4,
-            available: 3,
-        }))
-    );
+    panics_with("prepared operand coefficient capacity", || {
+        let _ = multiply_rows_into::<Gf8B>(
+            &mut output,
+            &packed_left,
+            4,
+            &packed_right,
+            3,
+            1,
+            full,
+            &mut small_scratch,
+        );
+    });
 
     // A batch beyond the prepared lane capacity.
     let mut batched_left = vec![0_u8; 4 * 2 * Gf8B::BYTES];
@@ -414,25 +405,18 @@ fn buffer_and_capacity_violations_report_their_contexts() {
     let mut batched_right = vec![0_u8; 3 * 2 * Gf8B::BYTES];
     batched_right[..packed_right.len()].copy_from_slice(&packed_right);
     let mut batched_output = vec![0_u8; full * 2 * Gf8B::BYTES];
-    let result = multiply_rows_into::<Gf8B>(
-        &mut batched_output,
-        &batched_left,
-        4,
-        &batched_right,
-        3,
-        2,
-        full,
-        &mut exact_scratch,
-    )
-    .map(|_| ());
-    assert_eq!(
-        result,
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared lane capacity",
-            required: 2,
-            available: 1,
-        }))
-    );
+    panics_with("prepared lane capacity", || {
+        let _ = multiply_rows_into::<Gf8B>(
+            &mut batched_output,
+            &batched_left,
+            4,
+            &batched_right,
+            3,
+            2,
+            full,
+            &mut exact_scratch,
+        );
+    });
 }
 
 /// A forced transform route on a field whose polynomials cannot carry the
@@ -451,26 +435,19 @@ fn forced_transform_without_a_plan_is_an_error() {
     let full = 300 + 260 - 1;
     let mut scratch = ConvolutionScratch::<Gf8B>::new(300, 260, 1).expect("scratch");
     let mut output = vec![0_u8; full * Gf8B::BYTES];
-    let result = multiply_rows_route_into::<Gf8B>(
-        &mut output,
-        &pack::<Gf8B>(&left),
-        300,
-        &pack::<Gf8B>(&right),
-        260,
-        1,
-        full,
-        ProductRoute::Transform,
-        &mut scratch,
-    )
-    .map(|_| ());
-    assert_eq!(
-        result,
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared transform plan",
-            required: full,
-            available: 0,
-        }))
-    );
+    panics_with("prepared plan", || {
+        let _ = multiply_rows_route_into::<Gf8B>(
+            &mut output,
+            &pack::<Gf8B>(&left),
+            300,
+            &pack::<Gf8B>(&right),
+            260,
+            1,
+            full,
+            ProductRoute::Transform,
+            &mut scratch,
+        );
+    });
 
     // Gf8D caps its additive transform at the field order: a full product
     // of 289 coefficients needs a size-512 transform, which has no plan.
@@ -479,26 +456,19 @@ fn forced_transform_without_a_plan_is_an_error() {
     let full = 150 + 140 - 1;
     let mut scratch = ConvolutionScratch::<Gf8D>::new(150, 140, 1).expect("scratch");
     let mut output = vec![0_u8; full * Gf8D::BYTES];
-    let result = multiply_rows_route_into::<Gf8D>(
-        &mut output,
-        &pack::<Gf8D>(&left),
-        150,
-        &pack::<Gf8D>(&right),
-        140,
-        1,
-        full,
-        ProductRoute::Transform,
-        &mut scratch,
-    )
-    .map(|_| ());
-    assert_eq!(
-        result,
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared transform plan",
-            required: full,
-            available: 0,
-        }))
-    );
+    panics_with("prepared plan", || {
+        let _ = multiply_rows_route_into::<Gf8D>(
+            &mut output,
+            &pack::<Gf8D>(&left),
+            150,
+            &pack::<Gf8D>(&right),
+            140,
+            1,
+            full,
+            ProductRoute::Transform,
+            &mut scratch,
+        );
+    });
 }
 
 /// `Auto` on a geometry whose transform size exceeds the field's domain —
@@ -624,7 +594,7 @@ fn division_by_x_power_drops_the_valuation() {
     assert_eq!(divided, expected, "X^7 + X^5 divided by X^5 is 1 + X^2");
     assert_eq!(
         polynomial.divide_by_x_power(6),
-        Err(PolynomialError::NonExactDivision),
+        Err(DivisionError::NonExactDivision(NonExactDivisionError)),
         "a valuation of five cannot lose six powers of X"
     );
     let undisturbed = polynomial.divide_by_x_power(0).expect("power zero");
@@ -682,20 +652,20 @@ fn composition_reports_the_coefficient_reserve_failure() {
     });
     assert_eq!(
         result,
-        Err(PolynomialError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "polynomial coefficients",
             elements: Gf8B::BYTES,
             element_size: 1,
-        }))
+        })
     );
     let result = with_floor(floor, || outer.compose(&inner));
     assert_eq!(
         result,
-        Err(PolynomialError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "polynomial coefficients",
             elements: Gf8B::BYTES,
             element_size: 1,
-        }))
+        })
     );
     let expected_affine = naive_compose(
         &outer,
@@ -746,31 +716,31 @@ fn series_inversion_matches_the_linear_solver() {
     let zero_constant = Polynomial::from_coefficients(&coefficients).expect("series");
     assert_eq!(
         zero_constant.inverse_mod_x_power(4),
-        Err(PolynomialError::ZeroConstantTerm {
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
             context: "truncated power-series inversion",
-        })
+        }))
     );
     let unit = oracles::noise_unit::<Gf8B>(4, 0xCE06);
     assert_eq!(
         series_divide(&zero_constant, &zero_constant, 4),
-        Err(PolynomialError::ZeroConstantTerm {
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
             context: "truncated power-series inversion",
-        })
+        }))
     );
     assert_eq!(
         series_divide(&unit, &zero_constant, 4),
-        Err(PolynomialError::ZeroConstantTerm {
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
             context: "truncated power-series inversion",
-        })
+        }))
     );
 
     // The zero polynomial is not invertible either.
     let zero = Polynomial::<Gf8B>::zero();
     assert_eq!(
         zero.inverse_mod_x_power(4),
-        Err(PolynomialError::ZeroConstantTerm {
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
             context: "truncated power-series inversion",
-        })
+        }))
     );
 }
 

@@ -34,14 +34,39 @@ All notable changes to this project are documented in this file.
   | `poly_ring::eval::{EvaluationBackend, EvaluationDomain::backend}` | `poly_ring::internals::{EvaluationBackend, evaluation_backend}` (requires the `internals` feature) |
   | `poly_ring::error::…` | `poly_ring::…` |
 
-  `ConfigError`, `PolynomialError`, `FactorizationError`, `ProductError`,
-  `RootError`, `DomainError`, `EvalError`, `HermiteError`, and `HasseError`
-  stay at the crate root; the `error` and `cost` modules are private.
+  Only the shared error types stay at the crate root; the `error` and `cost`
+  modules are private.
   Migration: import every item from its module path, and import crossovers,
   backend classes, selectors, and the evaluation-backend query from
   `poly_ring::internals`. The stable
   module set is closed at `poly`, `eval`, `roots`, `derivative`, `jet`, and
   `internals`.
+- **Breaking:** The nine catch-all error enums are replaced by one type per
+  condition at the crate root. Geometry, buffer-length, scratch-capacity, and
+  representable-size checks panic before writing; allocation refusal is
+  `AllocationError`; data-dependent outcomes keep values.
+
+  | Old variant | New type or behaviour |
+  | --- | --- |
+  | `ConfigError::AllocationFailed` | `AllocationError` |
+  | `ConfigError::GeometryOverflow`, `BufferLength`, `ScratchTooSmall`, `ZeroParameter` | panic |
+  | `PolynomialError::DivisionByZero`, `NonExactDivision` | `DivisionError::{DivisionByZero, NonExactDivision}` |
+  | `PolynomialError::ConstantModulus` | `ModulusError::ConstantModulus` |
+  | `PolynomialError::NotInvertibleModulo` | `InverseError::NotInvertible` |
+  | `PolynomialError::ZeroConstantTerm` | `SeriesError::ZeroConstantTerm` |
+  | `FactorizationError::{ZeroPolynomial, ZeroFactorDegree, NotSquareFree, NotEqualDegree, Invariant}` | the same variant wrapping `ZeroPolynomialError`, `ZeroFactorDegreeError`, `NotSquareFreeError`, `NotEqualDegreeError`, `FactorizationInvariantError`; `Polynomial` becomes `Allocation` |
+  | `ProductError::{Config(allocation), Plan}` | `ProductError::{Allocation, PlanCapacity}` |
+  | `RootError::{Polynomial(allocation), Product(allocation), ZeroBivariatePolynomial, NotLinearized, ResourceLimitExceeded, FactorizationInvariant}` | `RootError::{Allocation, ZeroBivariatePolynomial, NotLinearized, ResourceLimit, Invariant}` |
+  | `DomainError::{Config(allocation), DuplicatePoint, NotSubspace, TransformPlan, Config(FieldCapacityExceeded)}` | `ArbitraryDomainError::{Allocation, DuplicatePoint, FieldCapacity}` and `SubspaceDomainError::{Allocation, NotSubspace, PlanCapacity, FieldCapacity}` |
+  | `DomainError::LengthMismatch`, `EvalError` | panic for lengths; evaluation paths return `AllocationError` |
+  | `HermiteError::{Config, Polynomial, Hasse, LengthMismatch, DuplicatePoint}` | `HermiteError::{Allocation, DuplicatePoint}`; lengths panic |
+  | `HasseError::{GeometryOverflow, LengthMismatch, ScratchMismatch, BatchCapacityExceeded, AllocationFailed}` | panic, except allocation → `AllocationError` |
+
+  Migration: match the specific struct or family variant, treat length,
+  geometry, scratch, and capacity mismatches as panics, and replace
+  `?`/`unwrap` on the removed conversion arms with direct propagation of
+  `AllocationError` or `CoefficientCapacityError`.
+  [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
 - **Breaking:** The crate pins `fgf =4.1.0` and `butterfly-fft =2.0.0`, and
   the crate version moves to 2.0.0 because `fgf` field types are part of the
   public API. Migration: pin `fgf =4.1.0`, `butterfly-fft =2.0.0`, and

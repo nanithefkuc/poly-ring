@@ -12,7 +12,26 @@ use fgf::Field;
 use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
 use fgf::FieldElem;
-use poly_ring::{ConfigError, PolynomialError, poly::BivariatePolynomial, poly::Polynomial};
+use poly_ring::{
+    DivisionError, NonExactDivisionError, poly::BivariatePolynomial, poly::Polynomial,
+};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -200,14 +219,9 @@ fn packed_rows_reject_partial_elements_without_mutation() {
     let before = q.clone();
     let partial = [0x01_u8, 0x02];
     let rows_vec = [partial.as_slice()].into_iter();
-    assert_eq!(
-        q.assign_y_coefficients_packed(rows_vec).map(|_| ()),
-        Err(PolynomialError::Config(ConfigError::BufferLength {
-            context: "bivariate packed row",
-            expected: 4,
-            actual: 2,
-        }))
-    );
+    panics_with("bivariate packed row", || {
+        let _ = q.assign_y_coefficients_packed(rows_vec);
+    });
     assert_eq!(q, before);
     // Empty input resets to zero; a successful replacement normalizes.
     q.assign_y_coefficients_packed(core::iter::empty::<&[u8]>())
@@ -234,7 +248,7 @@ fn divide_by_x_power_propagates_non_exact_rows() {
     let q = rows::<Mersenne31>(&[&[m31(1)], &[m31(0), m31(1)]]);
     assert_eq!(
         q.divide_by_x_power(1).map(|_| ()),
-        Err(PolynomialError::NonExactDivision)
+        Err(DivisionError::NonExactDivision(NonExactDivisionError))
     );
     let even = rows::<Mersenne31>(&[&[m31(0), m31(5)], &[m31(0), m31(0), m31(7)]]);
     let divided = even.divide_by_x_power(1).expect("exact");

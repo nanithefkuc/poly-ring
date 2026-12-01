@@ -9,8 +9,8 @@
 use crate::fields::{Gf8B, Gf16};
 use fgf::{Elem, Field, FieldElem};
 use poly_ring::{
-    RootError, poly::Polynomial, roots::BaseFieldRoots, roots::BinaryRootScratch,
-    roots::ChienScratch,
+    NotLinearizedError, RootError, poly::Polynomial, roots::BaseFieldRoots,
+    roots::BinaryRootScratch, roots::ChienScratch,
 };
 
 use crate::oracles;
@@ -118,13 +118,13 @@ fn nonzero_constant_term_is_not_linearized() {
         Polynomial::<Gf8B>::from_coefficients(&[b(1), b(1)]).expect("affine, not linearized");
     assert_eq!(
         poly_ring::roots::linearized_roots(&polynomial, b(0)).map(|_| ()),
-        Err(RootError::NotLinearized { degree: 0 })
+        Err(RootError::NotLinearized(NotLinearizedError { degree: 0 }))
     );
     // A nonzero coefficient at a non-power-of-two degree names it too.
     let cubic = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(0), b(1)]).expect("cubic");
     assert_eq!(
         poly_ring::roots::linearized_roots(&cubic, b(0)).map(|_| ()),
-        Err(RootError::NotLinearized { degree: 3 })
+        Err(RootError::NotLinearized(NotLinearizedError { degree: 3 }))
     );
 }
 

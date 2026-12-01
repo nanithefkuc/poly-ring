@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 use fgf::ops;
 use fgf::{Elem, FieldBuffer, FieldElem};
 
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::AllocationError;
 use crate::geometry::{checked_product, try_zeroed};
 
 /// A normalized dense monomial-basis polynomial.
@@ -56,11 +56,15 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the packed coefficient buffer
-    /// length would overflow `usize` or fail to reserve.
-    pub fn from_coefficients(coefficients: &[Elem<F>]) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when the packed coefficient buffer cannot
+    /// be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the packed coefficient byte length overflows `usize`.
+    pub fn from_coefficients(coefficients: &[Elem<F>]) -> Result<Self, AllocationError> {
         let byte_len =
-            checked_product("polynomial coefficient bytes", coefficients.len(), F::BYTES)?;
+            checked_product("polynomial coefficient bytes", coefficients.len(), F::BYTES);
         let mut packed = try_zeroed::<u8>("polynomial coefficients", byte_len)?;
         ops::pack::<F>(&mut packed, coefficients);
         let mut polynomial = Self {
@@ -75,9 +79,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when construction of the packed
-    /// constant fails.
-    pub fn constant(value: Elem<F>) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when construction of the packed constant
+    /// fails.
+    pub fn constant(value: Elem<F>) -> Result<Self, AllocationError> {
         Self::from_coefficients(&[value])
     }
 
@@ -85,8 +89,8 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when construction fails.
-    pub fn one() -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when construction fails.
+    pub fn one() -> Result<Self, AllocationError> {
         Self::constant(Elem::<F>::ONE)
     }
 
@@ -118,7 +122,7 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the resized buffer cannot be
+    /// Returns [`AllocationError`] when the resized buffer cannot be
     /// reserved.
     ///
     /// # Panics
@@ -127,7 +131,7 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// elements: a partial trailing lane cannot name a field value. The
     /// check runs before any reservation or write, so a caught panic leaves
     /// the polynomial unchanged.
-    pub fn assign_packed(&mut self, coefficients: &[u8]) -> Result<(), PolynomialError> {
+    pub fn assign_packed(&mut self, coefficients: &[u8]) -> Result<(), AllocationError> {
         assert!(
             coefficients.len().is_multiple_of(F::BYTES),
             "assign_packed: partial trailing lane"
@@ -209,16 +213,20 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the required coefficient
-    /// count overflows or cannot be reserved.
+    /// Returns [`AllocationError`] when the required coefficient count cannot
+    /// be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `degree + 1` overflows `usize`.
     pub fn set_coefficient(
         &mut self,
         degree: usize,
         value: Elem<F>,
-    ) -> Result<(), PolynomialError> {
-        let required = degree.checked_add(1).ok_or(ConfigError::GeometryOverflow {
-            context: "polynomial coefficient count",
-        })?;
+    ) -> Result<(), AllocationError> {
+        let required = degree.checked_add(1).unwrap_or_else(|| {
+            panic!("set_coefficient: polynomial coefficient count exceeds the address space")
+        });
         self.resize_coefficients(required)?;
         let start = degree * F::BYTES;
         F::encode(&mut self.coefficients[start..start + F::BYTES], value);
@@ -239,16 +247,19 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the resized buffer length
-    /// overflows or cannot be reserved.
-    pub fn resize_coefficients(&mut self, coefficient_count: usize) -> Result<(), PolynomialError> {
-        let byte_len =
-            checked_product("polynomial coefficient bytes", coefficient_count, F::BYTES)?;
+    /// Returns [`AllocationError`] when the resized buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the coefficient byte length overflows `usize`.
+    pub fn resize_coefficients(&mut self, coefficient_count: usize) -> Result<(), AllocationError> {
+        let byte_len = checked_product("polynomial coefficient bytes", coefficient_count, F::BYTES);
         if byte_len > self.coefficients.len() {
             let additional = byte_len - self.coefficients.len();
             self.coefficients
                 .try_reserve_exact(additional)
-                .map_err(|_| ConfigError::AllocationFailed {
+                .map_err(|_| AllocationError {
                     context: "polynomial coefficients",
                     elements: byte_len,
                     element_size: 1,

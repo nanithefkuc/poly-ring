@@ -3,7 +3,7 @@
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::{DivisionByZeroError, DivisionError, NonExactDivisionError};
 use crate::geometry::try_zeroed;
 
 use super::dense::Polynomial;
@@ -13,16 +13,15 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] for a zero divisor and
-    /// [`PolynomialError::Config`] when an output buffer cannot be reserved.
+    /// Returns [`DivisionError`] for a zero divisor or a failed reservation.
     ///
     /// # Panics
     ///
     /// The internal leading-coefficient expectations hold for every nonzero
     /// divisor; the zero divisor is rejected with an error first.
-    pub fn div_rem(&self, divisor: &Self) -> Result<(Self, Self), PolynomialError> {
+    pub fn div_rem(&self, divisor: &Self) -> Result<(Self, Self), DivisionError> {
         let Some(divisor_degree) = divisor.degree() else {
-            return Err(PolynomialError::DivisionByZero);
+            return Err(DivisionError::DivisionByZero(DivisionByZeroError));
         };
         let Some(dividend_degree) = self.degree() else {
             return Ok((Self::zero(), Self::zero()));
@@ -61,16 +60,14 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] for a zero divisor,
-    /// [`PolynomialError::NonExactDivision`] when the remainder is nonzero,
-    /// and [`PolynomialError::Config`] when an output buffer cannot be
-    /// reserved.
-    pub fn divide_exact(&self, divisor: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`DivisionError`] for a zero divisor, a nonzero remainder, or
+    /// a failed reservation.
+    pub fn divide_exact(&self, divisor: &Self) -> Result<Self, DivisionError> {
         let (quotient, remainder) = self.div_rem(divisor)?;
         if remainder.is_zero() {
             Ok(quotient)
         } else {
-            Err(PolynomialError::NonExactDivision)
+            Err(DivisionError::NonExactDivision(NonExactDivisionError))
         }
     }
 
@@ -87,9 +84,8 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] for a zero modulus and
-    /// [`PolynomialError::Config`] when an output buffer cannot be reserved.
-    pub fn remainder(&self, modulus: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`DivisionError`] for a zero modulus or a failed reservation.
+    pub fn remainder(&self, modulus: &Self) -> Result<Self, DivisionError> {
         self.div_rem(modulus).map(|(_, remainder)| remainder)
     }
 
@@ -97,9 +93,8 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] for a zero modulus and
-    /// [`PolynomialError::Config`] when an output buffer cannot be reserved.
-    pub fn multiply_mod(&self, other: &Self, modulus: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`DivisionError`] for a zero modulus or a failed reservation.
+    pub fn multiply_mod(&self, other: &Self, modulus: &Self) -> Result<Self, DivisionError> {
         self.multiply(other)?.remainder(modulus)
     }
 
@@ -107,9 +102,8 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] for a zero modulus and
-    /// [`PolynomialError::Config`] when an output buffer cannot be reserved.
-    pub fn square_mod(&self, modulus: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`DivisionError`] for a zero modulus or a failed reservation.
+    pub fn square_mod(&self, modulus: &Self) -> Result<Self, DivisionError> {
         self.multiply_mod(self, modulus)
     }
 
@@ -117,11 +111,10 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] for a zero modulus and
-    /// [`PolynomialError::Config`] when an output buffer cannot be reserved.
-    pub fn pow_mod(&self, mut exponent: u128, modulus: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`DivisionError`] for a zero modulus or a failed reservation.
+    pub fn pow_mod(&self, mut exponent: u128, modulus: &Self) -> Result<Self, DivisionError> {
         if modulus.is_zero() {
-            return Err(PolynomialError::DivisionByZero);
+            return Err(DivisionError::DivisionByZero(DivisionByZeroError));
         }
         let mut result = Self::one()?.remainder(modulus)?;
         let mut base = self.remainder(modulus)?;
@@ -148,26 +141,21 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::NonExactDivision`] when the valuation is
-    /// below `power` and [`PolynomialError::Config`] when the quotient buffer
-    /// cannot be reserved.
+    /// Returns [`DivisionError`] when the valuation is below `power`.
     ///
     /// # Panics
     ///
-    /// The coefficient-aligned suffix expectation holds for the validated
-    /// valuation this function checks first.
-    pub fn divide_by_x_power(&self, power: usize) -> Result<Self, PolynomialError> {
+    /// Panics when the coefficient-aligned byte offset overflows `usize`.
+    pub fn divide_by_x_power(&self, power: usize) -> Result<Self, DivisionError> {
         if self.is_zero() || power == 0 {
             return Ok(self.clone());
         }
         if self.x_valuation().is_none_or(|valuation| valuation < power) {
-            return Err(PolynomialError::NonExactDivision);
+            return Err(DivisionError::NonExactDivision(NonExactDivisionError));
         }
-        let byte_offset = power
-            .checked_mul(F::BYTES)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "polynomial X-power offset",
-            })?;
+        let byte_offset = power.checked_mul(F::BYTES).unwrap_or_else(|| {
+            panic!("divide_by_x_power: polynomial X-power offset exceeds the address space")
+        });
         let packed = self.coefficients[byte_offset..].to_vec();
         Ok(Self::from_packed(packed).expect("coefficient-aligned suffix"))
     }
@@ -176,9 +164,8 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the shifted buffer cannot be
-    /// reserved.
-    pub fn scaled_shifted(&self, scale: Elem<F>, shift: usize) -> Result<Self, PolynomialError> {
+    /// Returns [`DivisionError`] when the shifted buffer cannot be reserved.
+    pub fn scaled_shifted(&self, scale: Elem<F>, shift: usize) -> Result<Self, DivisionError> {
         let mut result = Self::zero();
         result.add_scaled_packed_at(scale, self.as_packed(), shift)?;
         Ok(result)
@@ -188,8 +175,7 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] for a zero divisor and
-    /// [`PolynomialError::Config`] when an output buffer cannot be reserved.
+    /// Returns [`DivisionError`] for a zero divisor or a failed reservation.
     ///
     /// # Panics
     ///
@@ -200,9 +186,9 @@ impl<F: FieldBuffer> Polynomial<F> {
         divisor: &Self,
         quotient: &mut Self,
         remainder: &mut Self,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), DivisionError> {
         let Some(divisor_degree) = divisor.degree() else {
-            return Err(PolynomialError::DivisionByZero);
+            return Err(DivisionError::DivisionByZero(DivisionByZeroError));
         };
         quotient.set_zero();
         let Some(dividend_degree) = self.degree() else {
@@ -240,26 +226,27 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::NonExactDivision`] when the valuation is
-    /// below `power` and [`PolynomialError::Config`] when the quotient buffer
-    /// cannot be reserved.
+    /// Returns [`DivisionError`] when the valuation is below `power` or the
+    /// quotient buffer cannot be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the coefficient-aligned byte offset overflows `usize`.
     pub fn divide_by_x_power_into(
         &self,
         power: usize,
         out: &mut Self,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), DivisionError> {
         if self.is_zero() || power == 0 {
             out.assign_from(self);
             return Ok(());
         }
         if self.x_valuation().is_none_or(|valuation| valuation < power) {
-            return Err(PolynomialError::NonExactDivision);
+            return Err(DivisionError::NonExactDivision(NonExactDivisionError));
         }
-        let byte_offset = power
-            .checked_mul(F::BYTES)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "polynomial X-power offset",
-            })?;
+        let byte_offset = power.checked_mul(F::BYTES).unwrap_or_else(|| {
+            panic!("divide_by_x_power_into: polynomial X-power offset exceeds the address space")
+        });
         out.assign_packed(&self.coefficients[byte_offset..])?;
         Ok(())
     }

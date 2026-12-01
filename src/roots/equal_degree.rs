@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use fgf::{Elem, Field, FieldBuffer, FieldElem};
 
-use crate::error::{ConfigError, RootError};
+use crate::error::{AllocationError, DivisionError, RootError};
 use crate::poly::Polynomial;
 
 use super::BaseFieldRoots;
@@ -323,11 +323,13 @@ fn split_factor_into<F: FieldBuffer>(
         )?;
         let left_degree = scratch.split_left.degree().unwrap_or(0);
         if left_degree != 0 && left_degree != factor_degree {
-            factor.div_rem_into(
-                &scratch.split_left,
-                &mut scratch.split_right,
-                &mut scratch.gcd_rem,
-            )?;
+            factor
+                .div_rem_into(
+                    &scratch.split_left,
+                    &mut scratch.split_right,
+                    &mut scratch.gcd_rem,
+                )
+                .map_err(DivisionError::into_allocation)?;
             debug_assert!(scratch.gcd_rem.is_zero());
             return Ok(());
         }
@@ -376,7 +378,9 @@ fn mul_mod<F: FieldBuffer>(
     quotient: &mut Polynomial<F>,
 ) -> Result<(), RootError> {
     left.multiply_into(right, product)?;
-    product.div_rem_into(modulus, quotient, out)?;
+    product
+        .div_rem_into(modulus, quotient, out)
+        .map_err(DivisionError::into_allocation)?;
     Ok(())
 }
 
@@ -389,7 +393,9 @@ fn square_mod<F: FieldBuffer>(
     quotient: &mut Polynomial<F>,
 ) -> Result<(), RootError> {
     value.square_into(product)?;
-    product.div_rem_into(modulus, quotient, out)?;
+    product
+        .div_rem_into(modulus, quotient, out)
+        .map_err(DivisionError::into_allocation)?;
     Ok(())
 }
 
@@ -405,7 +411,8 @@ fn gcd_into<F: FieldBuffer>(
     left.assign_from(left_input);
     right.assign_from(right_input);
     while !right.is_zero() {
-        left.div_rem_into(right, quotient, remainder)?;
+        left.div_rem_into(right, quotient, remainder)
+            .map_err(DivisionError::into_allocation)?;
         core::mem::swap(left, right);
         core::mem::swap(right, remainder);
     }
@@ -420,11 +427,11 @@ fn reserve_polynomials<F: FieldBuffer>(
     values: &mut Vec<Polynomial<F>>,
     capacity: usize,
     context: &'static str,
-) -> Result<(), ConfigError> {
+) -> Result<(), AllocationError> {
     if values.capacity() < capacity {
         values
             .try_reserve(capacity - values.capacity())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context,
                 elements: capacity,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
@@ -437,11 +444,11 @@ fn reserve_elements<E>(
     values: &mut Vec<E>,
     capacity: usize,
     context: &'static str,
-) -> Result<(), ConfigError> {
+) -> Result<(), AllocationError> {
     if values.capacity() < capacity {
         values
             .try_reserve(capacity - values.capacity())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context,
                 elements: capacity,
                 element_size: core::mem::size_of::<E>(),

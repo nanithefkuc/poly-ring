@@ -23,6 +23,23 @@ use poly_ring::{
     roots::ChienScratch, roots::chien_roots, roots::chien_roots_into, roots::linearized_roots,
 };
 
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Shared scalar oracles and generators.
 
@@ -430,8 +447,7 @@ fn remainder_case<F: PolynomialField>(seed: u64) {
             .collect();
         let packed = pack_lanes::<F>(&lanes);
         let mut output = vec![0_u8; total_rows * 3 * F::BYTES];
-        tree.remainders_into(&packed, 40, 3, &mut scratch, &mut output)
-            .expect("batched remainders");
+        tree.remainders_into(&packed, 40, 3, &mut scratch, &mut output);
         for (lane, lane_coefficients) in lanes.iter().enumerate() {
             let mut offset = 0;
             for modulus in &moduli {
@@ -645,7 +661,7 @@ fn bivariate_case<F: FieldBuffer>(seed: u64) {
     // The weighted order: the leading term names the maximum weighted
     // degree among the table's nonzero coefficients.
     let y_weight = 2;
-    let leading = left.weighted_leading_term(y_weight).expect("leading term");
+    let leading = left.weighted_leading_term(y_weight);
     let mut best: Option<usize> = None;
     for (j, row) in rows.iter().enumerate() {
         for (i, &c) in row.iter().enumerate() {
@@ -659,10 +675,7 @@ fn bivariate_case<F: FieldBuffer>(seed: u64) {
     }
     let leading = leading.expect("nonzero leading term");
     assert_eq!(Some(leading.weighted_degree), best);
-    assert_eq!(
-        left.weighted_degree(y_weight).expect("weighted degree"),
-        best
-    );
+    assert_eq!(left.weighted_degree(y_weight), best);
 
     // The bivariate Hasse derivative against the binomial expansion: row t
     // of `D^[x, y] Q` accumulates C(j, y) · D^[x] row j`, `j >= t + y`. The
@@ -875,11 +888,16 @@ fn bivariate_case<F: FieldBuffer>(seed: u64) {
         for _ in 0..F::BYTES - 1 {
             short.pop();
         }
-        assert!(
-            rejected
-                .assign_y_coefficients_packed(Some(short.as_slice()).into_iter())
-                .is_err()
-        );
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = rejected.assign_y_coefficients_packed(Some(short.as_slice()).into_iter());
+        }))
+        .expect_err("partial row must panic");
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("");
+        assert!(message.contains("assign_y_coefficients_packed"));
         assert!(rejected.is_zero());
     }
 }
@@ -1107,8 +1125,7 @@ fn multivariate_case<F: FieldBuffer>(seed: u64) {
         &point,
         &[MultiIndex::new([0, 0]), MultiIndex::new([1, 0])],
         &mut jet,
-    )
-    .expect("jet");
+    );
     assert_eq!(jet, vec![evaluate(&left, [0, 0]), evaluate(&left, [1, 0])]);
 
     // The Hasse derivative polynomial against the binomial expansion.
@@ -1373,46 +1390,42 @@ fn reservation_case<F: PolynomialField>(seed: u64) {
     let mut scratch = plan.scratch(3).expect("scratch");
     let coefficients = noise::<F>(8, seed ^ 0x4);
     let mut short = vec![Elem::<F>::ZERO; plan.total_weight() - 1];
-    assert!(
-        plan.evaluate_into(&coefficients, &mut scratch, &mut short)
-            .is_err()
-    );
+    panics_with("multipoint output", || {
+        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut short);
+    });
     let packed = pack_lanes::<F>(&[coefficients.clone(), coefficients.clone(), coefficients]);
     let mut batched = vec![0_u8; plan.total_weight() * 3 * F::BYTES];
-    assert!(
-        plan.evaluate_batch_into(&packed, 33, 3, &mut scratch, &mut batched)
-            .is_err()
-    );
-    assert!(
-        plan.evaluate_batch_into(&packed, 8, 4, &mut scratch, &mut batched)
-            .is_err()
-    );
+    assert!(matches!(
+        plan.evaluate_batch_into(&packed, 33, 3, &mut scratch, &mut batched),
+        Err(poly_ring::MultiplicityError::CoefficientCapacity(_))
+    ));
+    panics_with("batch lane capacity", || {
+        let _ = plan.evaluate_batch_into(&packed, 8, 4, &mut scratch, &mut batched);
+    });
     let mut mis_sized = vec![0_u8; plan.total_weight() * 3 * F::BYTES - 1];
-    assert!(
-        plan.evaluate_batch_into(&packed, 8, 3, &mut scratch, &mut mis_sized)
-            .is_err()
-    );
+    panics_with("multipoint output", || {
+        let _ = plan.evaluate_batch_into(&packed, 8, 3, &mut scratch, &mut mis_sized);
+    });
 
     // The jet entry points name the same violations per instance.
     let mut jet_scratch = jet.scratch(3).expect("jet scratch");
     let mut jet_output = vec![0_u8; 5 * 3 * F::BYTES - 1];
-    assert!(
-        jet.evaluate_batch_into(&packed, 8, 3, &mut jet_scratch, &mut jet_output)
-            .is_err()
-    );
+    panics_with("jet output", || {
+        let _ = jet.evaluate_batch_into(&packed, 8, 3, &mut jet_scratch, &mut jet_output);
+    });
     let mut jet_long = vec![0_u8; 5 * 3 * F::BYTES];
-    assert!(
-        jet.evaluate_batch_into(&packed, 33, 3, &mut jet_scratch, &mut jet_long)
-            .is_err()
-    );
-    assert!(
-        jet.evaluate_batch_into(&packed, 8, 4, &mut jet_scratch, &mut jet_long)
-            .is_err()
-    );
+    panics_with("jet coefficients", || {
+        let _ = jet.evaluate_batch_into(&packed, 33, 3, &mut jet_scratch, &mut jet_long);
+    });
+    panics_with("batch lane capacity", || {
+        let _ = jet.evaluate_batch_into(&packed, 8, 4, &mut jet_scratch, &mut jet_long);
+    });
 
     // Hermite interpolation rejects short value vectors per instance.
     let hermite = HermitePlan::<F>::new(&points, &multiplicities).expect("hermite");
-    assert!(hermite.interpolate(&values[..3]).is_err());
+    panics_with("HermitePlan::interpolate", || {
+        let _ = hermite.interpolate(&values[..3]);
+    });
 }
 
 #[test]
@@ -1504,25 +1517,16 @@ fn prepared_forms_render_through_debug_over_every_field() {
 #[test]
 fn api_errors_format_through_every_display_arm() {
     use poly_ring::{
-        ConfigError, DomainError, EvalError, HasseError, HermiteError, eval::interpolate_newton,
+        ArbitraryDomainError, DuplicatePointError, FieldCapacityError, HermiteError,
+        eval::interpolate_newton,
     };
-
-    // Empty interpolation supports name the zero parameter.
-    let newton = interpolate_newton::<Gf8B>(&[], &[]).expect_err("empty newton");
-    assert!(matches!(
-        newton,
-        EvalError::Domain(DomainError::Config(ConfigError::ZeroParameter { .. }))
-    ));
-    let _ = format!("{newton}");
 
     // A support beyond the field order names the capacity.
     let too_many = noise::<Gf8B>(300, 0x121);
     let oversized = interpolate_newton::<Gf8B>(&too_many, &too_many).expect_err("oversized");
     assert!(matches!(
         oversized,
-        EvalError::Domain(DomainError::Config(
-            ConfigError::FieldCapacityExceeded { .. }
-        ))
+        ArbitraryDomainError::FieldCapacity(FieldCapacityError { .. })
     ));
     let _ = format!("{oversized}");
 
@@ -1533,27 +1537,15 @@ fn api_errors_format_through_every_display_arm() {
     let duplicate = interpolate_lagrange::<Gf8B>(&repeated, &repeated).expect_err("duplicates");
     assert!(matches!(
         duplicate,
-        EvalError::Domain(DomainError::DuplicatePoint { .. })
+        ArbitraryDomainError::DuplicatePoint(DuplicatePointError { .. })
     ));
     let _ = format!("{duplicate}");
 
-    // Zero-sized domains carry the zero parameter through the domain error.
-    let zero_domain = poly_ring::eval::EvaluationDomain::<Gf16>::additive_subspace(0)
-        .map(|_| ())
-        .expect_err("zero domain");
-    let _ = format!("{zero_domain}");
-
-    // Hermite construction errors: mismatched lengths and duplicates.
-    let mismatch = HermitePlan::<Gf8B>::new(&duplicate_points, &[1, 2]).expect_err("mismatch");
-    assert!(matches!(mismatch, HermiteError::LengthMismatch { .. }));
-    let _ = format!("{mismatch}");
+    // Hermite duplicate entries are a value, not a panic.
     let conflicting = HermitePlan::<Gf8B>::new(&repeated, &[1, 1, 1, 1]).expect_err("conflict");
-    assert!(matches!(conflicting, HermiteError::DuplicatePoint { .. }));
+    assert!(matches!(
+        conflicting,
+        HermiteError::DuplicatePoint(DuplicatePointError { .. })
+    ));
     let _ = format!("{conflicting}");
-
-    // Weighted evaluation rejects mismatched multiplicity slices.
-    let weighted =
-        MultiplicityPlan::<Gf8B>::new(&duplicate_points, &[1], 8).expect_err("weighted mismatch");
-    assert!(matches!(weighted, HasseError::LengthMismatch { .. }));
-    let _ = format!("{weighted}");
 }

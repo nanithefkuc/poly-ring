@@ -7,8 +7,10 @@
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
+#[cfg(feature = "fft")]
+use poly_ring::ZeroBivariatePolynomialError;
 use poly_ring::{
-    ConfigError, PolynomialError, ProductError, RootError, poly::BivariatePolynomial,
+    ResourceLimitError, RootError, SeriesError, ZeroConstantTermError, poly::BivariatePolynomial,
     poly::Polynomial,
 };
 
@@ -16,6 +18,23 @@ use crate::oracles;
 #[cfg(feature = "fft")]
 use oracles::naive_multiply;
 use oracles::{naive_evaluate, noise, noise_poly};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -138,15 +157,9 @@ fn bivariate_packed_assignment_validates_and_normalizes() {
     let bad16_refs: Vec<&[u8]> = bad16.iter().map(Vec::as_slice).collect();
     let mut q16 = rows::<Gf16>(&[&[Elem::<Gf16>::ONE]]);
     let before16 = q16.clone();
-    assert_eq!(
-        q16.assign_y_coefficients_packed(bad16_refs.iter().copied())
-            .map(|_| ()),
-        Err(PolynomialError::Config(ConfigError::BufferLength {
-            context: "bivariate packed row",
-            expected: 4,
-            actual: 3,
-        }))
-    );
+    panics_with("bivariate packed row", || {
+        let _ = q16.assign_y_coefficients_packed(bad16_refs.iter().copied());
+    });
     assert_eq!(q16, before16);
     // Empty input resets to zero; round trip restores the rows.
     let row0 = q.y_coefficient(0).expect("row").as_packed().to_vec();
@@ -232,7 +245,6 @@ fn sparse_products_derivatives_and_evaluations_match() {
     ]);
     assert_eq!(
         both.leading_term(&MonomialOrder::GradedLex)
-            .expect("graded")
             .expect("nonzero")
             .exponents
             .exponents(),
@@ -327,9 +339,9 @@ fn series_inversion_division_and_reversal_hold() {
         let singular = Polynomial::<F>::from_coefficients(&coefficients).expect("singular");
         assert_eq!(
             singular.inverse_mod_x_power(5).map(|_| ()),
-            Err(PolynomialError::ZeroConstantTerm {
+            Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
                 context: "truncated power-series inversion",
-            })
+            }))
         );
     }
     check::<Gf8B>();
@@ -399,11 +411,11 @@ fn roth_ruckenstein_limits_and_scratch_reuse() {
     assert_eq!(
         poly_ring::roots::roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(0, 64))
             .map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RootError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 1,
             limit: 0,
-        })
+        }))
     );
     // A single-row input has Y-degree zero: no roots, no error.
     let single = vec![noise_poly::<Gf8B>(4, 0xC310)];
@@ -412,8 +424,10 @@ fn roth_ruckenstein_limits_and_scratch_reuse() {
             .expect("y-degree zero")
             .is_empty()
     );
-    // max_degree at the address-space edge is a geometry failure.
-    assert!(poly_ring::roots::roth_ruckenstein_roots(&rows, usize::MAX, limits).is_err());
+    // max_degree at the address-space edge is a geometry panic.
+    panics_with("Roth–Ruckenstein coefficient count", || {
+        let _ = poly_ring::roots::roth_ruckenstein_roots(&rows, usize::MAX, limits);
+    });
 }
 
 /// Cost selectors route small fields to schoolbook and honor the explicit
@@ -719,8 +733,8 @@ fn prepared_convolution_matches_naive_and_validates() {
             );
         }
         // Wrong left length names the buffer.
-        assert_eq!(
-            multiply_rows_into::<F>(
+        panics_with("prepared left operand rows", || {
+            let _ = multiply_rows_into::<F>(
                 &mut output,
                 &[0_u8; 3],
                 left.len(),
@@ -729,17 +743,11 @@ fn prepared_convolution_matches_naive_and_validates() {
                 1,
                 full,
                 &mut scratch,
-            )
-            .map(|_| ()),
-            Err(ProductError::Config(ConfigError::BufferLength {
-                context: "prepared left operand rows",
-                expected: left.len() * F::BYTES,
-                actual: 3,
-            }))
-        );
+            );
+        });
         // Oversized operands exceed the prepared capacity.
-        assert!(
-            multiply_rows_into::<F>(
+        panics_with("prepared left operand rows", || {
+            let _ = multiply_rows_into::<F>(
                 &mut output,
                 &pack::<F>(&left),
                 left.len() + 100,
@@ -748,9 +756,8 @@ fn prepared_convolution_matches_naive_and_validates() {
                 1,
                 full,
                 &mut scratch,
-            )
-            .is_err()
-        );
+            );
+        });
     }
     check::<Gf8B>();
     check::<Gf16>();
@@ -779,7 +786,9 @@ fn alekhnovich_accessors_rejections_and_agreement() {
     let mut scratch = AlekhnovichScratch::<Gf16>::new();
     assert_eq!(
         alekhnovich_roots(&[], 2, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(RootError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
     // Y-degree zero clears the output without error.
     let single = vec![noise_poly::<Gf16>(4, 0xC318)];

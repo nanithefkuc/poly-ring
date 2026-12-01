@@ -4,15 +4,32 @@
 use crate::fields::Goldilocks;
 use crate::fields::{Gf8B, Gf16, Mersenne31};
 use fgf::Elem;
-use poly_ring::{
-    ConfigError, ProductError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
-    poly::BivariatePolynomial, poly::Polynomial,
-};
 #[cfg(feature = "fft")]
-use poly_ring::{HasseError, eval::RemainderTree};
+use poly_ring::eval::RemainderTree;
+use poly_ring::{
+    AllocationError, DivisionByZeroError, DivisionError, FieldCapacityError, eval::HermitePlan,
+    eval::MultiplicityPlan, eval::NewtonBasis, poly::BivariatePolynomial, poly::Polynomial,
+};
 
 use crate::oracles;
 use oracles::noise_poly;
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn distinct_points<F: poly_ring::poly::PolynomialField>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
@@ -32,8 +49,6 @@ fn distinct_points<F: poly_ring::poly::PolynomialField>(len: usize, seed: u64) -
 /// Newton basis reservation for `2^62` points cannot exist on a 64-bit host.
 #[test]
 fn newton_basis_huge_support_is_an_allocation_failure() {
-    use poly_ring::{EvalError, PolynomialError};
-
     // Build a support the length check passes but the reservation fails:
     // over Gf16 the field holds 65536 points, so 2^62 points pass... no —
     // the capacity check rejects first. Instead drive the distributivity
@@ -47,14 +62,14 @@ fn newton_basis_huge_support_is_an_allocation_failure() {
         .collect();
     assert_eq!(
         NewtonBasis::<Gf8B>::new(&overfull).map(|_| ()),
-        Err(EvalError::Domain(poly_ring::DomainError::Config(
-            ConfigError::FieldCapacityExceeded {
+        Err(poly_ring::ArbitraryDomainError::FieldCapacity(
+            FieldCapacityError {
                 points: 300,
                 field_order: 256,
             }
-        )))
+        ))
     );
-    let _ = PolynomialError::DivisionByZero;
+    let _ = DivisionError::DivisionByZero(DivisionByZeroError);
 }
 
 /// Bivariate row-count reservation for `2^62` rows cannot exist.
@@ -147,28 +162,25 @@ fn convolution_huge_maxima_are_an_allocation_failure() {
 
     assert_eq!(
         ConvolutionScratch::<Gf8B>::new(1 << 60, 8, 1).map(|_| ()),
-        Err(ProductError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "prepared operand lanes",
             elements: 1 << 60,
             element_size: 1,
-        }))
+        })
     );
     #[cfg(feature = "fft")]
     {
         assert_eq!(
             ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62).map(|_| ()),
-            Err(ProductError::Config(ConfigError::AllocationFailed {
+            Err(AllocationError {
                 context: "prepared transform operands",
                 elements: 1 << 63,
                 element_size: 1,
-            }))
+            })
         );
-        assert_eq!(
-            ConvolutionScratch::<Gf16>::new(8, 8, 1 << 62).map(|_| ()),
-            Err(ProductError::Config(ConfigError::GeometryOverflow {
-                context: "AFFT operand row bytes",
-            }))
-        );
+        panics_with("AFFT operand row bytes", || {
+            let _ = ConvolutionScratch::<Gf16>::new(8, 8, 1 << 62);
+        });
     }
 }
 
@@ -203,11 +215,11 @@ fn remainder_tree_unallocatable_ntt_scratch_reports_the_slot() {
     let tree = RemainderTree::new(&moduli, 4).expect("tree");
     assert_eq!(
         tree.scratch(1 << 47).map(|_| ()),
-        Err(ProductError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "remainder descent slot",
             elements: 4_503_599_627_370_496,
             element_size: 1,
-        }))
+        })
     );
 }
 
@@ -219,12 +231,13 @@ fn jet_plan_unallocatable_ntt_scratch_reports_the_slot() {
     use poly_ring::jet::JetPlan;
 
     let plan = JetPlan::<Goldilocks>::new(Elem::<Goldilocks>::from_raw(1), 3, 8).expect("plan");
-    assert_eq!(
-        plan.scratch(1 << 47).map(|_| ()),
-        Err(HasseError::AllocationFailed {
+    assert!(matches!(
+        plan.scratch(1 << 47),
+        Err(AllocationError {
             context: "jet recursion slot",
+            ..
         })
-    );
+    ));
 }
 
 /// Equal-degree factor-stack reservation grows with the polynomial degree:

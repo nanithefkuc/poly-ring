@@ -7,7 +7,24 @@
 
 use crate::fields::Gf8B;
 use fgf::Elem;
-use poly_ring::{HasseError, eval::MultiplicityPlan};
+use poly_ring::{CoefficientCapacityError, MultiplicityError, eval::MultiplicityPlan};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -27,47 +44,32 @@ fn batch_validation_names_each_violation() {
     let input = [0_u8; 2];
     let mut output = [0_u8; 3];
 
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 2, 2, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::BatchCapacityExceeded {
-            maximum: 1,
-            actual: 2
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 2, 2, &mut scratch, &mut output);
+    });
 
     // Nine rows exceed the prepared capacity of eight.
     let big = [0_u8; 9];
     assert_eq!(
         plan.evaluate_batch_into(&big, 9, 1, &mut scratch, &mut output)
             .map(|_| ()),
-        Err(HasseError::CoefficientCapacityExceeded {
-            maximum: 8,
-            actual: 9
-        })
+        Err(MultiplicityError::CoefficientCapacity(
+            CoefficientCapacityError {
+                maximum: 8,
+                actual: 9
+            }
+        ))
     );
 
     // One byte cannot hold two one-lane rows.
-    assert_eq!(
-        plan.evaluate_batch_into(&[0_u8; 1], 2, 1, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "multipoint coefficients",
-            expected: 2,
-            actual: 1
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&[0_u8; 1], 2, 1, &mut scratch, &mut output);
+    });
 
     // Two output bytes cannot hold three one-lane rows.
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 2, 1, &mut scratch, &mut output[..2])
-            .map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "multipoint output",
-            expected: 3,
-            actual: 2
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 2, 1, &mut scratch, &mut output[..2]);
+    });
     assert_eq!(output, [0_u8; 3]);
 }
 
@@ -82,11 +84,9 @@ fn cross_layout_scratch_is_rejected() {
     let mut scratch = other.scratch(1).expect("scratch");
     let input = [0_u8; 2];
     let mut output = [0_u8; 3];
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 2, 1, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 2, 1, &mut scratch, &mut output);
+    });
     assert_eq!(output, [0_u8; 3]);
 }
 
@@ -99,22 +99,14 @@ fn scalar_entry_rejects_geometry_before_evaluating() {
     let mut scratch = narrow.scratch(1).expect("scratch");
     let coefficients = [b(1); 4];
     let mut output = [b(0); 3];
-    assert_eq!(
-        plan.evaluate_into(&coefficients, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut output);
+    });
 
     let mut scratch = plan.scratch(1).expect("scratch");
     let mut short = [b(0); 2];
-    assert_eq!(
-        plan.evaluate_into(&coefficients, &mut scratch, &mut short)
-            .map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "multipoint output",
-            expected: 3,
-            actual: 2
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut short);
+    });
     assert_eq!(short, [b(0); 2]);
 }

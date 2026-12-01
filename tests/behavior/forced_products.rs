@@ -10,15 +10,30 @@ use crate::fields::{Gf8B, Gf8D, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 #[cfg(feature = "internals")]
 use fgf::{Elem, FieldElem};
-#[cfg(feature = "internals")]
 use poly_ring::{
-    ConfigError, ProductError,
     internals::{ProductRoute, multiply_rows_route_into},
     poly::ConvolutionScratch,
 };
 
 #[cfg(feature = "internals")]
 use crate::oracles;
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 #[cfg(feature = "internals")]
 fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
@@ -205,8 +220,8 @@ fn forced_transform_past_field_cap_is_an_error() {
     let full = 150 + 140 - 1;
     let mut scratch = ConvolutionScratch::<Gf8D>::new(150, 140, 1).expect("scratch");
     let mut output = vec![0_u8; full * <Gf8D as fgf::FieldBuffer>::BYTES];
-    assert_eq!(
-        multiply_rows_route_into::<Gf8D>(
+    panics_with("prepared plan", || {
+        let _ = multiply_rows_route_into::<Gf8D>(
             &mut output,
             &pack::<Gf8D>(&left),
             150,
@@ -216,14 +231,8 @@ fn forced_transform_past_field_cap_is_an_error() {
             full,
             ProductRoute::Transform,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared transform plan",
-            required: full,
-            available: 0,
-        }))
-    );
+        );
+    });
 }
 
 /// Validation errors name the offending buffer with both lengths.
@@ -236,8 +245,8 @@ fn forced_routes_validate_buffers_and_capacities() {
     let mut scratch = ConvolutionScratch::<Gf8B>::new(5, 7, 1).expect("scratch");
     let mut output = vec![0_u8; full];
     // Short left buffer names expected vs actual.
-    assert_eq!(
-        multiply_rows_route_into::<Gf8B>(
+    panics_with("prepared left operand rows", || {
+        let _ = multiply_rows_route_into::<Gf8B>(
             &mut output,
             &[0_u8; 2],
             5,
@@ -247,17 +256,11 @@ fn forced_routes_validate_buffers_and_capacities() {
             full,
             ProductRoute::Schoolbook,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared left operand rows",
-            expected: 5,
-            actual: 2,
-        }))
-    );
+        );
+    });
     // Short right buffer names expected vs actual.
-    assert_eq!(
-        multiply_rows_route_into::<Gf8B>(
+    panics_with("prepared right operand rows", || {
+        let _ = multiply_rows_route_into::<Gf8B>(
             &mut output,
             &pack::<Gf8B>(&left),
             5,
@@ -267,17 +270,11 @@ fn forced_routes_validate_buffers_and_capacities() {
             full,
             ProductRoute::Schoolbook,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared right operand rows",
-            expected: 7,
-            actual: 2,
-        }))
-    );
+        );
+    });
     // Short output buffer names expected vs actual.
-    assert_eq!(
-        multiply_rows_route_into::<Gf8B>(
+    panics_with("prepared output rows", || {
+        let _ = multiply_rows_route_into::<Gf8B>(
             &mut [0_u8; 2],
             &pack::<Gf8B>(&left),
             5,
@@ -287,17 +284,11 @@ fn forced_routes_validate_buffers_and_capacities() {
             full,
             ProductRoute::Schoolbook,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared output rows",
-            expected: full,
-            actual: 2,
-        }))
-    );
+        );
+    });
     // Oversized operands exceed the prepared capacity.
-    assert_eq!(
-        multiply_rows_route_into::<Gf8B>(
+    panics_with("prepared left operand rows", || {
+        let _ = multiply_rows_route_into::<Gf8B>(
             &mut output,
             &pack::<Gf8B>(&left),
             500,
@@ -307,18 +298,12 @@ fn forced_routes_validate_buffers_and_capacities() {
             full,
             ProductRoute::Schoolbook,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared left operand rows",
-            expected: 500,
-            actual: full - 6,
-        }))
-    );
+        );
+    });
     // Oversized lanes exceed the prepared lane capacity.
     let mut wide_output = vec![0_u8; full * 4];
-    assert_eq!(
-        multiply_rows_route_into::<Gf8B>(
+    panics_with("prepared left operand rows", || {
+        let _ = multiply_rows_route_into::<Gf8B>(
             &mut wide_output,
             &pack::<Gf8B>(&left),
             5,
@@ -328,14 +313,8 @@ fn forced_routes_validate_buffers_and_capacities() {
             full,
             ProductRoute::Schoolbook,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared left operand rows",
-            expected: 20,
-            actual: full - 6,
-        }))
-    );
+        );
+    });
 }
 
 /// Empty geometries write nothing and succeed on every forced route.

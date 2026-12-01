@@ -22,9 +22,10 @@ use core::cmp::Ordering;
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldBuffer, FieldElem};
 
-#[cfg(feature = "fft")]
-use crate::error::ProductError;
-use crate::error::{ConfigError, RootError};
+use crate::error::{
+    AllocationError, ResourceLimitError, RootError, RootInvariantError,
+    ZeroBivariatePolynomialError,
+};
 use crate::poly::Polynomial;
 #[cfg(feature = "fft")]
 use crate::poly::PolynomialProductScratch;
@@ -210,17 +211,21 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
         scratch.candidate_pool.push(candidate);
     }
     if rows.is_empty() {
-        return Err(RootError::ZeroBivariatePolynomial);
+        return Err(RootError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError,
+        ));
     }
-    let coefficient_count = max_degree
-        .checked_add(1)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "Roth–Ruckenstein coefficient count",
-        })?;
+    let coefficient_count = max_degree.checked_add(1).unwrap_or_else(|| {
+        panic!(
+            "roth_ruckenstein_roots_into: Roth–Ruckenstein coefficient count exceeds the address space"
+        )
+    });
     let y_degree = rows
         .len()
         .checked_sub(1)
-        .ok_or(RootError::ZeroBivariatePolynomial)?;
+        .ok_or(RootError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError,
+        ))?;
     if y_degree == 0 {
         return Ok(());
     }
@@ -230,7 +235,7 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
         scratch
             .prefix
             .try_reserve(coefficient_count - scratch.prefix.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "Roth–Ruckenstein coefficient prefix",
                 elements: coefficient_count,
                 element_size: core::mem::size_of::<Elem<F>>(),
@@ -238,7 +243,9 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
         scratch.prefix.resize(coefficient_count, Elem::<F>::ZERO);
     }
     scratch.prefix[..coefficient_count].fill(Elem::<F>::ZERO);
-    let initial_valuation = rows_x_valuation(rows).ok_or(RootError::ZeroBivariatePolynomial)?;
+    let initial_valuation = rows_x_valuation(rows).ok_or(RootError::ZeroBivariatePolynomial(
+        ZeroBivariatePolynomialError,
+    ))?;
     let mut initial = scratch.frame_pool.pop().unwrap_or_else(Frame::empty);
     rows_divide_by_x_power_into(
         rows,
@@ -266,7 +273,7 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
         scratch
             .frames
             .try_reserve(additional)
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "Roth–Ruckenstein frame stack",
                 elements: coefficient_count,
                 element_size: core::mem::size_of::<Frame<F>>(),
@@ -319,11 +326,11 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
         }
 
         let required_work_items =
-            work_items
-                .checked_add(1)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "Roth–Ruckenstein work item count",
-                })?;
+            work_items.checked_add(1).unwrap_or_else(|| {
+                panic!(
+                    "roth_ruckenstein_roots_into: Roth–Ruckenstein work item count exceeds the address space"
+                )
+            });
         enforce_limit(
             "Roth–Ruckenstein work items",
             required_work_items,
@@ -339,9 +346,9 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
             &mut scratch.shifted,
         )?;
         let valuation =
-            rows_x_valuation(&scratch.shifted).ok_or(RootError::FactorizationInvariant {
+            rows_x_valuation(&scratch.shifted).ok_or(RootError::Invariant(RootInvariantError {
                 reason: "a nonzero Y substitution produced zero",
-            })?;
+            }))?;
         let mut child = scratch.frame_pool.pop().unwrap_or_else(Frame::empty);
         rows_divide_by_x_power_into(
             &scratch.shifted,
@@ -395,22 +402,22 @@ fn constant_y_polynomial_into<F: FieldBuffer>(
     coeffs.clear();
     let count = rows.len();
     if coeffs.capacity() < count {
-        coeffs.try_reserve(count - coeffs.capacity()).map_err(|_| {
-            ConfigError::AllocationFailed {
+        coeffs
+            .try_reserve(count - coeffs.capacity())
+            .map_err(|_| AllocationError {
                 context: "Roth–Ruckenstein constant-X polynomial",
                 elements: count,
                 element_size: core::mem::size_of::<Elem<F>>(),
-            }
-        })?;
+            })?;
     }
     for row in rows {
         coeffs.push(row.coefficient(0));
     }
     out.assign_coefficients(coeffs)?;
     if out.is_zero() {
-        Err(RootError::FactorizationInvariant {
+        Err(RootError::Invariant(RootInvariantError {
             reason: "an X-normalized polynomial yielded a zero constant-X polynomial",
-        })
+        }))
     } else {
         Ok(())
     }
@@ -442,11 +449,11 @@ pub(super) fn enforce_limit(
     limit: usize,
 ) -> Result<(), RootError> {
     if required > limit {
-        Err(RootError::ResourceLimitExceeded {
+        Err(RootError::ResourceLimit(ResourceLimitError {
             resource,
             required,
             limit,
-        })
+        }))
     } else {
         Ok(())
     }
@@ -481,12 +488,11 @@ fn prepare_rows<F: FieldBuffer>(
 ) -> Result<(), RootError> {
     recycle_rows(rows, pool);
     if rows.capacity() < count {
-        rows.try_reserve(count)
-            .map_err(|_| ConfigError::AllocationFailed {
-                context: "lifting rows",
-                elements: count,
-                element_size: core::mem::size_of::<Polynomial<F>>(),
-            })?;
+        rows.try_reserve(count).map_err(|_| AllocationError {
+            context: "lifting rows",
+            elements: count,
+            element_size: core::mem::size_of::<Polynomial<F>>(),
+        })?;
     }
     for _ in 0..count {
         let mut row = pool.pop().unwrap_or_default();
@@ -503,10 +509,7 @@ fn rows_x_valuation<F: FieldBuffer>(rows: &[Polynomial<F>]) -> Option<usize> {
 
 /// Maximum `(1, y_weight)` weighted degree across the rows.
 #[cfg(feature = "fft")]
-fn rows_weighted_degree<F: FieldBuffer>(
-    rows: &[Polynomial<F>],
-    y_weight: usize,
-) -> Result<Option<usize>, RootError> {
+fn rows_weighted_degree<F: FieldBuffer>(rows: &[Polynomial<F>], y_weight: usize) -> Option<usize> {
     let mut leading = None;
     for (y_degree, row) in rows.iter().enumerate() {
         let Some(x_degree) = row.degree() else {
@@ -515,12 +518,12 @@ fn rows_weighted_degree<F: FieldBuffer>(
         let weighted = y_degree
             .checked_mul(y_weight)
             .and_then(|weight| weight.checked_add(x_degree))
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "bivariate weighted degree",
-            })?;
+            .unwrap_or_else(|| {
+                panic!("rows_weighted_degree: bivariate weighted degree exceeds the address space")
+            });
         leading = Some(leading.unwrap_or(0).max(weighted));
     }
-    Ok(leading)
+    leading
 }
 
 /// Divide every row exactly by `X^power` into pool-backed output rows.
@@ -550,15 +553,13 @@ fn rows_substitute_y_linear_into<F: FieldBuffer>(
         recycle_rows(out, pool);
         return Ok(());
     };
-    let count = y_degree
-        .checked_add(1)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "bivariate substitution rows",
-        })?;
+    let count = y_degree.checked_add(1).unwrap_or_else(|| {
+        panic!("shifted_rows: bivariate substitution rows exceeds the address space")
+    });
     if powers.len() < count {
         powers
             .try_reserve(count - powers.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "bivariate substitution powers",
                 elements: count,
                 element_size: core::mem::size_of::<Elem<F>>(),
@@ -856,34 +857,41 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
 ) -> Result<(), RootError> {
     if rows.is_empty() {
-        return Err(RootError::ZeroBivariatePolynomial);
+        return Err(RootError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError,
+        ));
     }
     let y_degree = rows
         .len()
         .checked_sub(1)
-        .ok_or(RootError::ZeroBivariatePolynomial)?;
+        .ok_or(RootError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError,
+        ))?;
     if y_degree == 0 {
         output.clear();
         return Ok(());
     }
-    let initial_valuation = rows_x_valuation(rows).ok_or(RootError::ZeroBivariatePolynomial)?;
-    let poly_weighted_degree =
-        rows_weighted_degree(rows, max_degree)?.ok_or(RootError::ZeroBivariatePolynomial)?;
-    let composition_degree = poly_weighted_degree.checked_sub(initial_valuation).ok_or(
-        ConfigError::GeometryOverflow {
-            context: "Alekhnovich exact-composition precision",
-        },
+    let initial_valuation = rows_x_valuation(rows).ok_or(RootError::ZeroBivariatePolynomial(
+        ZeroBivariatePolynomialError,
+    ))?;
+    let poly_weighted_degree = rows_weighted_degree(rows, max_degree).ok_or(
+        RootError::ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
     )?;
-    let precision = composition_degree
-        .checked_add(1)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "Alekhnovich exact-composition precision",
-        })?;
-    let weighted_size = precision
-        .checked_mul(rows.len())
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "Alekhnovich weighted input size",
-        })?;
+    let composition_degree = poly_weighted_degree
+        .checked_sub(initial_valuation)
+        .unwrap_or_else(|| {
+            panic!(
+                "alekhnovich_roots_into: Alekhnovich exact-composition precision exceeds the address space"
+            )
+        });
+    let precision = composition_degree.checked_add(1).unwrap_or_else(|| {
+        panic!(
+            "alekhnovich_roots_into: Alekhnovich exact-composition precision exceeds the address space"
+        )
+    });
+    let weighted_size = precision.checked_mul(rows.len()).unwrap_or_else(|| {
+        panic!("alekhnovich_roots_into: Alekhnovich weighted input size exceeds the address space")
+    });
 
     enforce_limit(
         "Alekhnovich coefficients",
@@ -925,9 +933,11 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                 .and_then(|row_bytes| bytes.checked_add(row_bytes))
         })
         .and_then(|bytes| bytes.checked_add(core::mem::size_of::<DncFrame<F>>()))
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "Alekhnovich initial scratch bytes",
-        })?;
+        .unwrap_or_else(|| {
+            panic!(
+                "alekhnovich_roots_into: Alekhnovich initial scratch bytes exceeds the address space"
+            )
+        });
     enforce_limit(
         "Alekhnovich scratch bytes",
         initial_bytes,
@@ -950,14 +960,18 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                     let splitter_coefficients = constant_y_count
                         .checked_mul(constant_y_count)
                         .and_then(|count| count.checked_mul(4))
-                        .ok_or(ConfigError::GeometryOverflow {
-                            context: "Alekhnovich scalar splitter coefficients",
-                        })?;
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "alekhnovich_roots_into: Alekhnovich scalar splitter coefficients exceeds the address space"
+                            )
+                        });
                     let family_bytes = core::mem::size_of::<AffineRootFamily<F>>()
                         .checked_mul(frame.rows.len().saturating_sub(1))
-                        .ok_or(ConfigError::GeometryOverflow {
-                            context: "Alekhnovich scalar family bytes",
-                        })?;
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "alekhnovich_roots_into: Alekhnovich scalar family bytes exceeds the address space"
+                            )
+                        });
                     budget.charge_materialization::<F>(
                         splitter_coefficients,
                         family_bytes,
@@ -974,9 +988,9 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                         &mut scratch.field_roots,
                     )?;
                     if all_field {
-                        return Err(RootError::FactorizationInvariant {
+                        return Err(RootError::Invariant(RootInvariantError {
                             reason: "an X-normalized Alekhnovich node has zero constant-X row",
-                        });
+                        }));
                     }
                     let mut families = Vec::new();
                     reserve_exact::<AffineRootFamily<F>>(
@@ -995,12 +1009,15 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                     finish_frame(scratch, families);
                 } else {
                     let coarse_precision = frame.precision.div_ceil(2);
-                    let coarse_coefficients =
-                        frame.rows.len().checked_mul(coarse_precision).ok_or(
-                            ConfigError::GeometryOverflow {
-                                context: "Alekhnovich coarse coefficient bound",
-                            },
-                        )?;
+                    let coarse_coefficients = frame
+                        .rows
+                        .len()
+                        .checked_mul(coarse_precision)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "alekhnovich_roots_into: Alekhnovich coarse coefficient bound exceeds the address space"
+                            )
+                        });
                     budget.charge_materialization::<F>(
                         coarse_coefficients,
                         core::mem::size_of::<DncFrame<F>>(),
@@ -1036,11 +1053,15 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                     continue;
                 };
                 next += 1;
-                let transform_bound = frame.rows.len().checked_mul(frame.precision).ok_or(
-                    ConfigError::GeometryOverflow {
-                        context: "Alekhnovich transformed coefficient bound",
-                    },
-                )?;
+                let transform_bound = frame
+                    .rows
+                    .len()
+                    .checked_mul(frame.precision)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "alekhnovich_roots_into: Alekhnovich transformed coefficient bound exceeds the address space"
+                        )
+                    });
                 budget.charge_materialization::<F>(transform_bound, 0, limits)?;
                 substitute_y_affine_rows_truncated_into(
                     &frame.rows,
@@ -1050,11 +1071,7 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                     &mut scratch.products,
                     &mut scratch.transformed,
                     &mut scratch.row_pool,
-                )
-                .map_err(|error| match error {
-                    ProductError::Config(error) => RootError::from(error),
-                    other => RootError::Product(other),
-                })?;
+                )?;
                 let Some(valuation) = rows_x_valuation(&scratch.transformed) else {
                     insert_family(&mut refined, family, &mut budget, limits)?;
                     frame.state = FrameState::Refine {
@@ -1102,11 +1119,14 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
             } => {
                 let tails = take_completed(scratch)?;
                 for tail in tails {
-                    let tail_degree = family.tail_degree.checked_add(tail.tail_degree).ok_or(
-                        ConfigError::GeometryOverflow {
-                            context: "Alekhnovich affine tail degree",
-                        },
-                    )?;
+                    let tail_degree = family
+                        .tail_degree
+                        .checked_add(tail.tail_degree)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "alekhnovich_roots_into: Alekhnovich affine tail degree exceeds the address space"
+                            )
+                        });
                     budget.charge_materialization::<F>(tail_degree, 0, limits)?;
                     let mut prefix = family.prefix.clone();
                     prefix.add_assign(&tail.prefix().shifted(family.tail_degree)?)?;
@@ -1193,7 +1213,7 @@ fn rows_divide_by_x_power<F: FieldBuffer>(
     let mut divided = Vec::new();
     divided
         .try_reserve_exact(rows.len())
-        .map_err(|_| ConfigError::AllocationFailed {
+        .map_err(|_| AllocationError {
             context: "bivariate X-power quotient",
             elements: rows.len(),
             element_size: core::mem::size_of::<Polynomial<F>>(),
@@ -1232,27 +1252,24 @@ impl Budget {
         let required_coefficients =
             self.coefficients
                 .checked_add(coefficients)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "Alekhnovich cumulative coefficients",
-                })?;
+                .unwrap_or_else(|| {
+                    panic!("Alekhnovich budget: cumulative coefficients exceeds the address space")
+                });
         enforce_limit(
             "Alekhnovich coefficients",
             required_coefficients,
             limits.max_coefficients,
         )?;
-        let coefficient_bytes =
-            coefficients
-                .checked_mul(F::BYTES)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "Alekhnovich coefficient scratch bytes",
-                })?;
+        let coefficient_bytes = coefficients.checked_mul(F::BYTES).unwrap_or_else(|| {
+            panic!("Alekhnovich budget: coefficient scratch bytes exceeds the address space")
+        });
         let required_bytes = self
             .scratch_bytes
             .checked_add(coefficient_bytes)
             .and_then(|bytes| bytes.checked_add(structural_bytes))
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "Alekhnovich cumulative scratch bytes",
-            })?;
+            .unwrap_or_else(|| {
+                panic!("Alekhnovich budget: cumulative scratch bytes exceeds the address space")
+            });
         enforce_limit(
             "Alekhnovich scratch bytes",
             required_bytes,
@@ -1274,18 +1291,13 @@ fn push_frame<F: BinaryField + FieldBuffer>(
     let required = budget
         .work_items
         .checked_add(1)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "Alekhnovich work item count",
-        })?;
+        .unwrap_or_else(|| panic!("Alekhnovich budget: work item count exceeds the address space"));
     enforce_limit("Alekhnovich work items", required, limits.max_work_items)?;
-    scratch
-        .frames
-        .try_reserve(1)
-        .map_err(|_| ConfigError::AllocationFailed {
-            context: "Alekhnovich explicit work stack",
-            elements: scratch.frames.len() + 1,
-            element_size: core::mem::size_of::<DncFrame<F>>(),
-        })?;
+    scratch.frames.try_reserve(1).map_err(|_| AllocationError {
+        context: "Alekhnovich explicit work stack",
+        elements: scratch.frames.len() + 1,
+        element_size: core::mem::size_of::<DncFrame<F>>(),
+    })?;
     budget.work_items = required;
     scratch.frames.push(frame);
     Ok(())
@@ -1307,9 +1319,9 @@ fn take_completed<F: BinaryField + FieldBuffer>(
     scratch
         .completed
         .take()
-        .ok_or(RootError::FactorizationInvariant {
+        .ok_or(RootError::Invariant(RootInvariantError {
             reason: "an Alekhnovich frame resumed without a child result",
-        })
+        }))
 }
 
 #[cfg(feature = "fft")]
@@ -1326,24 +1338,19 @@ fn insert_family<F: BinaryField + FieldBuffer>(
         return Ok(());
     }
     families.retain(|existing| !family_contains(&family, existing));
-    let required = budget
-        .families
-        .checked_add(1)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "Alekhnovich affine family count",
-        })?;
+    let required = budget.families.checked_add(1).unwrap_or_else(|| {
+        panic!("Alekhnovich budget: affine family count exceeds the address space")
+    });
     enforce_limit(
         "Alekhnovich intermediate families",
         required,
         limits.max_intermediate_families,
     )?;
-    families
-        .try_reserve(1)
-        .map_err(|_| ConfigError::AllocationFailed {
-            context: "Alekhnovich affine families",
-            elements: families.len() + 1,
-            element_size: core::mem::size_of::<AffineRootFamily<F>>(),
-        })?;
+    families.try_reserve(1).map_err(|_| AllocationError {
+        context: "Alekhnovich affine families",
+        elements: families.len() + 1,
+        element_size: core::mem::size_of::<AffineRootFamily<F>>(),
+    })?;
     budget.families = required;
     families.push(family);
     Ok(())
@@ -1376,11 +1383,9 @@ fn materialize_candidates<F: BinaryField + FieldBuffer>(
     families: Vec<AffineRootFamily<F>>,
     limits: AlekhnovichLimits,
 ) -> Result<Vec<Polynomial<F>>, RootError> {
-    let coefficient_count = max_degree
-        .checked_add(1)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "Alekhnovich output coefficient count",
-        })?;
+    let coefficient_count = max_degree.checked_add(1).unwrap_or_else(|| {
+        panic!("Alekhnovich output: coefficient count exceeds the address space")
+    });
     let mut candidates = Vec::new();
     let mut branch = Vec::new();
 
@@ -1393,13 +1398,10 @@ fn materialize_candidates<F: BinaryField + FieldBuffer>(
             continue;
         }
         debug_assert!(family.tail_degree() >= coefficient_count);
-        let required_outputs =
-            candidates
-                .len()
-                .checked_add(1)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "Alekhnovich output root count",
-                })?;
+        let required_outputs = candidates
+            .len()
+            .checked_add(1)
+            .unwrap_or_else(|| panic!("Alekhnovich output: root count exceeds the address space"));
         enforce_limit(
             "Alekhnovich output roots",
             required_outputs,
@@ -1414,13 +1416,11 @@ fn materialize_candidates<F: BinaryField + FieldBuffer>(
         materialize_family(&family, &mut branch)?;
         for candidate in branch.drain(..) {
             if !candidates.iter().any(|existing| existing == &candidate) {
-                candidates
-                    .try_reserve(1)
-                    .map_err(|_| ConfigError::AllocationFailed {
-                        context: "Alekhnovich output roots",
-                        elements: candidates.len() + 1,
-                        element_size: core::mem::size_of::<Polynomial<F>>(),
-                    })?;
+                candidates.try_reserve(1).map_err(|_| AllocationError {
+                    context: "Alekhnovich output roots",
+                    elements: candidates.len() + 1,
+                    element_size: core::mem::size_of::<Polynomial<F>>(),
+                })?;
                 candidates.push(candidate);
             }
         }
@@ -1438,13 +1438,11 @@ fn materialize_family<F: BinaryField + FieldBuffer>(
     branch: &mut Vec<Polynomial<F>>,
 ) -> Result<(), RootError> {
     branch.clear();
-    branch
-        .try_reserve(1)
-        .map_err(|_| ConfigError::AllocationFailed {
-            context: "Alekhnovich family completions",
-            elements: 1,
-            element_size: core::mem::size_of::<Polynomial<F>>(),
-        })?;
+    branch.try_reserve(1).map_err(|_| AllocationError {
+        context: "Alekhnovich family completions",
+        elements: 1,
+        element_size: core::mem::size_of::<Polynomial<F>>(),
+    })?;
     branch.push(family.prefix().clone());
     Ok(())
 }
@@ -1457,7 +1455,7 @@ fn reserve_exact<T>(
 ) -> Result<(), RootError> {
     values
         .try_reserve_exact(additional)
-        .map_err(|_| ConfigError::AllocationFailed {
+        .map_err(|_| AllocationError {
             context,
             elements: additional,
             element_size: core::mem::size_of::<T>(),

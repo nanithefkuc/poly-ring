@@ -36,7 +36,7 @@ use core::marker::PhantomData;
 use fgf::FieldBuffer;
 use fgf::ops;
 
-use crate::error::{ConfigError, ProductError};
+use crate::error::{AllocationError, ProductError};
 #[cfg(feature = "fft")]
 use crate::fields::{
     FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf16, Gf32, Gf64, Goldilocks, Mersenne31,
@@ -44,7 +44,7 @@ use crate::fields::{
 };
 #[cfg(feature = "fft")]
 use crate::geometry::MAX_VEC_BYTES;
-use crate::geometry::checked_product;
+use crate::geometry::{checked_product, require_len};
 
 use super::karatsuba::{KARATSUBA_CROSSOVER, KaratsubaScratch, karatsuba_into, schoolbook_into};
 
@@ -362,42 +362,35 @@ fn build_plan<F: FieldBuffer>(_full_size: usize, _batch: usize) -> Option<RouteP
 /// Byte sizes of the shared work buffers for one transform size:
 /// `(operands, products, conversion)`.
 #[cfg(feature = "fft")]
-fn work_bytes<F: FieldBuffer>(
-    transform_size: usize,
-    batch: usize,
-) -> Result<(usize, usize, usize), ConfigError> {
+fn work_bytes<F: FieldBuffer>(transform_size: usize, batch: usize) -> (usize, usize, usize) {
     match route_of::<F>() {
         Route::Afft => {
-            let pair_bytes = checked_product("AFFT lane bytes", batch, F::BYTES)?;
-            let operand_row_bytes = checked_product("AFFT operand row bytes", pair_bytes, 2)?;
-            let operands =
-                checked_product("AFFT operand bytes", transform_size, operand_row_bytes)?;
-            let products = checked_product("AFFT product bytes", transform_size, pair_bytes)?;
-            Ok((operands, products, products))
+            let pair_bytes = checked_product("AFFT lane bytes", batch, F::BYTES);
+            let operand_row_bytes = checked_product("AFFT operand row bytes", pair_bytes, 2);
+            let operands = checked_product("AFFT operand bytes", transform_size, operand_row_bytes);
+            let products = checked_product("AFFT product bytes", transform_size, pair_bytes);
+            (operands, products, products)
         }
         Route::Ntt => {
-            let lane_bytes = checked_product("NTT lane bytes", batch, F::BYTES)?;
-            let block = checked_product("NTT block bytes", transform_size, lane_bytes)?;
-            let operands = checked_product("NTT operand bytes", block, 2)?;
-            Ok((operands, block, 0))
+            let lane_bytes = checked_product("NTT lane bytes", batch, F::BYTES);
+            let block = checked_product("NTT block bytes", transform_size, lane_bytes);
+            let operands = checked_product("NTT operand bytes", block, 2);
+            (operands, block, 0)
         }
         Route::Embedded => {
-            let lane_bytes = checked_product("embedded lane bytes", batch, QuadMersenne31::BYTES)?;
-            let block = checked_product("embedded block bytes", transform_size, lane_bytes)?;
-            let operands = checked_product("embedded operand bytes", block, 2)?;
-            Ok((operands, block, 0))
+            let lane_bytes = checked_product("embedded lane bytes", batch, QuadMersenne31::BYTES);
+            let block = checked_product("embedded block bytes", transform_size, lane_bytes);
+            let operands = checked_product("embedded operand bytes", block, 2);
+            (operands, block, 0)
         }
-        Route::None => Ok((0, 0, 0)),
+        Route::None => (0, 0, 0),
     }
 }
 
 #[cfg(not(feature = "fft"))]
-#[allow(clippy::extra_unused_type_parameters, clippy::unnecessary_wraps)]
-fn work_bytes<F: FieldBuffer>(
-    _transform_size: usize,
-    _batch: usize,
-) -> Result<(usize, usize, usize), ConfigError> {
-    Ok((0, 0, 0))
+#[allow(clippy::extra_unused_type_parameters)]
+fn work_bytes<F: FieldBuffer>(_transform_size: usize, _batch: usize) -> (usize, usize, usize) {
+    (0, 0, 0)
 }
 
 /// Pack coefficient-major lane rows into the AFFT operand block, run the
@@ -707,36 +700,39 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError::Config`] when one of this crate's own
-    /// reservations overflows or cannot be reserved. An additive transform
-    /// whose work buffers cannot be represented is an error; an NTT scratch
-    /// that cannot be allocated leaves that transform route uncached, so
-    /// executions fall back. Transform-plan construction panics (NTT routes)
-    /// or aborts (additive-FFT routes) when the transform crate cannot
-    /// allocate a plan table.
+    /// Returns [`AllocationError`] when one of this crate's own reservations
+    /// cannot be made. An NTT scratch that cannot be allocated leaves that
+    /// transform route uncached, so executions fall back. Transform-plan
+    /// construction panics (NTT routes) or aborts (additive-FFT routes) when
+    /// the transform crate cannot allocate a plan table.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a work-buffer byte count is not representable.
     pub fn new(
         max_left: usize,
         max_right: usize,
         batch_capacity: usize,
-    ) -> Result<Self, ProductError> {
+    ) -> Result<Self, AllocationError> {
         let max_operand = max_left.max(max_right);
         let max_full = max_left
             .checked_add(max_right)
             .and_then(|sum| sum.checked_sub(1))
             .unwrap_or(0);
-        let lane_bytes = |context: &'static str, count: usize| -> Result<Vec<u8>, ProductError> {
-            let bytes = checked_product(context, count, F::BYTES)?;
-            let mut buffer = Vec::new();
-            buffer
-                .try_reserve_exact(bytes)
-                .map_err(|_| ConfigError::AllocationFailed {
-                    context,
-                    elements: bytes,
-                    element_size: 1,
-                })?;
-            buffer.resize(bytes, 0);
-            Ok(buffer)
-        };
+        let lane_bytes =
+            |context: &'static str, count: usize| -> Result<Vec<u8>, AllocationError> {
+                let bytes = checked_product(context, count, F::BYTES);
+                let mut buffer = Vec::new();
+                buffer
+                    .try_reserve_exact(bytes)
+                    .map_err(|_| AllocationError {
+                        context,
+                        elements: bytes,
+                        element_size: 1,
+                    })?;
+                buffer.resize(bytes, 0);
+                Ok(buffer)
+            };
         let mut prepared = Self {
             max_left,
             max_right,
@@ -797,16 +793,20 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError::Config`] when one of this crate's own work
-    /// buffers cannot be represented or reserved. An NTT scratch that cannot
-    /// be allocated leaves the size uncached instead. Transform-plan
-    /// construction panics (NTT routes) or aborts (additive-FFT routes) when
-    /// the transform crate cannot allocate a plan table.
+    /// Returns [`AllocationError`] when one of this crate's own work buffers
+    /// cannot be reserved. An NTT scratch that cannot be allocated leaves the
+    /// size uncached instead. Transform-plan construction panics (NTT routes)
+    /// or aborts (additive-FFT routes) when the transform crate cannot
+    /// allocate a plan table.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a work-buffer byte count is not representable.
     pub fn prepare_transform(
         &mut self,
         full_size: usize,
         batch: usize,
-    ) -> Result<(), ProductError> {
+    ) -> Result<(), AllocationError> {
         self.prepare_transform_size(transform_size_of(full_size), batch)
     }
 
@@ -814,7 +814,7 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
         &mut self,
         transform_size: usize,
         batch: usize,
-    ) -> Result<(), ProductError> {
+    ) -> Result<(), AllocationError> {
         if transform_size == 0 {
             return Ok(());
         }
@@ -833,20 +833,20 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             if buffer.len() < required {
                 buffer
                     .try_reserve_exact(required - buffer.len())
-                    .map_err(|_| ConfigError::AllocationFailed {
+                    .map_err(|_| AllocationError {
                         context,
                         elements: required,
                         element_size: 1,
                     })?;
                 buffer.resize(required, 0);
             }
-            Result::<(), ProductError>::Ok(())
+            Result::<(), AllocationError>::Ok(())
         };
         let plan = if route_of::<F>() == Route::Afft {
             // Validate and reserve the work buffers before constructing the
             // additive plan, so a geometry that cannot be represented never
             // allocates a plan first.
-            let (operands, products, conversion) = work_bytes::<F>(transform_size, lanes)?;
+            let (operands, products, conversion) = work_bytes::<F>(transform_size, lanes);
             grow(&mut self.operands, operands, "prepared transform operands")?;
             grow(&mut self.products, products, "prepared transform products")?;
             grow(
@@ -865,7 +865,7 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             let Some(plan) = build_plan::<F>(transform_size, lanes) else {
                 return Ok(());
             };
-            let (operands, products, conversion) = work_bytes::<F>(transform_size, lanes)?;
+            let (operands, products, conversion) = work_bytes::<F>(transform_size, lanes);
             grow(&mut self.operands, operands, "prepared transform operands")?;
             grow(&mut self.products, products, "prepared transform products")?;
             grow(
@@ -934,9 +934,14 @@ fn output_rows(left_count: usize, right_count: usize, precision: usize) -> Optio
 ///
 /// # Errors
 ///
-/// Returns [`ProductError`] on a buffer-length or capacity violation, an
-/// address-space overflow, or — under a forced transform route — an
-/// unsupported transform size.
+/// Returns [`AllocationError`] through [`ProductError`] when a supporting
+/// buffer cannot be reserved.
+///
+/// # Panics
+///
+/// Panics before any write when a buffer length, scratch capacity, or
+/// representable byte count does not match the requested geometry, and when
+/// a forced transform route has no prepared plan.
 #[allow(clippy::too_many_arguments)]
 pub fn multiply_rows_into<F: PolynomialField>(
     output: &mut [u8],
@@ -970,9 +975,8 @@ pub fn multiply_rows_into<F: PolynomialField>(
 ///
 /// # Errors
 ///
-/// Returns [`ProductError`] exactly as [`multiply_rows_into`], plus
-/// [`ConfigError::ScratchTooSmall`] when a forced transform size has no
-/// cached plan or workspace.
+/// Returns [`ProductError`] exactly as [`multiply_rows_into`]. A forced
+/// transform size without a cached plan panics.
 #[cfg_attr(not(feature = "internals"), expect(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub fn multiply_rows_route_into<F: PolynomialField>(
@@ -1028,54 +1032,41 @@ fn multiply_rows_route<F: PolynomialField>(
     output: &mut [u8],
 ) -> Result<(), ProductError> {
     // Structural validation, in full, before any mutation.
-    let expected = |count: usize, context: &'static str| -> Result<usize, ProductError> {
-        checked_product(context, count, batch)
-            .and_then(|lanes| checked_product(context, lanes, F::BYTES))
-            .map_err(ProductError::Config)
+    let expected = |count: usize, context: &'static str| -> usize {
+        checked_product(context, checked_product(context, count, batch), F::BYTES)
     };
-    let left_bytes = expected(left_count, "prepared left operand rows")?;
-    let right_bytes = expected(right_count, "prepared right operand rows")?;
-    if left.len() != left_bytes {
-        return Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared left operand rows",
-            expected: left_bytes,
-            actual: left.len(),
-        }));
-    }
-    if right.len() != right_bytes {
-        return Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared right operand rows",
-            expected: right_bytes,
-            actual: right.len(),
-        }));
-    }
-    let Some(out_rows) = output_rows(left_count, right_count, precision) else {
-        return Err(ProductError::Config(ConfigError::GeometryOverflow {
-            context: "prepared product rows",
-        }));
-    };
-    let output_bytes = expected(out_rows, "prepared output rows")?;
-    if output.len() != output_bytes {
-        return Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared output rows",
-            expected: output_bytes,
-            actual: output.len(),
-        }));
-    }
-    if left_count > scratch.max_left || right_count > scratch.max_right {
-        return Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared operand coefficient capacity",
-            required: left_count.max(right_count),
-            available: scratch.max_left.max(scratch.max_right),
-        }));
-    }
-    if batch > scratch.max_batch {
-        return Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared lane capacity",
-            required: batch,
-            available: scratch.max_batch,
-        }));
-    }
+    let left_bytes = expected(left_count, "prepared left operand rows");
+    require_len(
+        "multiply_rows_into prepared left operand rows",
+        left_bytes,
+        left.len(),
+    );
+    let right_bytes = expected(right_count, "prepared right operand rows");
+    require_len(
+        "multiply_rows_into prepared right operand rows",
+        right_bytes,
+        right.len(),
+    );
+    let out_rows = output_rows(left_count, right_count, precision).unwrap_or_else(|| {
+        panic!("multiply_rows_into: prepared product rows exceeds the address space")
+    });
+    let output_bytes = expected(out_rows, "prepared output rows");
+    require_len(
+        "multiply_rows_into prepared output rows",
+        output_bytes,
+        output.len(),
+    );
+    assert!(
+        left_count <= scratch.max_left && right_count <= scratch.max_right,
+        "multiply_rows_into: prepared operand coefficient capacity needs {}, scratch holds {}",
+        left_count.max(right_count),
+        scratch.max_left.max(scratch.max_right)
+    );
+    assert!(
+        batch <= scratch.max_batch,
+        "multiply_rows_into: prepared lane capacity needs {batch}, scratch holds {}",
+        scratch.max_batch
+    );
     if out_rows == 0 || batch == 0 {
         return Ok(());
     }
@@ -1106,7 +1097,7 @@ fn multiply_rows_route<F: PolynomialField>(
         }
         if let Some(index) = plan_slot {
             let (operand_bytes, product_bytes, conversion_bytes) =
-                work_bytes::<F>(transform_size, batch)?;
+                work_bytes::<F>(transform_size, batch);
             let ConvolutionScratch {
                 plans,
                 operands,
@@ -1129,13 +1120,10 @@ fn multiply_rows_route<F: PolynomialField>(
             });
             return Ok(());
         }
-        if selection == RouteSelection::Transform {
-            return Err(ProductError::Config(ConfigError::ScratchTooSmall {
-                context: "prepared transform plan",
-                required: full,
-                available: 0,
-            }));
-        }
+        assert!(
+            selection != RouteSelection::Transform,
+            "multiply_rows_route_into: forced transform size has no prepared plan (needs a full product of {full})"
+        );
         // Auto with no feasible plan for this size: fall back below.
     }
 
@@ -1293,8 +1281,8 @@ fn oneshot_ntt_convolve<F: FieldBuffer + fgf::HasGenerator>(
     let full = left_count.checked_add(right_count)?.checked_sub(1)?;
     let size = full.checked_next_power_of_two()?;
     let mut route = NttRoute::<F>::new(size, 1)?;
-    let (operands_bytes, products_bytes, _) = work_bytes::<F>(size, 1).ok()?;
-    let output_bytes = checked_product("polynomial product coefficients", full, F::BYTES).ok()?;
+    let (operands_bytes, products_bytes, _) = work_bytes::<F>(size, 1);
+    let output_bytes = checked_product("polynomial product coefficients", full, F::BYTES);
     let mut operands = oneshot_buffer(operands_bytes)?;
     let mut products = oneshot_buffer(products_bytes)?;
     let mut output = oneshot_buffer(output_bytes)?;
@@ -1330,9 +1318,8 @@ fn mersenne31_oneshot_convolve(
     let Some(RoutePlan::Embedded(mut route)) = build_plan::<Mersenne31>(full, 1) else {
         return None;
     };
-    let (operands_bytes, products_bytes, _) = work_bytes::<Mersenne31>(size, 1).ok()?;
-    let output_bytes =
-        checked_product("polynomial product coefficients", full, Mersenne31::BYTES).ok()?;
+    let (operands_bytes, products_bytes, _) = work_bytes::<Mersenne31>(size, 1);
+    let output_bytes = checked_product("polynomial product coefficients", full, Mersenne31::BYTES);
     let mut operands = oneshot_buffer(operands_bytes)?;
     let mut products = oneshot_buffer(products_bytes)?;
     let mut output = oneshot_buffer(output_bytes)?;
@@ -1410,7 +1397,7 @@ mod tests {
         assert_eq!(route_of::<Gf8D>(), Route::None);
         assert!(!admits_size::<Gf8D>(8));
         assert!(build_plan::<Gf8D>(8, 1).is_none());
-        assert_eq!(work_bytes::<Gf8D>(8, 2), Ok((0, 0, 0)));
+        assert_eq!(work_bytes::<Gf8D>(8, 2), (0, 0, 0));
         let mut scratch = ConvolutionScratch::<Gf8D>::new(0, 0, 1).unwrap();
         scratch.prepare_transform_size(0, 1).unwrap();
     }

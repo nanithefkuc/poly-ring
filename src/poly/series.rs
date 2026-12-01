@@ -3,7 +3,7 @@
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
-use crate::error::PolynomialError;
+use crate::error::{SeriesError, ZeroConstantTermError};
 use crate::fields::characteristic;
 
 use super::dense::Polynomial;
@@ -23,24 +23,24 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::ZeroConstantTerm`] when the constant
+    /// Returns [`SeriesError::ZeroConstantTerm`] when the constant
     /// coefficient is zero (the series is not invertible modulo `x^t`) and
-    /// [`PolynomialError::Config`] when an intermediate buffer cannot be
+    /// [`SeriesError::Allocation`] when an intermediate buffer cannot be
     /// reserved.
-    pub fn inverse_mod_x_power(&self, t: usize) -> Result<Self, PolynomialError> {
+    pub fn inverse_mod_x_power(&self, t: usize) -> Result<Self, SeriesError> {
         if t == 0 {
             return Ok(Self::zero());
         }
         if self.is_zero() {
-            return Err(PolynomialError::ZeroConstantTerm {
+            return Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
                 context: "truncated power-series inversion",
-            });
+            }));
         }
         let constant = self.coefficient(0);
         if constant.is_zero() {
-            return Err(PolynomialError::ZeroConstantTerm {
+            return Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
                 context: "truncated power-series inversion",
-            });
+            }));
         }
         let mut inverse = Self::constant(constant.inv())?;
         let two = Self::constant(Elem::<F>::ONE.add(Elem::<F>::ONE))?;
@@ -94,14 +94,14 @@ impl<F: FieldBuffer> Polynomial<F> {
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError::ZeroConstantTerm`] when `b`'s constant
-/// coefficient is zero and [`PolynomialError::Config`] when an intermediate
-/// buffer cannot be reserved.
+/// Returns [`SeriesError::ZeroConstantTerm`] when `b`'s constant coefficient
+/// is zero and [`SeriesError::Allocation`] when an intermediate buffer cannot
+/// be reserved.
 pub fn series_divide<F: FieldBuffer>(
     a: &Polynomial<F>,
     b: &Polynomial<F>,
     t: usize,
-) -> Result<Polynomial<F>, PolynomialError> {
+) -> Result<Polynomial<F>, SeriesError> {
     let inverse = b.inverse_mod_x_power(t)?;
-    a.multiply_truncated(&inverse, t)
+    Ok(a.multiply_truncated(&inverse, t)?)
 }

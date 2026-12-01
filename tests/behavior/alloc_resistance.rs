@@ -13,7 +13,7 @@ use std::cell::Cell;
 use crate::fields::{Gf8B, Gf8D, Gf16, Mersenne31};
 use fgf::Field;
 use poly_ring::{
-    ConfigError, PolynomialError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
+    AllocationError, DivisionError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
     poly::BivariatePolynomial, poly::Polynomial, roots::RothRuckensteinScratch,
 };
 
@@ -101,11 +101,11 @@ fn evaluate_many_reports_allocation_failure() {
     with_threshold(0, || {
         assert_eq!(
             polynomial.evaluate_many(&points).map(|_| ()),
-            Err(PolynomialError::Config(ConfigError::AllocationFailed {
+            Err(AllocationError {
                 context: "polynomial evaluations",
                 elements: points.len(),
                 element_size: core::mem::size_of::<Elem::<Gf8B>>(),
-            }))
+            })
         );
     });
     assert_eq!(
@@ -132,13 +132,13 @@ fn newton_basis_reports_allocation_failure() {
     with_threshold(0, || {
         assert_eq!(
             NewtonBasis::<Gf8B>::new(&points).map(|_| ()),
-            Err(poly_ring::EvalError::Polynomial(PolynomialError::Config(
-                ConfigError::AllocationFailed {
+            Err(poly_ring::ArbitraryDomainError::Allocation(
+                AllocationError {
                     context: "Newton basis",
                     elements: points.len(),
                     element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
                 }
-            )))
+            ))
         );
     });
     assert_eq!(
@@ -158,13 +158,11 @@ fn hermite_points_report_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::HermiteError::Config(
-            ConfigError::AllocationFailed {
-                context: "Hermite points",
-                elements: 2,
-                element_size: core::mem::size_of::<Elem::<Gf8B>>(),
-            }
-        ))
+        Err(poly_ring::HermiteError::Allocation(AllocationError {
+            context: "Hermite points",
+            elements: 2,
+            element_size: core::mem::size_of::<Elem::<Gf8B>>(),
+        }))
     );
     assert_eq!(
         HermitePlan::<Gf8B>::new(&points, &multiplicities)
@@ -186,13 +184,11 @@ fn hermite_plan_reports_offset_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::HermiteError::Config(
-            ConfigError::AllocationFailed {
-                context: "Hermite offsets",
-                elements: 3,
-                element_size: core::mem::size_of::<usize>(),
-            }
-        ))
+        Err(poly_ring::HermiteError::Allocation(AllocationError {
+            context: "Hermite offsets",
+            elements: 3,
+            element_size: core::mem::size_of::<usize>(),
+        }))
     );
     assert_eq!(
         HermitePlan::<Gf8B>::new(&points, &multiplicities)
@@ -210,11 +206,11 @@ fn chien_scan_reports_root_allocation_failure() {
     let result = with_threshold(0, || poly_ring::roots::chien_roots(&polynomial).map(|_| ()));
     assert_eq!(
         result,
-        Err(poly_ring::RootError::from(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "Chien roots",
             elements: 2,
             element_size: core::mem::size_of::<Elem::<Gf8B>>(),
-        }))
+        })
     );
     let roots = poly_ring::roots::chien_roots(&polynomial).expect("restored");
     assert_eq!(roots.as_slice().map(<[_]>::len), Some(2));
@@ -229,8 +225,8 @@ fn equal_degree_reports_factor_stack_allocation_failure() {
         assert!(
             matches!(
                 poly_ring::roots::base_field_roots(&polynomial),
-                Err(poly_ring::RootError::Polynomial(
-                    poly_ring::PolynomialError::Config(ConfigError::AllocationFailed { .. })
+                Err(poly_ring::RootError::Allocation(
+                    poly_ring::AllocationError { .. }
                 ))
             ),
             "equal-degree factorization must surface the reservation failure"
@@ -330,11 +326,11 @@ fn dense_resize_reports_allocation_failure() {
     let result = with_threshold(0, || polynomial.resize_coefficients(64).map(|_| ()));
     assert_eq!(
         result,
-        Err(PolynomialError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "polynomial coefficients",
             elements: 64,
             element_size: 1,
-        }))
+        })
     );
     polynomial.resize_coefficients(64).expect("restored");
     assert_eq!(polynomial.coefficient_count(), 64);
@@ -366,10 +362,7 @@ fn sparse_product_reports_allocation_failure() {
     }]);
     let expected = left.multiply(&right).expect("unthrottled");
     with_threshold(0, || {
-        assert!(matches!(
-            left.multiply(&right),
-            Err(ConfigError::AllocationFailed { .. })
-        ));
+        assert!(matches!(left.multiply(&right), Err(AllocationError { .. })));
     });
     assert_eq!(left.multiply(&right).expect("restored"), expected);
 }
@@ -391,13 +384,10 @@ fn sparse_sum_and_derivative_report_allocation_failure() {
     left.hasse_derivative(&MultiIndex::new([1, 0]))
         .expect("warm-up");
     with_threshold(0, || {
-        assert!(matches!(
-            left.add(&right),
-            Err(ConfigError::AllocationFailed { .. })
-        ));
+        assert!(matches!(left.add(&right), Err(AllocationError { .. })));
         assert!(matches!(
             left.hasse_derivative(&MultiIndex::new([1, 0])),
-            Err(ConfigError::AllocationFailed { .. })
+            Err(AllocationError { .. })
         ));
     });
     assert_eq!(left.add(&right).expect("restored").terms().len(), 2);
@@ -413,13 +403,11 @@ fn sparse_conversions_report_allocation_failure() {
     with_threshold(0, || {
         assert!(matches!(
             SparsePolynomial::<Gf8B, 1>::from_univariate(&dense),
-            Err(ConfigError::AllocationFailed { .. })
+            Err(AllocationError { .. })
         ));
         assert!(matches!(
             sparse.to_univariate(),
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
+            Err(AllocationError { .. })
         ));
     });
     assert_eq!(sparse.to_univariate().expect("restored"), dense);
@@ -433,9 +421,7 @@ fn hasse_derivative_reports_allocation_failure() {
     with_threshold(0, || {
         assert!(matches!(
             polynomial.hasse_derivative(1),
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
+            Err(AllocationError { .. })
         ));
     });
     assert_eq!(polynomial.hasse_derivative(1).expect("restored"), expected);
@@ -453,9 +439,7 @@ fn linearized_zero_polynomial_reports_enumeration_failure() {
                 &Polynomial::<Gf8B>::zero(),
                 Elem::<Gf8B>::from_raw(0)
             ),
-            Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            )))
+            Err(poly_ring::RootError::Allocation(AllocationError { .. }))
         ));
     });
     assert_eq!(
@@ -479,12 +463,7 @@ fn chien_state_reports_allocation_failure() {
     let cold_result = with_threshold(0, || {
         poly_ring::roots::chien_roots_into(&mut roots, &polynomial, &mut cold)
     });
-    assert!(matches!(
-        cold_result,
-        Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
-            ConfigError::AllocationFailed { .. }
-        )))
-    ));
+    assert!(matches!(cold_result, Err(AllocationError { .. })));
 
     let mut warm = ChienScratch::<Gf8B>::new();
     let mut roots = Vec::with_capacity(2);
@@ -507,7 +486,7 @@ fn bivariate_row_growth_reports_allocation_failure() {
     let result = with_threshold(0, || polynomial.set_y_coefficient(4, probe).map(|_| ()));
     assert_eq!(
         result,
-        Err(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "bivariate Y coefficients",
             elements: 5,
             element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
@@ -532,11 +511,11 @@ fn bivariate_product_reports_allocation_failure() {
     let result = with_threshold(0, || left.multiply(&right).map(|_| ()));
     assert_eq!(
         result,
-        Err(PolynomialError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "bivariate product rows",
             elements: 2,
             element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-        }))
+        })
     );
     assert_eq!(left.multiply(&right).expect("restored"), expected);
 }
@@ -552,9 +531,7 @@ fn bivariate_derivative_reports_allocation_failure() {
     with_threshold(0, || {
         assert!(matches!(
             polynomial.hasse_derivative(0, 0),
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
+            Err(AllocationError { .. })
         ));
     });
     assert_eq!(
@@ -577,9 +554,7 @@ fn bivariate_linear_product_reports_allocation_failure() {
     with_threshold(0, || {
         assert!(matches!(
             polynomial.multiply_x_plus(b(1)),
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
+            Err(AllocationError { .. })
         ));
     });
     assert_eq!(
@@ -606,15 +581,11 @@ fn bivariate_substitution_reports_allocation_failure() {
     with_threshold(0, || {
         assert!(matches!(
             polynomial.substitute_y_linear(b(1)),
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
+            Err(AllocationError { .. })
         ));
         assert!(matches!(
             polynomial.substitute_y_affine_truncated(&prefix, 1, 8),
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
+            Err(AllocationError { .. })
         ));
     });
     assert_eq!(
@@ -637,9 +608,7 @@ fn bivariate_quotient_reports_allocation_failure() {
     with_threshold(0, || {
         assert!(matches!(
             polynomial.divide_by_x_power(1),
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
+            Err(DivisionError::Allocation(AllocationError { .. }))
         ));
     });
     assert_eq!(
@@ -664,7 +633,7 @@ fn sparse_bivariate_terms_report_allocation_failure() {
     with_threshold(0, || {
         assert!(matches!(
             SparsePolynomial::from_bivariate(&dense),
-            Err(ConfigError::AllocationFailed { .. })
+            Err(AllocationError { .. })
         ));
     });
     assert_eq!(
@@ -690,12 +659,7 @@ fn sparse_to_dense_rows_report_allocation_failure() {
     ]);
     let expected = sparse.to_bivariate().expect("unthrottled");
     with_threshold(0, || {
-        assert!(matches!(
-            sparse.to_bivariate(),
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
-        ));
+        assert!(matches!(sparse.to_bivariate(), Err(AllocationError { .. })));
     });
     assert_eq!(sparse.to_bivariate().expect("restored"), expected);
 }
@@ -715,13 +679,11 @@ fn hermite_moduli_report_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::HermiteError::Config(
-            ConfigError::AllocationFailed {
-                context: "Hermite moduli",
-                elements: 2,
-                element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-            }
-        ))
+        Err(poly_ring::HermiteError::Allocation(AllocationError {
+            context: "Hermite moduli",
+            elements: 2,
+            element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
+        }))
     );
     assert_eq!(
         HermitePlan::<Gf8B>::new(&points, &multiplicities)
@@ -746,13 +708,11 @@ fn hermite_translations_report_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::HermiteError::Config(
-            ConfigError::AllocationFailed {
-                context: "Hermite jet translations",
-                elements: 2,
-                element_size: core::mem::size_of::<poly_ring::jet::JetPlan<Gf8B>>(),
-            }
-        ))
+        Err(poly_ring::HermiteError::Allocation(AllocationError {
+            context: "Hermite jet translations",
+            elements: 2,
+            element_size: core::mem::size_of::<poly_ring::jet::JetPlan<Gf8B>>(),
+        }))
     );
     HermitePlan::<Gf8B>::new(&points, &multiplicities).expect("restored");
 }
@@ -799,13 +759,11 @@ fn fast_substitution_staging_reports_allocation_failures() {
         });
         assert_eq!(
             result,
-            Err(poly_ring::ProductError::Config(
-                ConfigError::AllocationFailed {
-                    context,
-                    elements,
-                    element_size,
-                }
-            ))
+            Err(poly_ring::ProductError::Allocation(AllocationError {
+                context,
+                elements,
+                element_size,
+            }))
         );
     }
     let mut scratch = PolynomialProductScratch::<Gf8B>::new();
@@ -836,13 +794,11 @@ fn lift_prefix_reports_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
-            ConfigError::AllocationFailed {
-                context: "Roth–Ruckenstein coefficient prefix",
-                elements: 3,
-                element_size: 1,
-            }
-        )))
+        Err(poly_ring::RootError::Allocation(AllocationError {
+            context: "Roth–Ruckenstein coefficient prefix",
+            elements: 3,
+            element_size: 1,
+        }))
     );
     poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
@@ -877,13 +833,11 @@ fn lift_pooled_rows_report_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
-            ConfigError::AllocationFailed {
-                context: "lifting rows",
-                elements: 2,
-                element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-            }
-        )))
+        Err(poly_ring::RootError::Allocation(AllocationError {
+            context: "lifting rows",
+            elements: 2,
+            element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
+        }))
     );
     poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
@@ -918,9 +872,7 @@ fn lift_frame_stack_reports_allocation_failure() {
     });
     assert!(matches!(
         result,
-        Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
-            ConfigError::AllocationFailed { .. }
-        )))
+        Err(poly_ring::RootError::Allocation(AllocationError { .. }))
     ));
     poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
@@ -962,13 +914,11 @@ fn alekhnovich_quotient_reports_allocation_failure() {
     });
     assert_eq!(
         result,
-        Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
-            ConfigError::AllocationFailed {
-                context: "bivariate X-power quotient",
-                elements: 2,
-                element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-            }
-        )))
+        Err(poly_ring::RootError::Allocation(AllocationError {
+            context: "bivariate X-power quotient",
+            elements: 2,
+            element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
+        }))
     );
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch)
@@ -1000,9 +950,7 @@ fn equal_degree_factor_stack_reports_allocation_failure() {
     });
     assert!(matches!(
         result,
-        Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
-            ConfigError::AllocationFailed { .. }
-        )))
+        Err(poly_ring::RootError::Allocation(AllocationError { .. }))
     ));
     let mut scratch = BinaryRootScratch::<Gf16>::new();
     let mut roots = Vec::new();
@@ -1037,12 +985,7 @@ fn affine_output_reservation_failure_preserves_the_input() {
     let result = reject_matching(2 * core::mem::size_of::<Polynomial<Gf8B>>(), 1, || {
         polynomial.substitute_y_affine_truncated(&prefix, 1, 3)
     });
-    assert!(matches!(
-        result,
-        Err(PolynomialError::Config(
-            ConfigError::AllocationFailed { .. }
-        ))
-    ));
+    assert!(matches!(result, Err(AllocationError { .. })));
     assert_eq!(
         polynomial
             .substitute_y_affine_truncated(&prefix, 1, 3)
@@ -1068,9 +1011,7 @@ fn fast_affine_output_reservation_failure_is_recoverable() {
     });
     assert!(matches!(
         result,
-        Err(poly_ring::ProductError::Config(
-            ConfigError::AllocationFailed { .. }
-        ))
+        Err(poly_ring::ProductError::Allocation(AllocationError { .. }))
     ));
     assert_eq!(
         polynomial
@@ -1101,12 +1042,7 @@ fn transform_reservations_recover_without_changing_values() {
             let result = reject_matching(failed_size, 0, || {
                 evaluate(&mut values, &polynomial, &plan, &mut scratch)
             });
-            assert!(matches!(
-                result,
-                Err(PolynomialError::Config(
-                    ConfigError::AllocationFailed { .. }
-                ))
-            ));
+            assert!(matches!(result, Err(AllocationError { .. })));
             evaluate(&mut values, &polynomial, &plan, &mut scratch).unwrap();
             assert_eq!(values, expected);
         }
@@ -1115,12 +1051,7 @@ fn transform_reservations_recover_without_changing_values() {
         let result = with_threshold(0, || {
             evaluate(&mut values, &polynomial, &plan, &mut scratch)
         });
-        assert!(matches!(
-            result,
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
-        ));
+        assert!(matches!(result, Err(AllocationError { .. })));
         evaluate(&mut values, &polynomial, &plan, &mut scratch).unwrap();
         assert_eq!(values, expected);
     }
@@ -1130,12 +1061,7 @@ fn transform_reservations_recover_without_changing_values() {
         let result = reject_matching(failed_size, 0, || {
             interpolate_subspace_into(&mut output, &plan, &expected, &mut scratch)
         });
-        assert!(matches!(
-            result,
-            Err(PolynomialError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
-        ));
+        assert!(matches!(result, Err(AllocationError { .. })));
         interpolate_subspace_into(&mut output, &plan, &expected, &mut scratch).unwrap();
         assert_eq!(output, polynomial);
     }
@@ -1154,9 +1080,7 @@ fn hermite_retained_weights_and_crt_reservations_are_fallible() {
         let result = reject_matching(size, 0, || HermitePlan::<Gf8B>::new(&points, &weights));
         assert!(matches!(
             result,
-            Err(poly_ring::HermiteError::Config(
-                ConfigError::AllocationFailed { .. }
-            ))
+            Err(poly_ring::HermiteError::Allocation(AllocationError { .. }))
         ));
         let plan = HermitePlan::<Gf8B>::new(&points, &weights).unwrap();
         let values = vec![b(7); weights.iter().sum()];
@@ -1177,9 +1101,7 @@ fn linearized_root_output_reservation_is_fallible() {
     });
     assert!(matches!(
         result,
-        Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
-            ConfigError::AllocationFailed { .. }
-        )))
+        Err(poly_ring::RootError::Allocation(AllocationError { .. }))
     ));
     assert_eq!(
         poly_ring::roots::linearized_roots(&polynomial, b(0)).unwrap(),
@@ -1196,8 +1118,8 @@ fn portable_subspace_point_reservation_is_fallible() {
     });
     assert!(matches!(
         result,
-        Err(poly_ring::DomainError::Config(
-            ConfigError::AllocationFailed { .. }
+        Err(poly_ring::SubspaceDomainError::Allocation(
+            AllocationError { .. }
         ))
     ));
     let domain =
@@ -1211,10 +1133,7 @@ fn jet_scratch_late_reservations_leave_plan_usable() {
     let plan = poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 1, 17).unwrap();
     for (size, skip) in [(20 * size_of::<Vec<u8>>(), 0), (17, 0), (17, 1)] {
         let result = reject_matching(size, skip, || plan.scratch(1));
-        assert!(matches!(
-            result,
-            Err(poly_ring::HasseError::AllocationFailed { .. })
-        ));
+        assert!(matches!(result, Err(poly_ring::AllocationError { .. })));
         let mut scratch = plan.scratch(1).unwrap();
         let input = [b(5), b(7)];
         let mut output = [b(0)];
@@ -1229,10 +1148,7 @@ fn jet_power_reservation_failure_is_recoverable() {
     let result = reject_matching(5 * size_of::<Vec<u8>>(), 0, || {
         poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 1, 17)
     });
-    assert!(matches!(
-        result,
-        Err(poly_ring::HasseError::AllocationFailed { .. })
-    ));
+    assert!(matches!(result, Err(poly_ring::AllocationError { .. })));
     let plan = poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 1, 17).unwrap();
     let mut scratch = plan.scratch(1).unwrap();
     let mut output = [b(0)];
@@ -1254,12 +1170,7 @@ fn multipoint_output_reservation_failure_is_recoverable() {
     let result = with_threshold(0, || {
         poly_ring::eval::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
     });
-    assert!(matches!(
-        result,
-        Err(PolynomialError::Config(
-            ConfigError::AllocationFailed { .. }
-        ))
-    ));
+    assert!(matches!(result, Err(AllocationError { .. })));
     poly_ring::eval::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
         .unwrap();
     assert_eq!(output, expected);
@@ -1299,9 +1210,7 @@ fn affine_row_workspace_reservations_recover() {
         assert!(
             matches!(
                 result,
-                Err(poly_ring::ProductError::Config(
-                    ConfigError::AllocationFailed { .. }
-                ))
+                Err(poly_ring::ProductError::Allocation(AllocationError { .. }))
             ),
             "size={size}, skip={skip}: {result:?}"
         );
@@ -1327,9 +1236,7 @@ fn hermite_crt_allocation_failure_recovers_interpolation() {
     });
     assert!(matches!(
         result,
-        Err(poly_ring::HermiteError::Config(
-            ConfigError::AllocationFailed { .. }
-        ))
+        Err(poly_ring::HermiteError::Allocation(AllocationError { .. }))
     ));
     let plan = HermitePlan::<Gf8B>::new(&points, &[1, 1]).unwrap();
     let polynomial = plan.interpolate(&[b(7), b(9)]).unwrap();
@@ -1350,12 +1257,7 @@ fn wide_multipoint_output_failure_recovers_values() {
     let result = with_threshold(0, || {
         poly_ring::eval::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
     });
-    assert!(matches!(
-        result,
-        Err(PolynomialError::Config(
-            ConfigError::AllocationFailed { .. }
-        ))
-    ));
+    assert!(matches!(result, Err(AllocationError { .. })));
     poly_ring::eval::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
         .unwrap();
     assert_eq!(output, expected);
@@ -1366,10 +1268,7 @@ fn derivative_factor_reservation_failure_is_recoverable() {
     let result = with_threshold(0, || {
         poly_ring::derivative::DerivativePlan::<Mersenne31>::new(1, 3)
     });
-    assert!(matches!(
-        result,
-        Err(poly_ring::HasseError::AllocationFailed { .. })
-    ));
+    assert!(matches!(result, Err(poly_ring::AllocationError { .. })));
     let plan = poly_ring::derivative::DerivativePlan::<Mersenne31>::new(1, 3).unwrap();
     let m = Elem::<Mersenne31>::from_raw;
     let mut output = [m(0); 2];
@@ -1387,15 +1286,9 @@ fn remainder_descent_reservation_failure_recovers_reduction() {
     let modulus = Polynomial::<Gf8D>::from_coefficients(&[d(1), d(1)]).unwrap();
     let tree = poly_ring::eval::RemainderTree::<Gf8D>::new(&[modulus], 4).unwrap();
     let result = reject_matching(2 * size_of::<Vec<u8>>(), 0, || tree.scratch(1));
-    assert!(matches!(
-        result,
-        Err(poly_ring::ProductError::Config(
-            ConfigError::AllocationFailed { .. }
-        ))
-    ));
+    assert!(matches!(result, Err(AllocationError { .. })));
     let mut scratch = tree.scratch(1).unwrap();
     let mut output = [0];
-    tree.remainders_into(&[2, 3, 4, 5], 4, 1, &mut scratch, &mut output)
-        .unwrap();
+    tree.remainders_into(&[2, 3, 4, 5], 4, 1, &mut scratch, &mut output);
     assert_eq!(output, [2 ^ 3 ^ 4 ^ 5]);
 }

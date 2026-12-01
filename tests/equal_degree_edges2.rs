@@ -293,9 +293,7 @@ fn scratch_reuse_handles_changed_inputs() {
 fn is_allocation_failure(error: &RootError) -> bool {
     matches!(
         error,
-        RootError::Polynomial(poly_ring::PolynomialError::Config(
-            poly_ring::ConfigError::AllocationFailed { .. }
-        ))
+        RootError::Allocation(poly_ring::AllocationError { .. })
     )
 }
 

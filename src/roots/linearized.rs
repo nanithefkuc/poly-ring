@@ -16,7 +16,7 @@ use fgf::binary::BinaryField;
 use fgf::{Elem, FieldBuffer, FieldElem};
 use gfm::bits::{BitMatrix, Ple, PleScratch, SolveScratch};
 
-use crate::error::{ConfigError, RootError};
+use crate::error::{AllocationError, NotLinearizedError, RootError};
 use crate::poly::Polynomial;
 
 /// Return every root of the affine 2-linearized polynomial
@@ -46,7 +46,7 @@ use crate::poly::Polynomial;
 /// # Allocation
 ///
 /// The returned root vector is reserved fallibly; failure surfaces as
-/// [`RootError::Polynomial`] wrapping [`ConfigError::AllocationFailed`]. The
+/// [`RootError::Allocation`] wrapping [`AllocationError`]. The
 /// GF(2) elimination itself runs through `gfm`, whose working buffers are
 /// allocated without a fallible path: allocation failure aborts.
 ///
@@ -64,7 +64,7 @@ pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     let extension_degree = F::DEGREE as usize;
     for degree in 0..linearized.coefficient_count() {
         if !linearized.coefficient(degree).is_zero() && !degree.is_power_of_two() {
-            return Err(RootError::NotLinearized { degree });
+            return Err(RootError::NotLinearized(NotLinearizedError { degree }));
         }
     }
     if linearized.is_zero() {
@@ -97,7 +97,7 @@ pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     let combination_count = 1_usize << kernel.len();
     let mut roots = Vec::new();
     roots.try_reserve_exact(combination_count).map_err(|_| {
-        RootError::from(ConfigError::AllocationFailed {
+        RootError::Allocation(AllocationError {
             context: "linearized roots",
             elements: combination_count,
             element_size: core::mem::size_of::<Elem<F>>(),
@@ -202,14 +202,12 @@ fn kernel_vectors(decomposition: &Ple, degree: usize) -> Vec<u128> {
 
 /// Every field element in canonical key order.
 fn enumerate_field<F: FieldBuffer>() -> Result<Vec<Elem<F>>, RootError> {
-    let order = usize::try_from(F::ORDER).map_err(|_| {
-        RootError::from(ConfigError::GeometryOverflow {
-            context: "linearized roots of the zero polynomial",
-        })
-    })?;
+    let order = usize::try_from(F::ORDER).unwrap_or_else(|_| {
+        panic!("linearized_roots: linearized roots of the zero polynomial exceed the address space")
+    });
     let mut all = Vec::new();
     all.try_reserve_exact(order).map_err(|_| {
-        RootError::from(ConfigError::AllocationFailed {
+        RootError::Allocation(AllocationError {
             context: "linearized roots of the zero polynomial",
             elements: order,
             element_size: core::mem::size_of::<Elem<F>>(),

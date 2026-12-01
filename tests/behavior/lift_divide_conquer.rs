@@ -13,8 +13,8 @@ use crate::fields::Gf8B;
 use fgf::Elem;
 #[cfg(feature = "fft")]
 use poly_ring::{
-    RootError, poly::Polynomial, roots::AlekhnovichLimits, roots::AlekhnovichScratch,
-    roots::alekhnovich_roots,
+    ResourceLimitError, RootError, ZeroBivariatePolynomialError, poly::Polynomial,
+    roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::alekhnovich_roots,
 };
 
 #[cfg(feature = "fft")]
@@ -45,11 +45,11 @@ fn zero_output_budget_fails_materialization() {
     let mut scratch = AlekhnovichScratch::<Gf8B>::new();
     assert_eq!(
         alekhnovich_roots(&rows, 10, forced_limits(0), &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RootError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich output roots",
             required: 1,
             limit: 0,
-        })
+        }))
     );
 }
 
@@ -63,11 +63,11 @@ fn zero_family_budget_fails_scalar_materialization() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RootError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich intermediate families",
             required: 1,
             limit: 0,
-        })
+        }))
     );
 }
 
@@ -142,7 +142,9 @@ fn empty_and_y_free_inputs_take_early_exits() {
     let mut scratch = AlekhnovichScratch::<Gf8B>::new();
     assert_eq!(
         alekhnovich_roots(&[], 2, forced_limits(256), &mut scratch).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(RootError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
     // A Y-free row set clears a pre-filled output and succeeds empty.
     let rows = vec![Polynomial::<Gf8B>::from_coefficients(&[b(1), b(2)]).expect("row")];
@@ -171,11 +173,11 @@ fn unit_work_budget_fails_the_first_coarse_split() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RootError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich work items",
             required: 2,
             limit: 1,
-        })
+        }))
     );
 }
 
@@ -193,11 +195,11 @@ fn exact_coefficient_budget_fails_the_coarse_charge() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RootError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich coefficients",
             required: 16,
             limit: 10,
-        })
+        }))
     );
 }
 

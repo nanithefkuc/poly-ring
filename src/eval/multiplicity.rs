@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use super::lane::{LaneScratch, evaluate_lane_packed_into};
 use super::multipoint::MULTIPOINT_LANE_STEP_CROSSOVER;
-use crate::error::HasseError;
+use crate::error::{AllocationError, CoefficientCapacityError, DivisionError, MultiplicityError};
 use crate::eval::{RemainderScratch, RemainderTree};
 use crate::jet::{JetPlan, JetScratch};
 use crate::poly::{Polynomial, PolynomialField};
@@ -78,32 +78,27 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::LengthMismatch`] when the slices disagree in
-    /// length, and the geometry, allocation, and product errors of the
-    /// underlying constructions.
+    /// Returns [`AllocationError`] when a construction buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the slices disagree in length or a geometry count cannot
+    /// be represented.
     pub fn new(
         points: &[Elem<F>],
         multiplicities: &[usize],
         max_coefficients: usize,
-    ) -> Result<Self, HasseError> {
-        if points.len() != multiplicities.len() {
-            return Err(HasseError::LengthMismatch {
-                argument: "multiplicities",
-                expected: points.len(),
-                actual: multiplicities.len(),
-            });
-        }
+    ) -> Result<Self, AllocationError> {
+        crate::geometry::require_len("MultiplicityPlan::new", points.len(), multiplicities.len());
         let all_multiplicities_one = multiplicities.iter().all(|&weight| weight == 1);
         let mut offsets = reserved(points.len() + 1, "multiplicity offsets")?;
         let mut total_weight = 0_usize;
         offsets.push(0);
         for &weight in multiplicities {
-            total_weight =
-                total_weight
-                    .checked_add(weight)
-                    .ok_or(HasseError::GeometryOverflow {
-                        context: "total multiplicity weight",
-                    })?;
+            total_weight = total_weight.checked_add(weight).unwrap_or_else(|| {
+                panic!("MultiplicityPlan::new: total multiplicity weight exceeds the address space")
+            });
             offsets.push(total_weight);
         }
 
@@ -118,7 +113,8 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         for (point, &weight) in stored_points.iter().zip(multiplicities) {
             moduli.push(Self::weighted_modulus(*point, weight)?);
         }
-        let tree = RemainderTree::new(&moduli, max_coefficients).map_err(HasseError::from)?;
+        let tree = RemainderTree::new(&moduli, max_coefficients)
+            .map_err(DivisionError::into_allocation)?;
 
         // One jet per positive weight; scratch slots keyed by distinct
         // multiplicity, first appearance order.
@@ -168,7 +164,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         points: &[Elem<F>],
         multiplicity: usize,
         max_coefficients: usize,
-    ) -> Result<Self, HasseError> {
+    ) -> Result<Self, AllocationError> {
         let mut weights = reserved(points.len(), "multiplicity weights")?;
         weights.resize(points.len(), multiplicity);
         Self::new(points, &weights, max_coefficients)
@@ -212,27 +208,31 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::AllocationFailed`] or
-    /// [`HasseError::GeometryOverflow`] when a workspace cannot be reserved.
+    /// Returns [`AllocationError`] when a workspace cannot be reserved.
     ///
     /// # Panics
     ///
-    /// Panics if a jet scratch cannot be built for a multiplicity this plan
-    /// itself just validated — an internal invariant, never a caller input.
-    pub fn scratch(&self, batch_capacity: usize) -> Result<MultiplicityScratch<F>, HasseError> {
+    /// Panics when a geometry count cannot be represented, or if a jet
+    /// scratch cannot be built for a multiplicity this plan itself just
+    /// validated — an internal invariant, never a caller input.
+    pub fn scratch(
+        &self,
+        batch_capacity: usize,
+    ) -> Result<MultiplicityScratch<F>, AllocationError> {
         let lanes = batch_capacity.max(1);
-        let reserve = |bytes: usize, context: &'static str| -> Result<Vec<u8>, HasseError> {
+        let reserve = |bytes: usize, context: &'static str| -> Result<Vec<u8>, AllocationError> {
             let mut buffer = Vec::new();
             buffer
                 .try_reserve_exact(bytes)
-                .map_err(|_| HasseError::AllocationFailed { context })?;
+                .map_err(|_| AllocationError {
+                    context,
+                    elements: bytes,
+                    element_size: 1,
+                })?;
             buffer.resize(bytes, 0);
             Ok(buffer)
         };
-        let remainder_scratch = self
-            .tree
-            .scratch(batch_capacity)
-            .map_err(HasseError::from)?;
+        let remainder_scratch = self.tree.scratch(batch_capacity)?;
         let mut jet_scratches = Vec::with_capacity(self.distinct_multiplicities.len());
         for &weight in &self.distinct_multiplicities {
             let jet = self
@@ -244,7 +244,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             jet_scratches.push(jet.scratch(batch_capacity)?);
         }
         let mut lane = LaneScratch::new();
-        lane.ensure(self.points.len()).map_err(HasseError::from)?;
+        lane.ensure(self.points.len())?;
         Ok(MultiplicityScratch {
             max_batch: batch_capacity,
             max_coefficients: self.max_coefficients,
@@ -255,26 +255,26 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
                 self.total_weight
                     .checked_mul(lanes)
                     .and_then(|rows| rows.checked_mul(F::BYTES))
-                    .ok_or(HasseError::GeometryOverflow {
-                        context: "leaf remainder staging",
-                    })?,
+                    .unwrap_or_else(|| {
+                        panic!("MultiplicityPlan::scratch: leaf remainder staging exceeds the address space")
+                    }),
                 "leaf remainder staging",
             )?,
             jet_scratches,
             scalar_input: reserve(
-                self.max_coefficients.checked_mul(F::BYTES).ok_or(
-                    HasseError::GeometryOverflow {
-                        context: "scalar input staging",
-                    },
-                )?,
+                self.max_coefficients
+                    .checked_mul(F::BYTES)
+                    .unwrap_or_else(|| {
+                        panic!("MultiplicityPlan::scratch: scalar input staging exceeds the address space")
+                    }),
                 "scalar input staging",
             )?,
             scalar_output: reserve(
                 self.total_weight
                     .checked_mul(F::BYTES)
-                    .ok_or(HasseError::GeometryOverflow {
-                        context: "scalar output staging",
-                    })?,
+                    .unwrap_or_else(|| {
+                        panic!("MultiplicityPlan::scratch: scalar output staging exceeds the address space")
+                    }),
                 "scalar output staging",
             )?,
             lane,
@@ -285,30 +285,31 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     ///
     /// # Errors
     ///
-    /// As [`MultiplicityPlan::evaluate_batch_into`] at batch one; `output`
-    /// must hold exactly `total_weight` elements.
+    /// As [`MultiplicityPlan::evaluate_batch_into`] at batch one.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `output` does not hold exactly `total_weight` elements or
+    /// the scratch does not match this plan.
     pub fn evaluate_into(
         &self,
         coefficients: &[Elem<F>],
         scratch: &mut MultiplicityScratch<F>,
         output: &mut [Elem<F>],
-    ) -> Result<(), HasseError> {
+    ) -> Result<(), MultiplicityError> {
         let count = coefficients.len();
-        let input_bytes = count
-            .checked_mul(F::BYTES)
-            .ok_or(HasseError::GeometryOverflow {
-                context: "scalar coefficients",
-            })?;
-        if input_bytes > scratch.scalar_input.len() {
-            return Err(HasseError::ScratchMismatch);
-        }
-        if output.len() != self.total_weight {
-            return Err(HasseError::LengthMismatch {
-                argument: "multipoint output",
-                expected: self.total_weight,
-                actual: output.len(),
-            });
-        }
+        let input_bytes = count.checked_mul(F::BYTES).unwrap_or_else(|| {
+            panic!("MultiplicityPlan::evaluate_into: scalar coefficients exceeds the address space")
+        });
+        assert!(
+            input_bytes <= scratch.scalar_input.len(),
+            "MultiplicityPlan::evaluate_into: scalar-input staging is smaller than the request"
+        );
+        crate::geometry::require_len(
+            "MultiplicityPlan::evaluate_into multipoint output",
+            self.total_weight,
+            output.len(),
+        );
         let mut input = core::mem::take(&mut scratch.scalar_input);
         let mut staged = core::mem::take(&mut scratch.scalar_output);
         for (destination, value) in input[..input_bytes]
@@ -341,9 +342,13 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::BatchCapacityExceeded`],
-    /// [`HasseError::CoefficientCapacityExceeded`], or
-    /// [`HasseError::LengthMismatch`] — all before any mutation of `output`.
+    /// Returns [`MultiplicityError`] when the input exceeds the plan's
+    /// prepared coefficient bound.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a batch, length, or scratch mismatch, before any mutation
+    /// of `output`.
     pub fn evaluate_batch_into(
         &self,
         coefficients: &[u8],
@@ -351,42 +356,36 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         batch: usize,
         scratch: &mut MultiplicityScratch<F>,
         output: &mut [u8],
-    ) -> Result<(), HasseError> {
-        if batch > scratch.max_batch {
-            return Err(HasseError::BatchCapacityExceeded {
-                maximum: scratch.max_batch,
-                actual: batch,
-            });
-        }
+    ) -> Result<(), MultiplicityError> {
+        assert!(
+            batch <= scratch.max_batch,
+            "MultiplicityPlan batch lane capacity needs {batch}, scratch holds {}",
+            scratch.max_batch
+        );
         if coefficient_count > self.max_coefficients || coefficient_count > scratch.max_coefficients
         {
-            return Err(HasseError::CoefficientCapacityExceeded {
-                maximum: scratch.max_coefficients,
-                actual: coefficient_count,
-            });
+            return Err(MultiplicityError::CoefficientCapacity(
+                CoefficientCapacityError {
+                    maximum: scratch.max_coefficients,
+                    actual: coefficient_count,
+                },
+            ));
         }
         let row_bytes = batch * F::BYTES;
-        let input_bytes =
-            coefficient_count
-                .checked_mul(row_bytes)
-                .ok_or(HasseError::GeometryOverflow {
-                    context: "multipoint coefficients",
-                })?;
-        if coefficients.len() != input_bytes {
-            return Err(HasseError::LengthMismatch {
-                argument: "multipoint coefficients",
-                expected: input_bytes,
-                actual: coefficients.len(),
-            });
-        }
+        let input_bytes = coefficient_count.checked_mul(row_bytes).unwrap_or_else(|| {
+            panic!("MultiplicityPlan::evaluate_batch_into: multipoint coefficients exceeds the address space")
+        });
+        crate::geometry::require_len(
+            "MultiplicityPlan::evaluate_batch_into multipoint coefficients",
+            input_bytes,
+            coefficients.len(),
+        );
         let output_bytes = self.total_weight * row_bytes;
-        if output.len() != output_bytes {
-            return Err(HasseError::LengthMismatch {
-                argument: "multipoint output",
-                expected: output_bytes,
-                actual: output.len(),
-            });
-        }
+        crate::geometry::require_len(
+            "MultiplicityPlan::evaluate_batch_into multipoint output",
+            output_bytes,
+            output.len(),
+        );
         if self.total_weight == 0 || batch == 0 {
             return Ok(());
         }
@@ -398,7 +397,9 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             // the jet slots are keyed by the distinct-multiplicity layout,
             // and per-slot jets reject a mismatch only after earlier slots
             // have already written output.
-            return Err(HasseError::ScratchMismatch);
+            panic!(
+                "MultiplicityPlan::evaluate_batch_into: scratch layout does not match this plan"
+            );
         }
 
         self.run_evaluation(coefficients, coefficient_count, batch, scratch, output)
@@ -413,7 +414,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         batch: usize,
         scratch: &mut MultiplicityScratch<F>,
         output: &mut [u8],
-    ) -> Result<(), HasseError> {
+    ) -> Result<(), MultiplicityError> {
         let row_bytes = batch * F::BYTES;
         let MultiplicityScratch {
             remainder_scratch,
@@ -436,15 +437,13 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
 
         // One descent carries every lane through every weighted modulus;
         // the tree canonicalizes the raw rows on entry.
-        self.tree
-            .remainders_into(
-                coefficients,
-                coefficient_count,
-                batch,
-                remainder_scratch,
-                &mut remainders[..self.total_weight * row_bytes],
-            )
-            .map_err(HasseError::from)?;
+        self.tree.remainders_into(
+            coefficients,
+            coefficient_count,
+            batch,
+            remainder_scratch,
+            &mut remainders[..self.total_weight * row_bytes],
+        );
 
         // Translate each positive-weight leaf into its output range. The
         // leaf remainder is already the jet's input, row for row.
@@ -469,19 +468,18 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     }
 
     /// The weighted modulus `(X − a)^weight`, `1` at weight zero.
-    fn weighted_modulus(point: Elem<F>, weight: usize) -> Result<Polynomial<F>, HasseError> {
-        let base = Polynomial::from_coefficients(&[point.neg(), Elem::<F>::ONE])
-            .map_err(HasseError::from)?;
-        let mut result = Polynomial::one().map_err(HasseError::from)?;
+    fn weighted_modulus(point: Elem<F>, weight: usize) -> Result<Polynomial<F>, AllocationError> {
+        let base = Polynomial::from_coefficients(&[point.neg(), Elem::<F>::ONE])?;
+        let mut result = Polynomial::one()?;
         let mut remaining = weight;
         let mut power = base;
         while remaining > 0 {
             if remaining & 1 != 0 {
-                result = result.multiply(&power).map_err(HasseError::from)?;
+                result = result.multiply(&power)?;
             }
             remaining >>= 1;
             if remaining > 0 {
-                power = power.square().map_err(HasseError::from)?;
+                power = power.square()?;
             }
         }
         Ok(result)
@@ -511,10 +509,14 @@ impl<F: PolynomialField> core::fmt::Debug for MultiplicityScratch<F> {
 }
 
 /// A vector with `capacity` slots reserved fallibly.
-fn reserved<T>(capacity: usize, context: &'static str) -> Result<Vec<T>, HasseError> {
+fn reserved<T>(capacity: usize, context: &'static str) -> Result<Vec<T>, AllocationError> {
     let mut buffer = Vec::new();
     buffer
         .try_reserve_exact(capacity)
-        .map_err(|_| HasseError::AllocationFailed { context })?;
+        .map_err(|_| AllocationError {
+            context,
+            elements: capacity,
+            element_size: core::mem::size_of::<T>(),
+        })?;
     Ok(buffer)
 }

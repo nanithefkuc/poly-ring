@@ -10,7 +10,9 @@ use crate::fields::{Gf8B, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
-use poly_ring::{PolynomialError, poly::Polynomial};
+use poly_ring::{
+    DivisionError, NonExactDivisionError, SeriesError, ZeroConstantTermError, poly::Polynomial,
+};
 
 use crate::oracles;
 use oracles::{naive_evaluate, naive_multiply, naive_series_inverse, noise, noise_poly};
@@ -80,7 +82,7 @@ fn x_power_division_below_the_valuation_is_not_exact() {
     let x = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1)]).expect("X");
     assert_eq!(
         x.divide_by_x_power(2).map(|_| ()),
-        Err(PolynomialError::NonExactDivision)
+        Err(DivisionError::NonExactDivision(NonExactDivisionError))
     );
     assert_eq!(
         x.divide_by_x_power(1).expect("exact").coefficient_count(),
@@ -184,9 +186,9 @@ fn series_inversion_edges_hold() {
     let singular = Polynomial::<Gf8B>::from_coefficients(&coefficients).expect("singular");
     assert_eq!(
         singular.inverse_mod_x_power(6).map(|_| ()),
-        Err(PolynomialError::ZeroConstantTerm {
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
             context: "truncated power-series inversion",
-        })
+        }))
     );
 }
 
@@ -220,25 +222,21 @@ fn graded_lex_ranks_total_degree_before_storage_order() {
     ]);
     let graded = polynomial
         .leading_term(&MonomialOrder::GradedLex)
-        .expect("leading")
         .expect("nonzero");
     assert_eq!(graded.exponents.exponents(), &[0, 5]);
     let lex = polynomial
         .leading_term(&MonomialOrder::Lex)
-        .expect("lex")
         .expect("nonzero");
     assert_eq!(lex.exponents.exponents(), &[4, 0]);
     // An empty polynomial has no leading term under any order.
     assert!(
         SparsePolynomial::<Mersenne31, 2>::zero()
             .leading_term(&MonomialOrder::GradedLex)
-            .expect("empty")
             .is_none()
     );
     assert!(
         SparsePolynomial::<Mersenne31, 2>::default()
             .leading_term(&MonomialOrder::Weighted([1, 1]))
-            .expect("default")
             .is_none()
     );
 }

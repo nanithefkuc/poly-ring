@@ -663,16 +663,14 @@ fn short_dividend_descents_do_not_allocate() {
                 .map(|lane| noise_values::<F>(count, 0x5EED_D200 + lane as u64))
                 .collect();
             fill(&mut packed, &lanes);
-            tree.remainders_into(&packed, count, batch, &mut scratch, &mut output)
-                .expect("warm-up");
+            tree.remainders_into(&packed, count, batch, &mut scratch, &mut output);
 
             let lanes: Vec<Vec<Elem<F>>> = (0..batch)
                 .map(|lane| noise_values::<F>(count, 0x5EED_D300 + lane as u64))
                 .collect();
             fill(&mut packed, &lanes);
             let allocations = count_allocations(|| {
-                tree.remainders_into(&packed, count, batch, &mut scratch, &mut output)
-                    .expect("counted run");
+                tree.remainders_into(&packed, count, batch, &mut scratch, &mut output);
             });
             assert_eq!(
                 allocations, 0,

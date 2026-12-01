@@ -27,7 +27,6 @@ use poly_ring::{
 
 #[cfg(feature = "internals")]
 use poly_ring::{
-    ConfigError, ProductError,
     internals::{ProductRoute, multiply_rows_route_into},
     poly::ConvolutionScratch,
     poly::multiply_rows_into,
@@ -35,6 +34,23 @@ use poly_ring::{
 
 /// Whether this build has transform routes at all.
 const FFT: bool = cfg!(feature = "fft");
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 /// Lanes in every packed-row case.
 const LANES: usize = 2;
@@ -159,30 +175,34 @@ fn check_products<F: PolynomialField>(
     // accounted for: the sentinel must survive a rejection.
     let sentinel = 0xA5_u8;
     let mut transform = vec![sentinel; full * batch * F::BYTES];
-    let result = multiply_rows_route_into::<F>(
-        &mut transform,
-        left_rows,
-        left_count,
-        right_rows,
-        right_count,
-        batch,
-        full,
-        ProductRoute::Transform,
-        &mut scratch,
-    );
     if has_transform {
-        result.expect("measured transform route");
+        multiply_rows_route_into::<F>(
+            &mut transform,
+            left_rows,
+            left_count,
+            right_rows,
+            right_count,
+            batch,
+            full,
+            ProductRoute::Transform,
+            &mut scratch,
+        )
+        .expect("measured transform route");
         assert_eq!(transform, expected, "Transform diverged on {type_name}");
     } else {
-        assert_eq!(
-            result.map(|_| ()),
-            Err(ProductError::Config(ConfigError::ScratchTooSmall {
-                context: "prepared transform plan",
-                required: full,
-                available: 0,
-            })),
-            "a transform-free presentation must report no route on {type_name}"
-        );
+        panics_with("prepared plan", || {
+            let _ = multiply_rows_route_into::<F>(
+                &mut transform,
+                left_rows,
+                left_count,
+                right_rows,
+                right_count,
+                batch,
+                full,
+                ProductRoute::Transform,
+                &mut scratch,
+            );
+        });
         assert!(
             transform.iter().all(|byte| *byte == sentinel),
             "a rejected transform touched its destination on {type_name}"

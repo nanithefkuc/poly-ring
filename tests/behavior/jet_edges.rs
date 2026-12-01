@@ -11,7 +11,24 @@
 use crate::fields::{Gf8B, Goldilocks, Mersenne31};
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::{HasseError, jet::JetPlan};
+use poly_ring::{CoefficientCapacityError, jet::JetPlan};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -37,15 +54,9 @@ fn scalar_output_length_is_checked_first() {
     let mut scratch = plan.scratch(1).expect("scratch");
     let coefficients = [Elem::<Gf8B>::from_raw(1); 4];
     let mut output = [Elem::<Gf8B>::from_raw(9); 2];
-    assert_eq!(
-        plan.evaluate_into(&coefficients, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "jet output",
-            expected: 3,
-            actual: 2
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut output);
+    });
     assert_eq!(output, [Elem::<Gf8B>::from_raw(9); 2]);
 }
 
@@ -58,11 +69,9 @@ fn scalar_staging_rejects_an_oversized_input() {
     let mut scratch = narrow.scratch(1).expect("scratch");
     let coefficients = [Elem::<Gf8B>::from_raw(1); 4];
     let mut output = [Elem::<Gf8B>::from_raw(0); 3];
-    assert_eq!(
-        plan.evaluate_into(&coefficients, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut output);
+    });
 }
 
 /// A scratch multiplicity mismatch fails the whole scalar call without
@@ -74,11 +83,9 @@ fn scalar_call_writes_nothing_on_a_scratch_mismatch() {
     let mut scratch = other.scratch(1).expect("scratch");
     let coefficients = [Elem::<Gf8B>::from_raw(1); 2];
     let mut output = [Elem::<Gf8B>::from_raw(7); 3];
-    assert_eq!(
-        plan.evaluate_into(&coefficients, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut output);
+    });
     assert_eq!(output, [Elem::<Gf8B>::from_raw(7); 3]);
 }
 
@@ -91,47 +98,30 @@ fn batch_validation_names_each_violation() {
     let input = [0_u8; 4];
     let mut output = [0_u8; 3];
 
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 4, 2, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::BatchCapacityExceeded {
-            maximum: 1,
-            actual: 2
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 4, 2, &mut scratch, &mut output);
+    });
 
     // Sixteen rows exceed the prepared capacity of eight.
     let big = [0_u8; 16];
     assert_eq!(
         plan.evaluate_batch_into(&big, 16, 1, &mut scratch, &mut output)
             .map(|_| ()),
-        Err(HasseError::CoefficientCapacityExceeded {
+        Err(CoefficientCapacityError {
             maximum: 8,
             actual: 16
         })
     );
 
     // Three bytes cannot hold four one-lane rows.
-    assert_eq!(
-        plan.evaluate_batch_into(&[0_u8; 3], 4, 1, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "jet coefficients",
-            expected: 4,
-            actual: 3
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&[0_u8; 3], 4, 1, &mut scratch, &mut output);
+    });
 
     // Two output bytes cannot hold three one-lane rows.
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 4, 1, &mut scratch, &mut output[..2])
-            .map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "jet output",
-            expected: 3,
-            actual: 2
-        })
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 4, 1, &mut scratch, &mut output[..2]);
+    });
     assert_eq!(output, [0_u8; 3]);
 }
 
@@ -157,20 +147,16 @@ fn cross_plan_scratch_is_rejected_by_layout() {
     // reserved: caught at the slot check.
     let wide = [0_u8; 16];
     let mut output = [0_u8; 3];
-    assert_eq!(
-        plan.evaluate_batch_into(&wide, 16, 1, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&wide, 16, 1, &mut scratch, &mut output);
+    });
 
     // Four rows need six recursion levels while the scratch holds three:
     // caught at the slot check, output untouched.
     let narrow = [0_u8; 4];
-    assert_eq!(
-        plan.evaluate_batch_into(&narrow, 4, 1, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&narrow, 4, 1, &mut scratch, &mut output);
+    });
     assert_eq!(output, [0_u8; 3]);
 }
 
@@ -182,11 +168,9 @@ fn batch_scratch_multiplicity_mismatch_is_caught_first() {
     let mut scratch = other.scratch(1).expect("scratch");
     let input = [0_u8; 2];
     let mut output = [0_u8; 3];
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 2, 1, &mut scratch, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 2, 1, &mut scratch, &mut output);
+    });
 }
 
 /// An unrepresentable staging size is an allocation failure, never a
@@ -196,10 +180,7 @@ fn batch_scratch_multiplicity_mismatch_is_caught_first() {
 fn unrepresentable_staging_is_an_allocation_failure() {
     let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::from_raw(1), 3, 1 << 63).expect("plan");
     assert_eq!(
-        plan.scratch(1).map(|_| ()).map_err(|error| match error {
-            HasseError::AllocationFailed { context } => context,
-            other => panic!("unexpected error: {other:?}"),
-        }),
+        plan.scratch(1).map(|_| ()).map_err(|error| error.context),
         Err("jet scalar input")
     );
 }

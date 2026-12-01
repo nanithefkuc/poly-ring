@@ -11,7 +11,24 @@
 
 use crate::fields::{Gf8B, Goldilocks, Mersenne31};
 use fgf::{Elem, FieldBuffer};
-use poly_ring::{HasseError, derivative::DerivativePlan};
+use poly_ring::{CoefficientCapacityError, derivative::DerivativePlan};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -44,7 +61,7 @@ fn capacity_contracts_hold() {
     assert_eq!(plan.output_coefficients(3).expect("output"), 0);
     assert_eq!(
         plan.output_coefficients(9).map(|_| ()),
-        Err(HasseError::CoefficientCapacityExceeded {
+        Err(CoefficientCapacityError {
             maximum: 8,
             actual: 9
         })
@@ -54,7 +71,7 @@ fn capacity_contracts_hold() {
     let mut output = [m31(0); 1];
     assert_eq!(
         plan.apply_into(&input, &mut output).map(|_| ()),
-        Err(HasseError::CoefficientCapacityExceeded {
+        Err(CoefficientCapacityError {
             maximum: 8,
             actual: 9
         })
@@ -64,14 +81,9 @@ fn capacity_contracts_hold() {
     let plan = DerivativePlan::<Mersenne31>::new(2, 8).expect("plan");
     let input = [m31(1), m31(2), m31(3), m31(4)];
     let mut output = [m31(0); 1];
-    assert_eq!(
-        plan.apply_into(&input, &mut output).map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "derivative output",
-            expected: 2,
-            actual: 1
-        })
-    );
+    panics_with("", || {
+        let _ = plan.apply_into(&input, &mut output);
+    });
     assert_eq!(output, [m31(0)]);
 }
 
@@ -159,33 +171,21 @@ fn batch_geometry_errors_name_the_buffer() {
     let mut output = [0_u8; 6];
 
     // Three bytes cannot hold four one-lane rows.
-    assert_eq!(
-        plan.apply_batch_into(&[0_u8; 3], 4, 1, &mut output)
-            .map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "derivative coefficients",
-            expected: 4,
-            actual: 3
-        })
-    );
+    panics_with("", || {
+        let _ = plan.apply_batch_into(&[0_u8; 3], 4, 1, &mut output);
+    });
     // Five rows exceed the prepared capacity of four.
     assert_eq!(
         plan.apply_batch_into(&[0_u8; 5], 5, 1, &mut output)
             .map(|_| ()),
-        Err(HasseError::CoefficientCapacityExceeded {
+        Err(CoefficientCapacityError {
             maximum: 4,
             actual: 5
         })
     );
     // Two output bytes cannot hold three one-lane rows.
-    assert_eq!(
-        plan.apply_batch_into(&[0_u8; 4], 4, 1, &mut output[..2])
-            .map(|_| ()),
-        Err(HasseError::LengthMismatch {
-            argument: "derivative output",
-            expected: 3,
-            actual: 2
-        })
-    );
+    panics_with("", || {
+        let _ = plan.apply_batch_into(&[0_u8; 4], 4, 1, &mut output[..2]);
+    });
     assert_eq!(output, [0_u8; 6]);
 }

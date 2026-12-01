@@ -4,12 +4,29 @@ use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    poly::Polynomial, roots::BaseFieldRoots, roots::base_field_roots, roots::chien_roots,
-    roots::linearized_roots,
+    DivisionByZeroError, NonExactDivisionError, poly::Polynomial, roots::BaseFieldRoots,
+    roots::base_field_roots, roots::chien_roots, roots::linearized_roots,
 };
 
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -260,43 +277,43 @@ fn square_and_scale_match_the_oracles() {
 /// Division errors and the divide-by-X scratch paths.
 #[test]
 fn division_errors_name_the_violation() {
-    use poly_ring::PolynomialError;
+    use poly_ring::DivisionError;
 
     let polynomial = noise_poly::<Gf8B>(7, 0xC107);
     // Zero divisor and zero modulus are DivisionByZero, not a panic.
     assert_eq!(
         polynomial.div_rem(&Polynomial::<Gf8B>::zero()).map(|_| ()),
-        Err(PolynomialError::DivisionByZero)
+        Err(DivisionError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(
         polynomial
             .remainder(&Polynomial::<Gf8B>::zero())
             .map(|_| ()),
-        Err(PolynomialError::DivisionByZero)
+        Err(DivisionError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(
         polynomial
             .divide_exact(&Polynomial::<Gf8B>::zero())
             .map(|_| ()),
-        Err(PolynomialError::DivisionByZero)
+        Err(DivisionError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(
         polynomial
             .multiply_mod(&polynomial, &Polynomial::<Gf8B>::zero())
             .map(|_| ()),
-        Err(PolynomialError::DivisionByZero)
+        Err(DivisionError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(
         polynomial
             .pow_mod(3, &Polynomial::<Gf8B>::zero())
             .map(|_| ()),
-        Err(PolynomialError::DivisionByZero)
+        Err(DivisionError::DivisionByZero(DivisionByZeroError))
     );
     // Exact division by a non-divisor names the failure.
     let divisor = noise_poly::<Gf8B>(3, 0xC108);
     assert_eq!(
         polynomial.divide_exact(&divisor).map(|_| ()),
-        Err(PolynomialError::NonExactDivision)
+        Err(DivisionError::NonExactDivision(NonExactDivisionError))
     );
     // div_rem_into matches div_rem, including the zero-dividend path.
     let mut quotient = Polynomial::<Gf8B>::zero();
@@ -322,30 +339,20 @@ fn division_errors_name_the_violation() {
 /// Monomial orders rank storage exponents; weighted overflow is checked.
 #[test]
 fn monomial_orders_rank_and_reject_overflow() {
-    use poly_ring::{ConfigError, poly::MonomialOrder, poly::MultiIndex};
+    use poly_ring::{poly::MonomialOrder, poly::MultiIndex};
     let _low = MultiIndex::new([1_usize, 0]);
     // checked_add overflows instead of wrapping.
-    assert_eq!(
-        MultiIndex::new([usize::MAX, 0])
-            .checked_add(&MultiIndex::new([1, 0]))
-            .map(|_| ()),
-        Err(ConfigError::GeometryOverflow {
-            context: "multivariate exponent sum",
-        })
-    );
-    assert_eq!(
-        MultiIndex::new([usize::MAX, usize::MAX])
-            .total_degree()
-            .map(|_| ()),
-        Err(ConfigError::GeometryOverflow {
-            context: "multivariate total degree",
-        })
-    );
+    panics_with("multivariate exponent sum", || {
+        let _ = MultiIndex::new([usize::MAX, 0]).checked_add(&MultiIndex::new([1, 0]));
+    });
+    panics_with("multivariate total degree", || {
+        let _ = MultiIndex::new([usize::MAX, usize::MAX]).total_degree();
+    });
     // Weighted overflow is checked, not wrapped: two terms force a real
     // comparison whose dot product exceeds the address space.
     let order = MonomialOrder::<2>::Weighted([usize::MAX, 1]);
-    assert!(
-        poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
+    panics_with("MonomialOrder::compare", || {
+        let _ = poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
             poly_ring::poly::Term {
                 exponents: MultiIndex::new([2, 0]),
                 coefficient: m31(1),
@@ -355,9 +362,8 @@ fn monomial_orders_rank_and_reject_overflow() {
                 coefficient: m31(1),
             },
         ])
-        .leading_term(&order)
-        .is_err()
-    );
+        .leading_term(&order);
+    });
     // Graded order ranks total degree first: [0,5] outranks [4,0], while
     // Lex prefers the variable-0 exponent.
     let both = poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
@@ -372,7 +378,6 @@ fn monomial_orders_rank_and_reject_overflow() {
     ]);
     assert_eq!(
         both.leading_term(&MonomialOrder::<2>::GradedLex)
-            .expect("graded")
             .expect("nonzero")
             .exponents
             .exponents(),
@@ -380,7 +385,6 @@ fn monomial_orders_rank_and_reject_overflow() {
     );
     assert_eq!(
         both.leading_term(&MonomialOrder::<2>::Lex)
-            .expect("lex")
             .expect("nonzero")
             .exponents
             .exponents(),

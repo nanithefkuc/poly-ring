@@ -15,7 +15,9 @@ use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use fields::{FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8D, Gf16, Goldilocks, QuadMersenne31};
 use poly_ring::{
-    ConfigError, FactorizationError, PolynomialError, poly::DistinctDegreeFactor,
+    AllocationError, ConstantModulusError, DivisionByZeroError, FactorizationError, InverseError,
+    ModulusError, NotEqualDegreeError, NotInvertibleError, NotSquareFreeError, SeriesError,
+    ZeroConstantTermError, ZeroFactorDegreeError, ZeroPolynomialError, poly::DistinctDegreeFactor,
     poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial, poly::SquareFreeFactor,
     poly::series_divide, poly::truncated_eea,
 };
@@ -275,7 +277,7 @@ fn square_free_multiplicities_recover_for<F: FieldBuffer + PartialEq + fgf::HasG
     );
     assert_eq!(
         Polynomial::<F>::zero().square_free_factorization(),
-        Err(FactorizationError::ZeroPolynomial)
+        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
     );
 }
 
@@ -380,7 +382,7 @@ fn distinct_degree_groups_recover_for<F: FieldBuffer + PartialEq + fgf::HasGener
 
     assert_eq!(
         Polynomial::<F>::zero().distinct_degree_factorization(),
-        Err(FactorizationError::ZeroPolynomial)
+        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
     );
     assert!(
         poly::<F>(&[element::<F>(9)])
@@ -390,7 +392,7 @@ fn distinct_degree_groups_recover_for<F: FieldBuffer + PartialEq + fgf::HasGener
     );
     assert_eq!(
         power(&linears[0], 2).distinct_degree_factorization(),
-        Err(FactorizationError::NotSquareFree)
+        Err(FactorizationError::NotSquareFree(NotSquareFreeError))
     );
 }
 
@@ -449,11 +451,11 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
 
     assert_eq!(
         Polynomial::<F>::zero().equal_degree_factorization(1),
-        Err(FactorizationError::ZeroPolynomial)
+        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
     );
     assert_eq!(
         linear_pair.equal_degree_factorization(0),
-        Err(FactorizationError::ZeroFactorDegree)
+        Err(FactorizationError::ZeroFactorDegree(ZeroFactorDegreeError))
     );
     assert!(
         Polynomial::<F>::one()
@@ -465,11 +467,15 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
     let mixed = first.multiply(&quadratics[0]).expect("mixed degrees");
     assert_eq!(
         mixed.equal_degree_factorization(1),
-        Err(FactorizationError::NotEqualDegree { factor_degree: 1 })
+        Err(FactorizationError::NotEqualDegree(NotEqualDegreeError {
+            factor_degree: 1
+        }))
     );
     assert_eq!(
         quadratics[0].equal_degree_factorization(3),
-        Err(FactorizationError::NotEqualDegree { factor_degree: 3 })
+        Err(FactorizationError::NotEqualDegree(NotEqualDegreeError {
+            factor_degree: 3
+        }))
     );
 }
 
@@ -551,11 +557,11 @@ fn quotient_ring_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>
     assert_eq!(plan.modulus(), &modulus);
     assert_eq!(
         ModulusPlan::new(&Polynomial::<F>::zero()),
-        Err(PolynomialError::DivisionByZero)
+        Err(ModulusError::ZeroModulus(DivisionByZeroError))
     );
     assert_eq!(
         ModulusPlan::new(&poly::<F>(&[element::<F>(6)])),
-        Err(PolynomialError::ConstantModulus)
+        Err(ModulusError::ConstantModulus(ConstantModulusError))
     );
 
     let value = poly::<F>(&[element::<F>(1), element::<F>(2), Elem::<F>::ONE]);
@@ -665,7 +671,7 @@ fn quotient_ring_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>
             &mut reducible_scratch,
             &mut sink
         ),
-        Err(PolynomialError::NotInvertibleModulo)
+        Err(InverseError::NotInvertible(NotInvertibleError))
     );
 }
 
@@ -820,11 +826,11 @@ fn truncated_series_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerat
     let zero_constant = poly::<F>(&[Elem::<F>::ZERO, Elem::<F>::ONE, element::<F>(3)]);
     assert!(matches!(
         zero_constant.inverse_mod_x_power(4),
-        Err(PolynomialError::ZeroConstantTerm { .. })
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError { .. }))
     ));
     assert!(matches!(
         series_divide(&series, &zero_constant, 4),
-        Err(PolynomialError::ZeroConstantTerm { .. })
+        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError { .. }))
     ));
 
     // Division inverts the denominator: the product with the quotient
@@ -937,7 +943,7 @@ fn euclidean_and_series_routes_instantiate_across_every_field() {
     truncated_series_routes_hold_for::<QuadMersenne31>();
 }
 
-/// Refusing any single fallible allocation in the odd-characteristic routes surfaces `ConfigError::AllocationFailed` through that route
+/// Refusing any single fallible allocation in the odd-characteristic routes surfaces `AllocationError` through that route
 ///
 /// Each entry names one recorded allocation by its exact byte size and the
 /// number of same-size allocations admitted before it; the geometries are
@@ -1012,12 +1018,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
     ] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    a.extended_gcd(&b),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(a.extended_gcd(&b), Err(AllocationError { .. })),
                 "the extended gcd reports the refused allocation"
             );
         });
@@ -1041,9 +1042,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     truncated_eea(&dividend, &series, 4),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
+                    Err(AllocationError { .. })
                 ),
                 "the truncated Euclidean algorithm reports the refused allocation"
             );
@@ -1067,9 +1066,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     series.inverse_mod_x_power(6),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
+                    Err(SeriesError::Allocation(AllocationError { .. }))
                 ),
                 "Newton series inversion reports the refused allocation"
             );
@@ -1094,9 +1091,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     series_divide(&a, &series, 6),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
+                    Err(SeriesError::Allocation(AllocationError { .. }))
                 ),
                 "series division reports the refused allocation"
             );
@@ -1107,12 +1102,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
         let &(size, skip) = &(8, 0);
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    plan.reduce(&value),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(plan.reduce(&value), Err(AllocationError { .. })),
                 "the prepared remainder reports the refused allocation"
             );
         });
@@ -1121,12 +1111,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
     for &(size, skip) in &[(32, 0), (16, 0)] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    plan.multiply(&value, &other),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(plan.multiply(&value, &other), Err(AllocationError { .. })),
                 "the prepared product reports the refused allocation"
             );
         });
@@ -1135,12 +1120,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
     for &(size, skip) in &[(8, 0), (8, 1), (16, 0), (24, 1)] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    plan.pow(&value, 13),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(plan.pow(&value, 13), Err(AllocationError { .. })),
                 "the prepared power reports the refused allocation"
             );
         });
@@ -1151,9 +1131,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     plan.inverse(&unit),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
+                    Err(InverseError::Allocation(AllocationError { .. }))
                 ),
                 "the prepared inverse reports the refused allocation"
             );
@@ -1163,12 +1141,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
     for &(size, skip) in &[(8, 0), (16, 1), (24, 0), (8, 1)] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    plan.compose(&sparse, &other),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(plan.compose(&sparse, &other), Err(AllocationError { .. })),
                 "the prepared composition reports the refused allocation"
             );
         });
@@ -1192,9 +1165,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     mixed.distinct_degree_factorization(),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "distinct-degree grouping reports the refused allocation"
             );
@@ -1219,9 +1190,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     quadratics[0].is_irreducible(),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "irreducibility testing reports the refused allocation"
             );
@@ -1246,9 +1215,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     repeated.square_free_factorization(),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "square-free decomposition reports the refused allocation"
             );
@@ -1273,9 +1240,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     pair.equal_degree_factorization(2),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "equal-degree splitting reports the refused allocation"
             );
@@ -1300,9 +1265,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     input.factor(),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "complete factorization reports the refused allocation"
             );
@@ -1310,7 +1273,7 @@ fn quad_mersenne_routes_report_refused_allocations() {
     }
 }
 
-/// Refusing any single fallible allocation in the characteristic-two routes surfaces `ConfigError::AllocationFailed` through that route
+/// Refusing any single fallible allocation in the characteristic-two routes surfaces `AllocationError` through that route
 ///
 /// Each entry names one recorded allocation by its exact byte size and the
 /// number of same-size allocations admitted before it; the geometries are
@@ -1373,12 +1336,7 @@ fn gf8d_routes_report_refused_allocations() {
     ] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    a.extended_gcd(&b),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(a.extended_gcd(&b), Err(AllocationError { .. })),
                 "the extended gcd reports the refused allocation"
             );
         });
@@ -1402,9 +1360,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     truncated_eea(&dividend, &series, 4),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
+                    Err(AllocationError { .. })
                 ),
                 "the truncated Euclidean algorithm reports the refused allocation"
             );
@@ -1425,9 +1381,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     series.inverse_mod_x_power(6),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
+                    Err(SeriesError::Allocation(AllocationError { .. }))
                 ),
                 "Newton series inversion reports the refused allocation"
             );
@@ -1449,9 +1403,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     series_divide(&a, &series, 6),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
+                    Err(SeriesError::Allocation(AllocationError { .. }))
                 ),
                 "series division reports the refused allocation"
             );
@@ -1462,12 +1414,7 @@ fn gf8d_routes_report_refused_allocations() {
         let &(size, skip) = &(1, 0);
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    plan.reduce(&value),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(plan.reduce(&value), Err(AllocationError { .. })),
                 "the prepared remainder reports the refused allocation"
             );
         });
@@ -1476,12 +1423,7 @@ fn gf8d_routes_report_refused_allocations() {
     for &(size, skip) in &[(4, 0), (2, 0)] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    plan.multiply(&value, &other),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(plan.multiply(&value, &other), Err(AllocationError { .. })),
                 "the prepared product reports the refused allocation"
             );
         });
@@ -1490,12 +1432,7 @@ fn gf8d_routes_report_refused_allocations() {
     for &(size, skip) in &[(1, 0), (1, 1), (2, 0), (3, 0)] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    plan.pow(&value, 13),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(plan.pow(&value, 13), Err(AllocationError { .. })),
                 "the prepared power reports the refused allocation"
             );
         });
@@ -1506,9 +1443,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     plan.inverse(&unit),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
+                    Err(InverseError::Allocation(AllocationError { .. }))
                 ),
                 "the prepared inverse reports the refused allocation"
             );
@@ -1518,12 +1453,7 @@ fn gf8d_routes_report_refused_allocations() {
     for &(size, skip) in &[(1, 0), (2, 0), (3, 0), (1, 1)] {
         reject_matching(size, skip, || {
             assert!(
-                matches!(
-                    plan.compose(&sparse, &other),
-                    Err(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    ))
-                ),
+                matches!(plan.compose(&sparse, &other), Err(AllocationError { .. })),
                 "the prepared composition reports the refused allocation"
             );
         });
@@ -1547,9 +1477,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     mixed.distinct_degree_factorization(),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "distinct-degree grouping reports the refused allocation"
             );
@@ -1574,9 +1502,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     quadratics[0].is_irreducible(),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "irreducibility testing reports the refused allocation"
             );
@@ -1601,9 +1527,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     repeated.square_free_factorization(),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "square-free decomposition reports the refused allocation"
             );
@@ -1628,9 +1552,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     pair.equal_degree_factorization(2),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "equal-degree splitting reports the refused allocation"
             );
@@ -1655,9 +1577,7 @@ fn gf8d_routes_report_refused_allocations() {
             assert!(
                 matches!(
                     input.factor(),
-                    Err(FactorizationError::Polynomial(PolynomialError::Config(
-                        ConfigError::AllocationFailed { .. }
-                    )))
+                    Err(FactorizationError::Allocation(AllocationError { .. }))
                 ),
                 "complete factorization reports the refused allocation"
             );

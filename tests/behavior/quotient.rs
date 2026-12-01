@@ -2,7 +2,10 @@
 
 use crate::fields::Mersenne31;
 use fgf::Elem;
-use poly_ring::{PolynomialError, poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial};
+use poly_ring::{
+    ConstantModulusError, DivisionByZeroError, InverseError, ModulusError, NotInvertibleError,
+    poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial,
+};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -59,7 +62,7 @@ fn quotient_inverse_obeys_the_multiplicative_identity() {
     let reducible_plan = ModulusPlan::new(&reducible_modulus).expect("plan");
     assert_eq!(
         reducible_plan.inverse(&factor),
-        Err(PolynomialError::NotInvertibleModulo)
+        Err(InverseError::NotInvertible(NotInvertibleError))
     );
 }
 
@@ -91,11 +94,11 @@ fn prepared_modular_composition_matches_full_composition() {
 fn quotient_plan_rejects_degenerate_moduli() {
     assert_eq!(
         ModulusPlan::<Mersenne31>::new(&Polynomial::zero()),
-        Err(PolynomialError::DivisionByZero)
+        Err(ModulusError::ZeroModulus(DivisionByZeroError))
     );
     assert_eq!(
         ModulusPlan::new(&polynomial(&[7])),
-        Err(PolynomialError::ConstantModulus)
+        Err(ModulusError::ConstantModulus(ConstantModulusError))
     );
 }
 

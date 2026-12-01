@@ -15,6 +15,23 @@ use poly_ring::{poly::ConvolutionScratch, poly::Polynomial};
 
 use crate::oracles::{naive_multiply, noise, noise_poly};
 
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
+
 #[cfg(feature = "fft")]
 #[test]
 fn wide_auto_batch_keeps_each_product_independent() {
@@ -245,8 +262,8 @@ fn undersized_scratch_reports_capacity_violation() {
     let mut scratch = ConvolutionScratch::<Gf8B>::new(2, 2, batch).expect("small scratch");
     let full = left.coefficient_count() + right.coefficient_count() - 1;
     let mut output = vec![0_u8; full * batch * Gf8B::BYTES];
-    assert_eq!(
-        poly_ring::poly::multiply_rows_into(
+    panics_with("prepared operand coefficient capacity", || {
+        let _ = poly_ring::poly::multiply_rows_into(
             &mut output,
             &rows(&left, left.coefficient_count(), batch),
             left.coefficient_count(),
@@ -255,16 +272,8 @@ fn undersized_scratch_reports_capacity_violation() {
             batch,
             full,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(poly_ring::ProductError::Config(
-            poly_ring::ConfigError::ScratchTooSmall {
-                context: "prepared operand coefficient capacity",
-                required: 5,
-                available: 2,
-            }
-        ))
-    );
+        );
+    });
 }
 
 /// A short output buffer reports the byte-length mismatch exactly.
@@ -278,21 +287,18 @@ fn short_output_reports_buffer_length() {
             .expect("scratch");
     let full = left.coefficient_count() + right.coefficient_count() - 1;
     let mut output = vec![0_u8; full * batch * Gf8B::BYTES - 1];
-    let error = poly_ring::poly::multiply_rows_into(
-        &mut output,
-        &rows(&left, left.coefficient_count(), batch),
-        left.coefficient_count(),
-        &rows(&right, right.coefficient_count(), batch),
-        right.coefficient_count(),
-        batch,
-        full,
-        &mut scratch,
-    )
-    .expect_err("short output");
-    assert!(matches!(
-        error,
-        poly_ring::ProductError::Config(poly_ring::ConfigError::BufferLength { .. })
-    ));
+    panics_with("prepared output rows", || {
+        let _ = poly_ring::poly::multiply_rows_into(
+            &mut output,
+            &rows(&left, left.coefficient_count(), batch),
+            left.coefficient_count(),
+            &rows(&right, right.coefficient_count(), batch),
+            right.coefficient_count(),
+            batch,
+            full,
+            &mut scratch,
+        );
+    });
 }
 
 /// Empty and batch-zero geometries succeed without touching the engine.
@@ -415,8 +421,8 @@ fn forced_transform_without_plan_is_an_error() {
             .expect("scratch");
     let full = left.coefficient_count() + right.coefficient_count() - 1;
     let mut output = vec![0_u8; full * batch * Gf8D::BYTES];
-    assert_eq!(
-        multiply_rows_route_into(
+    panics_with("prepared plan", || {
+        let _ = multiply_rows_route_into(
             &mut output,
             &rows(&left, left.coefficient_count(), batch),
             left.coefficient_count(),
@@ -426,16 +432,8 @@ fn forced_transform_without_plan_is_an_error() {
             full,
             ProductRoute::Transform,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(poly_ring::ProductError::Config(
-            poly_ring::ConfigError::ScratchTooSmall {
-                context: "prepared transform plan",
-                required: full,
-                available: 0,
-            }
-        ))
-    );
+        );
+    });
 }
 
 /// The `Auto` batch route falls back to schoolbook when the plan cannot be

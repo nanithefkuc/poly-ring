@@ -11,6 +11,23 @@ use poly_ring::internals::{EvaluationBackend, evaluation_backend};
 use crate::oracles;
 use oracles::{noise, noise_poly};
 
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
+
 fn distinct_points<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
@@ -98,18 +115,20 @@ fn transform_free_cosets_shift_the_span() {
 #[cfg(not(feature = "fft"))]
 #[test]
 fn transform_free_subspace_validation() {
-    use poly_ring::DomainError;
-
     let short = noise::<Gf8B>(1, 0xE102);
     assert_eq!(
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short).map(|_| ()),
-        Err(DomainError::NotSubspace { size: 8, limit: 8 })
+        Err(poly_ring::SubspaceDomainError::NotSubspace(
+            poly_ring::NotSubspaceError { size: 8, limit: 8 }
+        ))
     );
     let generator = Elem::<Gf8B>::GENERATOR;
     assert_eq!(
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(4, &[generator, generator])
             .map(|_| ()),
-        Err(DomainError::NotSubspace { size: 4, limit: 4 })
+        Err(poly_ring::SubspaceDomainError::NotSubspace(
+            poly_ring::NotSubspaceError { size: 4, limit: 4 }
+        ))
     );
     assert!(
         EvaluationDomain::<Gf8B>::additive_subspace(512).is_err()
@@ -155,8 +174,12 @@ fn structured_domains_evaluate_and_reject_length_mismatch() {
     }
     // Short value vectors surface the interpolation geometry failure.
     let short = noise::<Gf16>(3, 0xE105);
-    assert!(subspace.interpolate(&short, &mut scratch).is_err());
-    assert!(coset.interpolate(&short, &mut scratch).is_err());
+    panics_with("interpolate_subspace_into", || {
+        let _ = subspace.interpolate(&short, &mut scratch);
+    });
+    panics_with("interpolate_subspace_into", || {
+        let _ = coset.interpolate(&short, &mut scratch);
+    });
     // Explicit-basis forms enumerate the same points as the defaults.
     let one = Elem::<Gf16>::ONE;
     let generator = Elem::<Gf16>::GENERATOR;

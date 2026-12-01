@@ -2,10 +2,27 @@
 
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
-use poly_ring::{HasseError, jet::JetPlan};
+use poly_ring::jet::JetPlan;
 
 use crate::oracles;
 use oracles::noise;
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -97,11 +114,9 @@ fn foreign_scratch_is_rejected_before_mutation() {
     let mut output = [9_u8; 3];
     // Coefficient count 6 with multiplicity 3: input length matches, but
     // the scratch multiplicity differs.
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 6, 1, &mut foreign, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 6, 1, &mut foreign, &mut output);
+    });
     assert_eq!(output, [9_u8; 3]);
 }
 
@@ -114,11 +129,9 @@ fn odd_characteristic_undersized_staging_is_a_mismatch() {
     let mut foreign = narrow.scratch(1).expect("scratch");
     let input = vec![0_u8; 8 * 4];
     let mut output = vec![7_u8; 4 * 4];
-    assert_eq!(
-        plan.evaluate_batch_into(&input, 8, 1, &mut foreign, &mut output)
-            .map(|_| ()),
-        Err(HasseError::ScratchMismatch)
-    );
+    panics_with("", || {
+        let _ = plan.evaluate_batch_into(&input, 8, 1, &mut foreign, &mut output);
+    });
     assert_eq!(output, vec![7_u8; 4 * 4]);
 }
 

@@ -22,7 +22,7 @@ use fgf::FieldBuffer;
 use fgf::FieldElem as _;
 use fgf::ops;
 
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::AllocationError;
 
 use super::dense::Polynomial;
 
@@ -94,17 +94,17 @@ impl KaratsubaScratch {
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError::Config`] when the product buffer cannot be
-/// reserved.
+/// Returns [`AllocationError`] when the product buffer cannot be reserved.
 ///
 /// # Panics
 ///
-/// The coefficient-aligned product expectation holds for the byte-exact
+/// Panics when the product coefficient count overflows `usize`. The
+/// coefficient-aligned product expectation holds for the byte-exact
 /// recombination this function computes itself.
 pub fn karatsuba_multiply<F: FieldBuffer>(
     a: &Polynomial<F>,
     b: &Polynomial<F>,
-) -> Result<Polynomial<F>, PolynomialError> {
+) -> Result<Polynomial<F>, AllocationError> {
     let left = a.coefficient_count();
     let right = b.coefficient_count();
     if left == 0 || right == 0 {
@@ -113,13 +113,13 @@ pub fn karatsuba_multiply<F: FieldBuffer>(
     let output_count = left
         .checked_add(right)
         .and_then(|sum| sum.checked_sub(1))
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "polynomial product coefficients",
-        })?;
+        .unwrap_or_else(|| {
+            panic!("karatsuba_multiply: polynomial product coefficients exceed the address space")
+        });
     let mut destination = Vec::new();
     destination
         .try_reserve_exact(output_count * F::BYTES)
-        .map_err(|_| ConfigError::AllocationFailed {
+        .map_err(|_| AllocationError {
             context: "Karatsuba product",
             elements: output_count,
             element_size: F::BYTES,

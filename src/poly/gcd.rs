@@ -4,7 +4,7 @@
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem as _};
 
-use crate::error::PolynomialError;
+use crate::error::{AllocationError, DivisionError};
 
 use super::dense::Polynomial;
 
@@ -49,14 +49,15 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] never (the loop guards
-    /// it) and [`PolynomialError::Config`] when an intermediate division
-    /// buffer cannot be reserved.
-    pub fn gcd(&self, other: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when an intermediate division buffer
+    /// cannot be reserved.
+    pub fn gcd(&self, other: &Self) -> Result<Self, AllocationError> {
         let mut left = self.clone();
         let mut right = other.clone();
         while !right.is_zero() {
-            let (_, remainder) = left.div_rem(&right)?;
+            let (_, remainder) = left
+                .div_rem(&right)
+                .map_err(DivisionError::into_allocation)?;
             left = right;
             right = remainder;
         }
@@ -67,14 +68,14 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when an intermediate division or
-    /// product buffer cannot be reserved.
+    /// Returns [`AllocationError`] when an intermediate division or product
+    /// buffer cannot be reserved.
     ///
     /// # Panics
     ///
     /// The internal leading-coefficient expectation holds for every nonzero
     /// remainder.
-    pub fn extended_gcd(&self, other: &Self) -> Result<BezoutRelation<F>, PolynomialError> {
+    pub fn extended_gcd(&self, other: &Self) -> Result<BezoutRelation<F>, AllocationError> {
         // r_{-1} = a, r_0 = b; cofactors s (of a) and t (of b).
         let mut r_old = self.clone();
         let mut r = other.clone();
@@ -84,7 +85,8 @@ impl<F: FieldBuffer> Polynomial<F> {
         let mut t = Self::one()?;
 
         while !r.is_zero() {
-            let (quotient, remainder) = r_old.div_rem(&r)?;
+            let (quotient, remainder) =
+                r_old.div_rem(&r).map_err(DivisionError::into_allocation)?;
             r_old = r;
             r = remainder;
             // The Euclidean recurrence subtracts: s_next = s_old − q·s and
@@ -133,13 +135,13 @@ impl<F: FieldBuffer> Polynomial<F> {
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError::Config`] when an intermediate division or
-/// product buffer cannot be reserved.
+/// Returns [`AllocationError`] when an intermediate division or product
+/// buffer cannot be reserved.
 pub fn truncated_eea<F: FieldBuffer>(
     dividend: &Polynomial<F>,
     divisor: &Polynomial<F>,
     stop_degree: usize,
-) -> Result<TruncatedEea<F>, PolynomialError> {
+) -> Result<TruncatedEea<F>, AllocationError> {
     let mut r_old = dividend.clone();
     let mut r = divisor.clone();
     let mut u_old = Polynomial::<F>::one()?;
@@ -148,7 +150,7 @@ pub fn truncated_eea<F: FieldBuffer>(
     let mut v = Polynomial::<F>::one()?;
 
     while r.degree().is_some_and(|degree| degree >= stop_degree) {
-        let (quotient, remainder) = r_old.div_rem(&r)?;
+        let (quotient, remainder) = r_old.div_rem(&r).map_err(DivisionError::into_allocation)?;
         r_old = r;
         r = remainder;
         let negative_one = Elem::<F>::ONE.neg();

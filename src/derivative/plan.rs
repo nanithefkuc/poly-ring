@@ -5,16 +5,16 @@ use alloc::vec::Vec;
 use fgf::ops::{self, Coeff};
 use fgf::{Elem, FieldElem};
 
-use crate::error::HasseError;
+use crate::error::{AllocationError, CoefficientCapacityError};
 use crate::fields::characteristic;
 use crate::poly::monomial::embed_integer;
 use crate::poly::{PolynomialField, binomial_odd};
 
 /// Checked geometry shared by the module.
-fn checked_len(context: &'static str, count: usize, unit: usize) -> Result<usize, HasseError> {
+fn checked_len(context: &'static str, count: usize, unit: usize) -> usize {
     count
         .checked_mul(unit)
-        .ok_or(HasseError::GeometryOverflow { context })
+        .unwrap_or_else(|| panic!("{context} exceeds the address space"))
 }
 
 /// The `p`-adic valuation of `n` and its unit part, for `n > 0`.
@@ -57,10 +57,8 @@ impl<F: PolynomialField> DerivativePlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::GeometryOverflow`] or
-    /// [`HasseError::AllocationFailed`] when the factor table cannot be
-    /// represented or reserved.
-    pub fn new(order: usize, max_coefficients: usize) -> Result<Self, HasseError> {
+    /// Returns [`AllocationError`] when the factor table cannot be reserved.
+    pub fn new(order: usize, max_coefficients: usize) -> Result<Self, AllocationError> {
         let factors = Self::compute_factors(order, max_coefficients)?;
         Ok(Self {
             order,
@@ -85,12 +83,15 @@ impl<F: PolynomialField> DerivativePlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::CoefficientCapacityExceeded`] when the input
-    /// exceeds the prepared bound — the output length is a capacity fact,
-    /// not a pure function.
-    pub fn output_coefficients(&self, input_coefficients: usize) -> Result<usize, HasseError> {
+    /// Returns [`CoefficientCapacityError`] when the input exceeds the
+    /// prepared bound — the output length is a capacity fact, not a pure
+    /// function.
+    pub fn output_coefficients(
+        &self,
+        input_coefficients: usize,
+    ) -> Result<usize, CoefficientCapacityError> {
         if input_coefficients > self.max_coefficients {
-            return Err(HasseError::CoefficientCapacityExceeded {
+            return Err(CoefficientCapacityError {
                 maximum: self.max_coefficients,
                 actual: input_coefficients,
             });
@@ -102,31 +103,28 @@ impl<F: PolynomialField> DerivativePlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HasseError::CoefficientCapacityExceeded`] when the input
-    /// exceeds the prepared bound and [`HasseError::LengthMismatch`] when
-    /// `output` does not hold exactly
+    /// Returns [`CoefficientCapacityError`] when the input exceeds the
+    /// prepared bound.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `output` does not hold exactly
     /// [`Self::output_coefficients`](DerivativePlan::output_coefficients)
-    /// elements. `output` is untouched on error.
+    /// elements; `output` is untouched.
     pub fn apply_into(
         &self,
         coefficients: &[Elem<F>],
         output: &mut [Elem<F>],
-    ) -> Result<(), HasseError> {
+    ) -> Result<(), CoefficientCapacityError> {
         let count = coefficients.len();
         if count > self.max_coefficients {
-            return Err(HasseError::CoefficientCapacityExceeded {
+            return Err(CoefficientCapacityError {
                 maximum: self.max_coefficients,
                 actual: count,
             });
         }
         let output_count = self.output_coefficients(count)?;
-        if output.len() != output_count {
-            return Err(HasseError::LengthMismatch {
-                argument: "derivative output",
-                expected: output_count,
-                actual: output.len(),
-            });
-        }
+        crate::geometry::require_len("DerivativePlan::apply_into", output_count, output.len());
         if characteristic::<F>() == 2 {
             for (output_degree, destination) in output.iter_mut().enumerate() {
                 let source = output_degree + self.order;
@@ -153,42 +151,54 @@ impl<F: PolynomialField> DerivativePlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns the same errors as [`DerivativePlan::apply_into`] plus
-    /// [`HasseError::LengthMismatch`] for a mis-sized input buffer and
-    /// [`HasseError::GeometryOverflow`] for unrepresentable byte lengths.
-    /// Nothing is mutated on error.
+    /// Returns the same errors as [`DerivativePlan::apply_into`].
+    ///
+    /// # Panics
+    ///
+    /// Panics for a mis-sized input or output buffer or an unrepresentable
+    /// byte length; nothing is mutated.
     pub fn apply_batch_into(
         &self,
         coefficients: &[u8],
         coefficient_count: usize,
         batch: usize,
         output: &mut [u8],
-    ) -> Result<(), HasseError> {
-        let input_bytes = checked_len("derivative input bytes", coefficient_count, batch)
-            .and_then(|lanes| checked_len("derivative input bytes", lanes, F::BYTES))?;
-        if coefficients.len() != input_bytes {
-            return Err(HasseError::LengthMismatch {
-                argument: "derivative coefficients",
-                expected: input_bytes,
-                actual: coefficients.len(),
-            });
-        }
+    ) -> Result<(), CoefficientCapacityError> {
+        let input_bytes = checked_len(
+            "DerivativePlan::apply_batch_into derivative input bytes",
+            checked_len(
+                "DerivativePlan::apply_batch_into derivative input bytes",
+                coefficient_count,
+                batch,
+            ),
+            F::BYTES,
+        );
+        crate::geometry::require_len(
+            "DerivativePlan::apply_batch_into derivative coefficients",
+            input_bytes,
+            coefficients.len(),
+        );
         if coefficient_count > self.max_coefficients {
-            return Err(HasseError::CoefficientCapacityExceeded {
+            return Err(CoefficientCapacityError {
                 maximum: self.max_coefficients,
                 actual: coefficient_count,
             });
         }
         let output_count = self.output_coefficients(coefficient_count)?;
-        let output_bytes = checked_len("derivative output bytes", output_count, batch)
-            .and_then(|lanes| checked_len("derivative output bytes", lanes, F::BYTES))?;
-        if output.len() != output_bytes {
-            return Err(HasseError::LengthMismatch {
-                argument: "derivative output",
-                expected: output_bytes,
-                actual: output.len(),
-            });
-        }
+        let output_bytes = checked_len(
+            "DerivativePlan::apply_batch_into derivative output bytes",
+            checked_len(
+                "DerivativePlan::apply_batch_into derivative output bytes",
+                output_count,
+                batch,
+            ),
+            F::BYTES,
+        );
+        crate::geometry::require_len(
+            "DerivativePlan::apply_batch_into derivative output",
+            output_bytes,
+            output.len(),
+        );
         let row_bytes = batch * F::BYTES;
         for output_degree in 0..output_count {
             let source = (output_degree + self.order) * row_bytes;
@@ -220,13 +230,18 @@ impl<F: PolynomialField> DerivativePlan<F> {
 
     /// The factor `C(j + order, order)` for every output position `j`, as
     /// prepared coefficients.
-    fn compute_factors(order: usize, max_coefficients: usize) -> Result<Vec<Coeff<F>>, HasseError> {
+    fn compute_factors(
+        order: usize,
+        max_coefficients: usize,
+    ) -> Result<Vec<Coeff<F>>, AllocationError> {
         let count = max_coefficients.saturating_sub(order);
         let mut factors = Vec::new();
         factors
             .try_reserve_exact(count)
-            .map_err(|_| HasseError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "derivative factor table",
+                elements: count,
+                element_size: core::mem::size_of::<Coeff<F>>(),
             })?;
         if characteristic::<F>() == 2 || count == 0 {
             // The parity mask carries no per-position factor in

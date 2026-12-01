@@ -4,15 +4,32 @@
 use crate::fields::{Gf16, Gf32, Goldilocks};
 #[cfg(feature = "fft")]
 use poly_ring::{
-    ConfigError, DomainError, ProductError, poly::ConvolutionScratch, poly::Polynomial,
-    poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
-    poly::multiply_rows_into,
+    NotSubspaceError, PlanCapacityError, ProductError, SubspaceDomainError,
+    poly::ConvolutionScratch, poly::Polynomial, poly::PolynomialProductScratch,
+    poly::ProductStrategy, poly::multiply_batch_truncated_into, poly::multiply_rows_into,
 };
 
 #[cfg(feature = "fft")]
 use crate::oracles;
 #[cfg(feature = "fft")]
 use oracles::noise_poly;
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 /// Pack one polynomial as coefficient-major rows of `batch` lanes.
 #[cfg(feature = "fft")]
@@ -92,10 +109,10 @@ fn forced_afft_surfaces_the_plan_error() {
             &mut scratch
         )
         .map(|_| ()),
-        Err(ProductError::Plan {
+        Err(ProductError::PlanCapacity(PlanCapacityError {
             size: 1 << 17,
             cap: 1 << 16,
-        })
+        }))
     );
 }
 
@@ -152,8 +169,8 @@ fn unrepresentable_transform_geometry_falls_back_to_schoolbook() {
 
     let mut untouched = vec![0xA5_u8; full * Goldilocks::BYTES];
     let original = untouched.clone();
-    assert_eq!(
-        multiply_rows_route_into(
+    panics_with("prepared plan", || {
+        let _ = multiply_rows_route_into(
             &mut untouched,
             &left_rows,
             left.coefficient_count(),
@@ -163,14 +180,8 @@ fn unrepresentable_transform_geometry_falls_back_to_schoolbook() {
             full,
             ProductRoute::Transform,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared transform plan",
-            required: full,
-            available: 0,
-        }))
-    );
+        );
+    });
     assert_eq!(untouched, original);
 }
 
@@ -183,10 +194,10 @@ fn explicit_basis_constructors_reject_non_power_of_two_sizes() {
 
     assert_eq!(
         poly_ring::eval::EvaluationDomain::<Gf16>::additive_subspace_with_basis(3, &[]).map(|_| ()),
-        Err(DomainError::NotSubspace {
+        Err(SubspaceDomainError::NotSubspace(NotSubspaceError {
             size: 3,
             limit: 65_536,
-        })
+        }))
     );
     assert_eq!(
         poly_ring::eval::EvaluationDomain::<Gf16>::affine_coset_with_basis(
@@ -195,10 +206,10 @@ fn explicit_basis_constructors_reject_non_power_of_two_sizes() {
             Elem::<Gf16>::ZERO
         )
         .map(|_| ()),
-        Err(DomainError::NotSubspace {
+        Err(SubspaceDomainError::NotSubspace(NotSubspaceError {
             size: 3,
             limit: 65_536,
-        })
+        }))
     );
 }
 
@@ -210,9 +221,9 @@ fn explicit_basis_constructors_reject_non_power_of_two_sizes() {
 fn oversized_gf32_domain_reports_the_plan_failure() {
     assert_eq!(
         poly_ring::eval::EvaluationDomain::<Gf32>::additive_subspace(1 << 21).map(|_| ()),
-        Err(DomainError::TransformPlan {
+        Err(SubspaceDomainError::PlanCapacity(PlanCapacityError {
             size: 1 << 21,
             cap: 1 << 20,
-        })
+        }))
     );
 }

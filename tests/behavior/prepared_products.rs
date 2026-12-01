@@ -7,9 +7,26 @@
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{ConfigError, ProductError, poly::ConvolutionScratch, poly::multiply_rows_into};
+use poly_ring::{poly::ConvolutionScratch, poly::multiply_rows_into};
 
 use crate::oracles;
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
@@ -108,8 +125,8 @@ fn check_product<F: poly_ring::poly::PolynomialField>() {
     // Oversized operands exceed the prepared capacity.
     let big_left = oracles::noise::<F>(200, 0xE503);
     let mut big_output = vec![0_u8; (200 + 33 - 1) * F::BYTES];
-    assert_eq!(
-        multiply_rows_into::<F>(
+    panics_with("prepared operand coefficient capacity", || {
+        let _ = multiply_rows_into::<F>(
             &mut big_output,
             &pack::<F>(&big_left),
             200,
@@ -118,14 +135,8 @@ fn check_product<F: poly_ring::poly::PolynomialField>() {
             1,
             200 + 33 - 1,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared operand coefficient capacity",
-            required: 200,
-            available: 65,
-        }))
-    );
+        );
+    });
 
     // Oversized lanes exceed the prepared lane capacity.
     let mut wide_output = vec![0_u8; full * 9 * F::BYTES];
@@ -155,8 +166,8 @@ fn check_product<F: poly_ring::poly::PolynomialField>() {
         }
         grown
     });
-    assert_eq!(
-        multiply_rows_into::<F>(
+    panics_with("prepared lane capacity", || {
+        let _ = multiply_rows_into::<F>(
             &mut wide_output,
             &wide_left,
             65,
@@ -165,14 +176,8 @@ fn check_product<F: poly_ring::poly::PolynomialField>() {
             9,
             full,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared lane capacity",
-            required: 9,
-            available: 2,
-        }))
-    );
+        );
+    });
 }
 
 /// Batch-2 exact products, truncation, and capacity errors on every field.

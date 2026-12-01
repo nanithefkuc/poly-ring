@@ -16,7 +16,7 @@ use butterfly_fft::basis::{
 use butterfly_fft::transform::TransformPlan;
 use fgf::{Elem, FieldBuffer, binary::BinaryField};
 
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::{AllocationError, DivisionError};
 use crate::poly::Polynomial;
 
 /// Caller-owned reusable byte-row storage for transform composition.
@@ -47,12 +47,12 @@ impl Default for TransformScratch {
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] when a row buffer cannot be reserved.
+/// Returns [`AllocationError`] when a row buffer cannot be reserved.
 pub fn evaluate_subspace<F: BinaryField + FieldBuffer>(
     polynomial: &Polynomial<F>,
     plan: &TransformPlan<F>,
     scratch: &mut TransformScratch,
-) -> Result<Vec<Elem<F>>, PolynomialError> {
+) -> Result<Vec<Elem<F>>, AllocationError> {
     let mut values = Vec::new();
     evaluate_subspace_into(&mut values, polynomial, plan, scratch)?;
     Ok(values)
@@ -62,18 +62,18 @@ pub fn evaluate_subspace<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] when a row buffer cannot be reserved.
+/// Returns [`AllocationError`] when a row buffer cannot be reserved.
 pub fn evaluate_subspace_into<F: BinaryField + FieldBuffer>(
     values: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     plan: &TransformPlan<F>,
     scratch: &mut TransformScratch,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     let size = plan.size();
     values.clear();
     values
         .try_reserve_exact(size)
-        .map_err(|_| ConfigError::AllocationFailed {
+        .map_err(|_| AllocationError {
             context: "subspace evaluations",
             elements: size,
             element_size: core::mem::size_of::<Elem<F>>(),
@@ -84,7 +84,9 @@ pub fn evaluate_subspace_into<F: BinaryField + FieldBuffer>(
         // The vanishing polynomial is zero on the whole subspace, so
         // reducing first leaves every evaluation unchanged.
         let vanishing = Polynomial::<F>::from_coefficients(&plan.vanishing_polynomial())?;
-        reduced = polynomial.remainder(&vanishing)?;
+        reduced = polynomial
+            .remainder(&vanishing)
+            .map_err(DivisionError::into_allocation)?;
         reduced.truncate(size);
         reduced.as_packed()
     } else {
@@ -120,18 +122,18 @@ pub fn evaluate_subspace_into<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] when a row buffer cannot be reserved.
+/// Returns [`AllocationError`] when a row buffer cannot be reserved.
 pub fn evaluate_coset_into<F: BinaryField + FieldBuffer>(
     values: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     plan: &TransformPlan<F>,
     scratch: &mut TransformScratch,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     let size = plan.size();
     values.clear();
     values
         .try_reserve_exact(size)
-        .map_err(|_| ConfigError::AllocationFailed {
+        .map_err(|_| AllocationError {
             context: "coset evaluations",
             elements: size,
             element_size: core::mem::size_of::<Elem<F>>(),
@@ -140,7 +142,9 @@ pub fn evaluate_coset_into<F: BinaryField + FieldBuffer>(
     let mut reduced;
     let coefficients = if polynomial.coefficient_count() > size {
         let vanishing = Polynomial::<F>::from_coefficients(&plan.vanishing_polynomial())?;
-        reduced = polynomial.remainder(&vanishing)?;
+        reduced = polynomial
+            .remainder(&vanishing)
+            .map_err(DivisionError::into_allocation)?;
         reduced.truncate(size);
         reduced.as_packed()
     } else {
@@ -176,13 +180,13 @@ pub fn evaluate_coset_into<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] on a length mismatch with the plan or when a
+/// Returns [`AllocationError`] on a length mismatch with the plan or when a
 /// buffer cannot be reserved.
 pub fn interpolate_subspace<F: BinaryField + FieldBuffer>(
     plan: &TransformPlan<F>,
     values: &[Elem<F>],
     scratch: &mut TransformScratch,
-) -> Result<Polynomial<F>, PolynomialError> {
+) -> Result<Polynomial<F>, AllocationError> {
     let mut output = Polynomial::zero();
     interpolate_subspace_into(&mut output, plan, values, scratch)?;
     Ok(output)
@@ -193,20 +197,16 @@ pub fn interpolate_subspace<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] on a length mismatch with the plan or when a
+/// Returns [`AllocationError`] on a length mismatch with the plan or when a
 /// buffer cannot be reserved.
 pub fn interpolate_subspace_into<F: BinaryField + FieldBuffer>(
     output: &mut Polynomial<F>,
     plan: &TransformPlan<F>,
     values: &[Elem<F>],
     scratch: &mut TransformScratch,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     let size = plan.size();
-    if values.len() != size {
-        return Err(PolynomialError::Config(ConfigError::GeometryOverflow {
-            context: "subspace interpolation values",
-        }));
-    }
+    crate::geometry::require_len("interpolate_subspace_into", size, values.len());
     let row_bytes = size * F::BYTES;
     ensure_len(&mut scratch.rows, row_bytes, "subspace interpolation rows")?;
     ensure_len(
@@ -230,11 +230,11 @@ fn ensure_len(
     values: &mut Vec<u8>,
     required: usize,
     context: &'static str,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     if required > values.len() {
         values
             .try_reserve_exact(required - values.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context,
                 elements: required,
                 element_size: 1,

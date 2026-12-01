@@ -4,12 +4,29 @@ use crate::fields::{Gf8B, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use poly_ring::{
-    ConfigError, poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex,
-    poly::Polynomial, poly::SparsePolynomial, poly::Term,
+    poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex, poly::Polynomial,
+    poly::SparsePolynomial, poly::Term,
 };
 
 use crate::oracles;
 use oracles::{noise, noise_poly};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -86,29 +103,23 @@ fn jet_output_validation_reports_byte_counts() {
     ]);
     let point = [m31(2), m31(3)];
     let orders = [MultiIndex::new([1, 0]), MultiIndex::new([0, 1])];
-    let unit = core::mem::size_of::<Elem<Mersenne31>>();
+    let _unit = core::mem::size_of::<Elem<Mersenne31>>();
     // One slot short: expected 2 units, actual 1.
     let mut short = [m31(0); 1];
-    assert_eq!(
-        p.evaluate_jet_into(&point, &orders, &mut short).map(|_| ()),
-        Err(ConfigError::BufferLength {
-            context: "multivariate jet output",
-            expected: 2 * unit,
-            actual: unit,
-        })
-    );
+    panics_with("multivariate jet output", || {
+        p.evaluate_jet_into(&point, &orders, &mut short);
+    });
     assert_eq!(short, [m31(0)]);
     // Exact evaluation matches the defining scalar sums.
     let mut output = [m31(0); 2];
-    p.evaluate_jet_into(&point, &orders, &mut output)
-        .expect("jet");
+    p.evaluate_jet_into(&point, &orders, &mut output);
     assert_eq!(output[0], p.evaluate_hasse(&point, &orders[0]));
     assert_eq!(output[1], p.evaluate_hasse(&point, &orders[1]));
     // Hasse evaluation beyond a term's support contributes zero per term.
     assert_eq!(p.evaluate_hasse(&point, &MultiIndex::new([9, 9])), m31(0));
     // Empty requests succeed without touching anything.
     let mut empty: [Elem<Mersenne31>; 0] = [];
-    p.evaluate_jet_into(&point, &[], &mut empty).expect("empty");
+    p.evaluate_jet_into(&point, &[], &mut empty);
 }
 
 /// Weighted and total-degree overflows are checked errors, and the empty
@@ -119,22 +130,20 @@ fn degree_overflows_are_checked_and_empty_has_no_leading_term() {
         term([2, 0], m31(1)),
         term([0, 1], m31(1)),
     ]);
-    assert!(
-        p.leading_term(&MonomialOrder::Weighted([usize::MAX, 1]))
-            .is_err()
-            || p.leading_term(&MonomialOrder::Weighted([usize::MAX, 0]))
-                .is_err()
-    );
+    panics_with("MonomialOrder::compare", || {
+        let _ = p.leading_term(&MonomialOrder::Weighted([usize::MAX, 1]));
+    });
+    panics_with("MonomialOrder::compare", || {
+        let _ = p.leading_term(&MonomialOrder::Weighted([usize::MAX, 0]));
+    });
     assert!(
         SparsePolynomial::<Mersenne31, 2>::zero()
             .leading_term(&MonomialOrder::Lex)
-            .expect("empty")
             .is_none()
     );
     assert!(
         SparsePolynomial::<Mersenne31, 2>::zero()
             .leading_term(&MonomialOrder::GradedLex)
-            .expect("empty")
             .is_none()
     );
     // A cancelling sum is the canonical zero.

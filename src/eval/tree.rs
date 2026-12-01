@@ -12,12 +12,12 @@ use alloc::vec::Vec;
 
 use fgf::FieldBuffer;
 
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::AllocationError;
 use crate::poly::Polynomial;
 
 /// The closure assigning one leaf's polynomial into a pooled buffer.
 type LeafAssigner<'a, F> =
-    &'a mut dyn FnMut(usize, &mut Polynomial<F>) -> Result<(), PolynomialError>;
+    &'a mut dyn FnMut(usize, &mut Polynomial<F>) -> Result<(), AllocationError>;
 
 /// Child id marking a leaf node.
 pub(super) const LEAF: usize = usize::MAX;
@@ -74,14 +74,14 @@ impl<F: FieldBuffer> TreePool<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when a node cannot be reserved or a leaf
+    /// Returns [`AllocationError`] when a node cannot be reserved or a leaf
     /// or product assignment fails.
     pub(super) fn build(
         &mut self,
         leaf_count: usize,
         cumulative: &dyn Fn(usize) -> usize,
         leaf: LeafAssigner<'_, F>,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         if leaf_count == 0 {
             self.recycle();
             return Ok(());
@@ -89,9 +89,9 @@ impl<F: FieldBuffer> TreePool<F> {
         let node_count = leaf_count
             .checked_mul(2)
             .and_then(|doubled| doubled.checked_sub(1))
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "product tree nodes",
-            })?;
+            .unwrap_or_else(|| {
+                panic!("TreePool::build: product tree nodes exceeds the address space")
+            });
         if self.tree.len() == node_count {
             // Same node count: rebuild in place. The split is re-derived from
             // the (possibly changed) degree profile, so the carved topology
@@ -105,7 +105,7 @@ impl<F: FieldBuffer> TreePool<F> {
         if self.tree.capacity() < node_count {
             self.tree
                 .try_reserve(node_count - self.tree.len())
-                .map_err(|_| ConfigError::AllocationFailed {
+                .map_err(|_| AllocationError {
                     context: "product tree",
                     elements: node_count,
                     element_size: core::mem::size_of::<ProductNode<F>>(),
@@ -153,7 +153,7 @@ impl<F: FieldBuffer> TreePool<F> {
         high: usize,
         cumulative: &dyn Fn(usize) -> usize,
         leaf: LeafAssigner<'_, F>,
-    ) -> Result<usize, PolynomialError> {
+    ) -> Result<usize, AllocationError> {
         if high - low == 1 {
             let mut leaf_node = self.take_node();
             leaf(low, &mut leaf_node.polynomial)?;
@@ -188,7 +188,7 @@ impl<F: FieldBuffer> TreePool<F> {
         cumulative: &dyn Fn(usize) -> usize,
         leaf: LeafAssigner<'_, F>,
         cursor: &mut usize,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         if high - low == 1 {
             let node = &mut self.tree[*cursor];
             leaf(low, &mut node.polynomial)?;

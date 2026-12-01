@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 use fgf::ops;
 
 use super::tree::{LEAF, TreePool};
-use crate::error::{ConfigError, PolynomialError, ProductError};
+use crate::error::{AllocationError, DivisionByZeroError, DivisionError, SeriesError};
 use crate::geometry::checked_product;
 use crate::poly::{ConvolutionScratch, Polynomial, PolynomialField, multiply_rows_into};
 
@@ -100,12 +100,16 @@ impl<F: PolynomialField> RemainderTree<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError::Polynomial`] with
-    /// [`PolynomialError::DivisionByZero`] for a zero modulus, and the
-    /// geometry/allocation errors of the products and reciprocals.
-    pub fn new(moduli: &[Polynomial<F>], max_coefficients: usize) -> Result<Self, ProductError> {
+    /// Returns [`DivisionError::DivisionByZero`] for a zero modulus, and
+    /// [`DivisionError::Allocation`] when a supporting buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the output row count cannot be represented.
+    pub fn new(moduli: &[Polynomial<F>], max_coefficients: usize) -> Result<Self, DivisionError> {
         if moduli.iter().any(Polynomial::is_zero) {
-            return Err(ProductError::Polynomial(PolynomialError::DivisionByZero));
+            return Err(DivisionError::DivisionByZero(DivisionByZeroError));
         }
         let mut leaf_offsets = Vec::with_capacity(moduli.len() + 1);
         let mut total_rows = 0_usize;
@@ -113,9 +117,11 @@ impl<F: PolynomialField> RemainderTree<F> {
         for modulus in moduli {
             total_rows = total_rows
                 .checked_add(modulus.degree().unwrap_or(0))
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "remainder tree output rows",
-                })?;
+                .unwrap_or_else(|| {
+                    panic!(
+                        "RemainderTree::new: remainder tree output rows exceeds the address space"
+                    )
+                });
             leaf_offsets.push(total_rows);
         }
 
@@ -140,8 +146,7 @@ impl<F: PolynomialField> RemainderTree<F> {
             &mut |index, destination| {
                 destination.assign_packed(monic[tree_slots[index]].as_packed())
             },
-        )
-        .map_err(ProductError::from)?;
+        )?;
 
         // Per-node bounds, reciprocals, and modulus rows, by traversal from
         // the root: the root sees the caller's full coefficient count, each
@@ -251,21 +256,25 @@ impl<F: PolynomialField> RemainderTree<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError::Config`] when one of this crate's own
-    /// reservations overflows or cannot be reserved. An NTT scratch that
-    /// cannot be allocated leaves the transform route uncached. Transform-plan
-    /// construction panics (NTT routes) or aborts (additive-FFT routes) when
-    /// the transform crate cannot allocate a plan table.
-    pub fn scratch(&self, batch_capacity: usize) -> Result<RemainderScratch<F>, ProductError> {
+    /// Returns [`AllocationError`] when one of this crate's own reservations
+    /// cannot be made. An NTT scratch that cannot be allocated leaves the
+    /// transform route uncached. Transform-plan construction panics (NTT
+    /// routes) or aborts (additive-FFT routes) when the transform crate
+    /// cannot allocate a plan table.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a work-buffer byte count is not representable.
+    pub fn scratch(&self, batch_capacity: usize) -> Result<RemainderScratch<F>, AllocationError> {
         let lanes = batch_capacity.max(1);
-        let reserve = |rows: usize, context: &'static str| -> Result<Vec<u8>, ProductError> {
-            let bytes = checked_product(context, rows, lanes)?
+        let reserve = |rows: usize, context: &'static str| -> Result<Vec<u8>, AllocationError> {
+            let bytes = checked_product(context, rows, lanes)
                 .checked_mul(F::BYTES)
-                .ok_or(ConfigError::GeometryOverflow { context })?;
+                .unwrap_or_else(|| panic!("{context} exceeds the address space"));
             let mut buffer = Vec::new();
             buffer
                 .try_reserve_exact(bytes)
-                .map_err(|_| ConfigError::AllocationFailed {
+                .map_err(|_| AllocationError {
                     context,
                     elements: bytes,
                     element_size: 1,
@@ -291,7 +300,7 @@ impl<F: PolynomialField> RemainderTree<F> {
         let mut slots = Vec::new();
         slots
             .try_reserve_exact(self.max_depth + 2)
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "remainder descent slots",
                 elements: self.max_depth + 2,
                 element_size: 1,
@@ -329,8 +338,11 @@ impl<F: PolynomialField> RemainderTree<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError::Config`] (`BufferLength`, `ScratchTooSmall`,
-    /// `GeometryOverflow`) on a geometry violation — before any mutation.
+    /// # Panics
+    ///
+    /// Panics before any mutation when a buffer length, scratch capacity,
+    /// tree geometry, or representable byte count does not match the
+    /// prepared tree.
     pub fn remainders_into(
         &self,
         coefficients: &[u8],
@@ -338,54 +350,38 @@ impl<F: PolynomialField> RemainderTree<F> {
         batch: usize,
         scratch: &mut RemainderScratch<F>,
         output: &mut [u8],
-    ) -> Result<(), ProductError> {
-        let row_bytes = batch
-            .checked_mul(F::BYTES)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "remainder lane bytes",
-            })?;
-        let input_bytes =
-            coefficient_count
-                .checked_mul(row_bytes)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "remainder input rows",
-                })?;
-        if coefficients.len() != input_bytes {
-            return Err(ProductError::Config(ConfigError::BufferLength {
-                context: "remainder coefficients",
-                expected: input_bytes,
-                actual: coefficients.len(),
-            }));
-        }
-        if coefficient_count > scratch.max_coefficients {
-            return Err(ProductError::Config(ConfigError::ScratchTooSmall {
-                context: "remainder coefficient capacity",
-                required: coefficient_count,
-                available: scratch.max_coefficients,
-            }));
-        }
-        if batch > scratch.max_batch {
-            return Err(ProductError::Config(ConfigError::ScratchTooSmall {
-                context: "remainder lane capacity",
-                required: batch,
-                available: scratch.max_batch,
-            }));
-        }
-        let output_bytes =
-            self.total_rows
-                .checked_mul(row_bytes)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "remainder output rows",
-                })?;
-        if output.len() != output_bytes {
-            return Err(ProductError::Config(ConfigError::BufferLength {
-                context: "remainder output",
-                expected: output_bytes,
-                actual: output.len(),
-            }));
-        }
+    ) {
+        let row_bytes = batch.checked_mul(F::BYTES).unwrap_or_else(|| {
+            panic!("remainders_into: remainder lane bytes exceeds the address space")
+        });
+        let input_bytes = coefficient_count.checked_mul(row_bytes).unwrap_or_else(|| {
+            panic!("remainders_into: remainder input rows exceeds the address space")
+        });
+        crate::geometry::require_len(
+            "remainders_into remainder coefficients",
+            input_bytes,
+            coefficients.len(),
+        );
+        assert!(
+            coefficient_count <= scratch.max_coefficients,
+            "remainders_into: remainder coefficient capacity needs {coefficient_count}, scratch holds {}",
+            scratch.max_coefficients
+        );
+        assert!(
+            batch <= scratch.max_batch,
+            "remainders_into: remainder lane capacity needs {batch}, scratch holds {}",
+            scratch.max_batch
+        );
+        let output_bytes = self.total_rows.checked_mul(row_bytes).unwrap_or_else(|| {
+            panic!("remainders_into: remainder output rows exceeds the address space")
+        });
+        crate::geometry::require_len(
+            "remainders_into remainder output",
+            output_bytes,
+            output.len(),
+        );
         if self.total_rows == 0 || batch == 0 {
-            return Ok(());
+            return;
         }
 
         // Tree-dependent scratch geometry, validated in full before any
@@ -399,11 +395,7 @@ impl<F: PolynomialField> RemainderTree<F> {
             || scratch.tree_rows != self.total_rows
             || scratch.max_coefficients != self.max_coefficients
         {
-            return Err(ProductError::Config(ConfigError::ScratchTooSmall {
-                context: "remainder scratch geometry",
-                required: self.max_bound,
-                available: scratch.tree_bound,
-            }));
+            panic!("remainders_into: remainder scratch geometry does not match this tree");
         }
 
         // Stage the live dividend rows into slot 0 and canonicalize the
@@ -416,7 +408,6 @@ impl<F: PolynomialField> RemainderTree<F> {
         ops::canonicalize_assign::<F>(staged);
 
         self.descend(root, coefficient_count, batch, scratch, output);
-        Ok(())
     }
 
     /// One node's reduction and recursion. `slot` holds the dividend,
@@ -593,7 +584,7 @@ impl<F: PolynomialField> RemainderTree<F> {
         modulus_rows: &mut Vec<Vec<u8>>,
         depths: &mut [usize],
         max_depth: &mut usize,
-    ) -> Result<(), ProductError> {
+    ) -> Result<(), AllocationError> {
         depths[node] = depth;
         *max_depth = (*max_depth).max(depth);
         let polynomial = &pool.nodes()[node].polynomial;
@@ -605,16 +596,13 @@ impl<F: PolynomialField> RemainderTree<F> {
             // Reverse the monic modulus with an explicit length: its
             // constant term is the (unit) leading coefficient, so the
             // series inverse exists.
-            let byte_len =
-                modulus_len
-                    .checked_mul(F::BYTES)
-                    .ok_or(ConfigError::GeometryOverflow {
-                        context: "reversed modulus rows",
-                    })?;
+            let byte_len = modulus_len.checked_mul(F::BYTES).unwrap_or_else(|| {
+                panic!("RemainderTree::new: reversed modulus rows exceeds the address space")
+            });
             let mut reversed = Vec::new();
             reversed
                 .try_reserve_exact(byte_len)
-                .map_err(|_| ConfigError::AllocationFailed {
+                .map_err(|_| AllocationError {
                     context: "reversed modulus rows",
                     elements: modulus_len,
                     element_size: F::BYTES,
@@ -626,21 +614,18 @@ impl<F: PolynomialField> RemainderTree<F> {
             {
                 F::encode(slot, coefficient);
             }
-            let reversed_poly =
-                Polynomial::<F>::from_packed(reversed).ok_or(ConfigError::GeometryOverflow {
-                    context: "reversed modulus alignment",
-                })?;
+            let reversed_poly = Polynomial::<F>::from_packed(reversed)
+                .expect("RemainderTree::new: reversed modulus is coefficient-aligned");
             let inverse = reversed_poly
                 .inverse_mod_x_power(precision)
-                .map_err(ProductError::from)?;
+                .map_err(SeriesError::into_allocation)?;
             let mut rows = Vec::new();
-            rows.try_reserve_exact(precision * F::BYTES).map_err(|_| {
-                ConfigError::AllocationFailed {
+            rows.try_reserve_exact(precision * F::BYTES)
+                .map_err(|_| AllocationError {
                     context: "divisor reciprocal rows",
                     elements: precision,
                     element_size: F::BYTES,
-                }
-            })?;
+                })?;
             rows.resize(precision * F::BYTES, 0);
             let packed = inverse.as_packed();
             rows[..packed.len()].copy_from_slice(packed);

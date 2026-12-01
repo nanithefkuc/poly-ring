@@ -9,6 +9,23 @@ use fgf::Elem;
 use fgf::FieldElem as _;
 use poly_ring::{derivative::DerivativePlan, eval::MultiplicityPlan, jet::JetPlan};
 
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
+
 fn m31(n: u64) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(n as u32)
 }
@@ -220,8 +237,7 @@ fn degenerate_jet_inputs_hold_their_contracts() {
         assert!(output.iter().all(|value| value.is_zero()));
     }
     // An oversized multiplicity is a geometry error, not a panic.
-    assert!(matches!(
-        JetPlan::<Goldilocks>::new(goldi(1), usize::MAX / 8 + 1, 2),
-        Err(poly_ring::HasseError::GeometryOverflow { .. })
-    ));
+    panics_with("", || {
+        let _ = JetPlan::<Goldilocks>::new(goldi(1), usize::MAX / 8 + 1, 2);
+    });
 }

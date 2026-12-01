@@ -6,7 +6,27 @@
 
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::{Elem, FieldElem};
-use poly_ring::{HermiteError, eval::HermitePlan, eval::interpolate_lagrange, poly::Polynomial};
+use poly_ring::{
+    DuplicatePointError, HermiteError, eval::HermitePlan, eval::interpolate_lagrange,
+    poly::Polynomial,
+};
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -88,10 +108,10 @@ fn degenerate_requests_hold_their_contracts() {
     let duplicate = HermitePlan::<Mersenne31>::new(&[m31(3), m31(3)], &[1, 2]);
     assert!(matches!(
         duplicate,
-        Err(HermiteError::DuplicatePoint {
+        Err(HermiteError::DuplicatePoint(DuplicatePointError {
             first: 0,
             second: 1
-        })
+        }))
     ));
 
     // The same point with one zero weight is accepted and ignored.
@@ -109,21 +129,19 @@ fn degenerate_requests_hold_their_contracts() {
         ],
         &[1, 1],
     );
-    assert!(matches!(aliased, Err(HermiteError::DuplicatePoint { .. })));
+    assert!(matches!(
+        aliased,
+        Err(HermiteError::DuplicatePoint(DuplicatePointError { .. }))
+    ));
 
     // Length mismatch on construction and on interpolation.
-    assert!(matches!(
-        HermitePlan::<Mersenne31>::new(&[m31(1)], &[]),
-        Err(HermiteError::LengthMismatch {
-            expected: 1,
-            actual: 0
-        })
-    ));
+    panics_with("", || {
+        let _ = HermitePlan::<Mersenne31>::new(&[m31(1)], &[]);
+    });
     let plan = HermitePlan::<Mersenne31>::new(&[m31(1)], &[3]).expect("plan");
-    assert!(matches!(
-        plan.interpolate(&[m31(1), m31(2)]),
-        Err(HermiteError::LengthMismatch { .. })
-    ));
+    panics_with("", || {
+        let _ = plan.interpolate(&[m31(1), m31(2)]);
+    });
 }
 
 /// Simple points (all weights one) agree with Lagrange interpolation, and

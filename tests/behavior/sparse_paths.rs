@@ -10,9 +10,26 @@ use crate::fields::{Gf8B, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, Field};
 use poly_ring::{
-    ConfigError, poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex,
-    poly::Polynomial, poly::SparsePolynomial, poly::Term,
+    poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex, poly::Polynomial,
+    poly::SparsePolynomial, poly::Term,
 };
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain `fragment`.
+#[allow(dead_code)]
+fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -78,12 +95,9 @@ fn product_pair_count_overflow_is_rejected() {
         SparsePolynomial::from_terms(vec![term([usize::MAX, 0], m31(1))]);
     let unit: SparsePolynomial<Mersenne31, 2> =
         SparsePolynomial::from_terms(vec![term([1, 0], m31(1))]);
-    assert_eq!(
-        huge.multiply(&unit).map(|_| ()),
-        Err(ConfigError::GeometryOverflow {
-            context: "multivariate exponent sum",
-        })
-    );
+    panics_with("multivariate exponent sum", || {
+        let _ = huge.multiply(&unit);
+    });
 }
 
 /// Derivative orders beyond a term's support contribute nothing, while a
@@ -148,15 +162,11 @@ fn jet_buffer_rejects_short_output_without_writing() {
     let point = [m31(4), m31(5)];
     let orders = [MultiIndex::new([0, 0]), MultiIndex::new([1, 0])];
     let mut output = [m31(99), m31(99)];
-    assert!(
-        polynomial
-            .evaluate_jet_into(&point, &orders[..1], &mut output)
-            .is_err()
-    );
+    panics_with("evaluate_jet_into", || {
+        polynomial.evaluate_jet_into(&point, &orders[..1], &mut output);
+    });
     assert_eq!(output, [m31(99), m31(99)]);
-    polynomial
-        .evaluate_jet_into(&point, &orders, &mut output)
-        .expect("jet");
+    polynomial.evaluate_jet_into(&point, &orders, &mut output);
     assert_eq!(output, [m31(8), m31(2)]);
 }
 
@@ -197,7 +207,6 @@ fn leading_terms_follow_lex_and_graded_orders() {
     assert_eq!(
         polynomial
             .leading_term(&MonomialOrder::Lex)
-            .expect("lex")
             .expect("nonzero")
             .exponents
             .exponents(),
@@ -207,7 +216,6 @@ fn leading_terms_follow_lex_and_graded_orders() {
     assert_eq!(
         polynomial
             .leading_term(&MonomialOrder::GradedLex)
-            .expect("graded")
             .expect("nonzero")
             .exponents
             .exponents(),
@@ -216,7 +224,6 @@ fn leading_terms_follow_lex_and_graded_orders() {
     assert!(
         SparsePolynomial::<Mersenne31, 2>::zero()
             .leading_term(&MonomialOrder::Lex)
-            .expect("empty")
             .is_none()
     );
 }

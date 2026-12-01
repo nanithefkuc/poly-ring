@@ -8,9 +8,9 @@ use std::cell::Cell;
 use fgf::Elem;
 use fields::{Gf8B, Gf16, Mersenne31};
 use poly_ring::{
-    ConfigError, FactorizationError, PolynomialError, poly::DistinctDegreeFactor,
-    poly::IrreducibleFactor, poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial,
-    poly::SquareFreeFactor,
+    AllocationError, FactorizationError, InverseError, NotEqualDegreeError, NotInvertibleError,
+    ZeroPolynomialError, poly::DistinctDegreeFactor, poly::IrreducibleFactor, poly::ModulusPlan,
+    poly::ModulusScratch, poly::Polynomial, poly::SquareFreeFactor,
 };
 
 // A test-only failing allocator refuses chosen allocations, so the public
@@ -103,7 +103,7 @@ fn power<F: fgf::FieldBuffer>(factor: &Polynomial<F>, exponent: usize) -> Polyno
 fn distinct_degree_stage_rejects_zero_and_maps_units_to_no_groups() {
     assert_eq!(
         Polynomial::<Gf8B>::zero().distinct_degree_factorization(),
-        Err(FactorizationError::ZeroPolynomial)
+        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
     );
     let groups = gf8_poly(&[7])
         .distinct_degree_factorization()
@@ -115,7 +115,7 @@ fn distinct_degree_stage_rejects_zero_and_maps_units_to_no_groups() {
 fn equal_degree_stage_rejects_zero_and_maps_units_to_no_factors() {
     assert_eq!(
         Polynomial::<Gf8B>::zero().equal_degree_factorization(1),
-        Err(FactorizationError::ZeroPolynomial)
+        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
     );
     for unit in [gf8_poly(&[5]), Polynomial::<Gf8B>::one().expect("one")] {
         let split = unit
@@ -138,12 +138,16 @@ fn equal_degree_stage_rejects_mixed_and_mismatched_degrees() {
     // A product of degree-one and degree-two factors has no single degree.
     assert_eq!(
         mixed.equal_degree_factorization(1),
-        Err(FactorizationError::NotEqualDegree { factor_degree: 1 })
+        Err(FactorizationError::NotEqualDegree(NotEqualDegreeError {
+            factor_degree: 1
+        }))
     );
     // A single degree-two group split at the wrong requested degree.
     assert_eq!(
         quadratics.equal_degree_factorization(3),
-        Err(FactorizationError::NotEqualDegree { factor_degree: 3 })
+        Err(FactorizationError::NotEqualDegree(NotEqualDegreeError {
+            factor_degree: 3
+        }))
     );
 }
 
@@ -179,7 +183,7 @@ fn square_free_stage_maps_constants_to_no_factors() {
 fn undefined_stage_inputs_reject_for<F: fgf::FieldBuffer + PartialEq>() {
     assert_eq!(
         Polynomial::<F>::zero().distinct_degree_factorization(),
-        Err(FactorizationError::ZeroPolynomial)
+        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
     );
     assert!(
         Polynomial::<F>::from_coefficients(&[Elem::<F>::ONE])
@@ -190,7 +194,7 @@ fn undefined_stage_inputs_reject_for<F: fgf::FieldBuffer + PartialEq>() {
     );
     assert_eq!(
         Polynomial::<F>::zero().equal_degree_factorization(1),
-        Err(FactorizationError::ZeroPolynomial)
+        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
     );
     assert!(
         Polynomial::<F>::one()
@@ -330,7 +334,7 @@ fn quotient_inverse_routes_reuse_scratch_and_report_non_coprime_values() {
             &mut reducible_scratch,
             &mut reducible_output
         ),
-        Err(PolynomialError::NotInvertibleModulo)
+        Err(InverseError::NotInvertible(NotInvertibleError))
     );
 }
 
@@ -414,26 +418,22 @@ fn square_free_and_distinct_degree_stages_report_reservation_failures() {
     reject_matching(entry, 0, || {
         assert_eq!(
             repeated.square_free_factorization(),
-            Err(FactorizationError::Polynomial(PolynomialError::Config(
-                ConfigError::AllocationFailed {
-                    context: "square-free factors",
-                    elements: 1,
-                    element_size: core::mem::size_of::<SquareFreeFactor<Gf8B>>(),
-                }
-            )))
+            Err(FactorizationError::Allocation(AllocationError {
+                context: "square-free factors",
+                elements: 1,
+                element_size: core::mem::size_of::<SquareFreeFactor<Gf8B>>(),
+            }))
         );
     });
     let entry = 4 * core::mem::size_of::<DistinctDegreeFactor<Gf8B>>();
     reject_matching(entry, 0, || {
         assert_eq!(
             square_free.distinct_degree_factorization(),
-            Err(FactorizationError::Polynomial(PolynomialError::Config(
-                ConfigError::AllocationFailed {
-                    context: "distinct-degree factors",
-                    elements: 1,
-                    element_size: core::mem::size_of::<DistinctDegreeFactor<Gf8B>>(),
-                }
-            )))
+            Err(FactorizationError::Allocation(AllocationError {
+                context: "distinct-degree factors",
+                elements: 1,
+                element_size: core::mem::size_of::<DistinctDegreeFactor<Gf8B>>(),
+            }))
         );
     });
     assert_eq!(
@@ -465,25 +465,21 @@ fn equal_degree_stage_reports_both_reservation_failures() {
     reject_matching(stack_entry, 0, || {
         assert_eq!(
             input.equal_degree_factorization(2),
-            Err(FactorizationError::Polynomial(PolynomialError::Config(
-                ConfigError::AllocationFailed {
-                    context: "equal-degree factor stack",
-                    elements: 2,
-                    element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-                }
-            )))
+            Err(FactorizationError::Allocation(AllocationError {
+                context: "equal-degree factor stack",
+                elements: 2,
+                element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
+            }))
         );
     });
     reject_matching(stack_entry, 1, || {
         assert_eq!(
             input.equal_degree_factorization(2),
-            Err(FactorizationError::Polynomial(PolynomialError::Config(
-                ConfigError::AllocationFailed {
-                    context: "equal-degree factors",
-                    elements: 2,
-                    element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-                }
-            )))
+            Err(FactorizationError::Allocation(AllocationError {
+                context: "equal-degree factors",
+                elements: 2,
+                element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
+            }))
         );
     });
     assert_eq!(
@@ -509,13 +505,11 @@ fn irreducible_output_reservation_reports_failure() {
     reject_matching(entry, 3, || {
         assert_eq!(
             input.factor(),
-            Err(FactorizationError::Polynomial(PolynomialError::Config(
-                ConfigError::AllocationFailed {
-                    context: "irreducible factors",
-                    elements: 1,
-                    element_size: core::mem::size_of::<IrreducibleFactor<Gf8B>>(),
-                }
-            )))
+            Err(FactorizationError::Allocation(AllocationError {
+                context: "irreducible factors",
+                elements: 1,
+                element_size: core::mem::size_of::<IrreducibleFactor<Gf8B>>(),
+            }))
         );
     });
     assert_eq!(input.factor().expect("restored factors").len(), 2);

@@ -9,9 +9,9 @@ use crate::fields::{Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31, char
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    derivative::DerivativePlan, eval::DomainScratch, eval::EvaluationDomain, eval::NewtonBasis,
-    eval::interpolate_lagrange, eval::interpolate_newton, poly::Polynomial, poly::PolynomialField,
-    poly::binomial, roots::BaseFieldRoots, roots::base_field_roots,
+    DuplicatePointError, derivative::DerivativePlan, eval::DomainScratch, eval::EvaluationDomain,
+    eval::NewtonBasis, eval::interpolate_lagrange, eval::interpolate_newton, poly::Polynomial,
+    poly::PolynomialField, poly::binomial, roots::BaseFieldRoots, roots::base_field_roots,
 };
 
 use crate::oracles;
@@ -56,8 +56,8 @@ fn interpolation_carries_signs_over_mersenne31() {
     assert!(NewtonBasis::<Mersenne31>::new(&negated).is_ok());
     assert!(matches!(
         NewtonBasis::<Mersenne31>::new(&[m31(7), m31(7)]),
-        Err(poly_ring::EvalError::Domain(
-            poly_ring::DomainError::DuplicatePoint {
+        Err(poly_ring::ArbitraryDomainError::DuplicatePoint(
+            DuplicatePointError {
                 first: 0,
                 second: 1
             }

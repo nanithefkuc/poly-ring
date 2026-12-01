@@ -4,7 +4,8 @@ use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
 use fgf::FieldElem;
 use poly_ring::{
-    FactorizationError, poly::Polynomial, roots::BaseFieldRoots, roots::base_field_roots,
+    FactorizationError, NotSquareFreeError, ZeroFactorDegreeError, ZeroPolynomialError,
+    poly::Polynomial, roots::BaseFieldRoots, roots::base_field_roots,
 };
 
 fn b(value: u8) -> Elem<Gf8B> {
@@ -217,7 +218,7 @@ fn allocating_root_extraction_supports_prime_fields() {
 fn factorization_rejects_undefined_stage_inputs() {
     assert_eq!(
         Polynomial::<Gf8B>::zero().square_free_factorization(),
-        Err(FactorizationError::ZeroPolynomial)
+        Err(FactorizationError::ZeroPolynomial(ZeroPolynomialError))
     );
     let repeated = power(
         &Polynomial::<Gf8B>::from_coefficients(&[b(1), b(1)]).expect("linear"),
@@ -225,10 +226,10 @@ fn factorization_rejects_undefined_stage_inputs() {
     );
     assert_eq!(
         repeated.distinct_degree_factorization(),
-        Err(FactorizationError::NotSquareFree)
+        Err(FactorizationError::NotSquareFree(NotSquareFreeError))
     );
     assert_eq!(
         repeated.equal_degree_factorization(0),
-        Err(FactorizationError::ZeroFactorDegree)
+        Err(FactorizationError::ZeroFactorDegree(ZeroFactorDegreeError))
     );
 }
