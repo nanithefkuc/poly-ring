@@ -131,8 +131,8 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// seed at every split, so there is no per-input success probability.
     /// Characteristic two sweeps a bounded coordinate-basis set that always
     /// contains a separator. Every split terminates after at most 64
-    /// pseudo-random draws plus one exhaustive sweep, whose worst case is
-    /// exponential in the field size.
+    /// pseudo-random draws plus one exhaustive sweep, whose worst case grows
+    /// as the field order raised to the factor degree.
     ///
     /// # Errors
     ///
@@ -448,8 +448,8 @@ fn basis_monomial<F: FieldBuffer>(
 /// per-input success probability holds. The exhaustive digit-reversed
 /// sweep then runs as a deterministic fallback: it contains every monic
 /// candidate of degree at most the irreducible degree, hence each
-/// irreducible factor itself, so it always splits; its worst case is
-/// exponential in the field size.
+/// irreducible factor itself, so it always splits; its worst case grows as
+/// the field order raised to the factor degree.
 fn split_odd_equal_degree<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
@@ -487,8 +487,8 @@ fn pseudorandom_split<F: FieldBuffer>(
 /// Every monic candidate of degree at most the factor degree, in
 /// digit-reversed index order, runs against [`split_with_candidate`]. The
 /// sweep contains each irreducible factor itself, so it always splits;
-/// its worst case is exponential in the field size, which is why the
-/// bounded pseudo-random stage runs first.
+/// its worst case grows as the field order raised to the factor degree,
+/// which is why the bounded pseudo-random stage runs first.
 fn split_by_sweep<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,

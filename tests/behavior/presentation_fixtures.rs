@@ -220,7 +220,7 @@ fn assert_linearized_roots_exhaustive<F: fgf::binary::BinaryField + FieldBuffer>
             .collect();
         let found = linearized_roots(&linearized, affine).expect("linearized roots");
         assert_eq!(found, brute_force, "the root space diverged");
-        assert!(found.len().is_power_of_two() || found.is_empty());
+        assert!(found.len().is_power_of_two());
     }
 }
 

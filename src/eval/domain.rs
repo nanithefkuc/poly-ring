@@ -480,7 +480,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         validate_basis::<F>(size, basis)?;
         check_transform_cap::<F>(size)?;
         let points = enumerate_subspace::<F>(basis, size)?;
-        let kind = structured_kind::<F>(size, basis, Elem::<F>::ZERO, false)?;
+        let kind = structured_kind::<F>(size, basis, Elem::<F>::ZERO, false);
         Ok(Self { points, kind })
     }
 
@@ -533,7 +533,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         for point in &mut points {
             *point = fgf::FieldElem::add(shift, *point);
         }
-        let kind = structured_kind::<F>(size, basis, shift, true)?;
+        let kind = structured_kind::<F>(size, basis, shift, true);
         Ok(Self { points, kind })
     }
 }
@@ -730,29 +730,26 @@ fn check_transform_cap<F: BinaryField + FieldBuffer>(_size: usize) -> Result<(),
     Ok(())
 }
 
-/// Reject a power-of-two size beyond the field's transform plan cap, then
-/// build the structured execution state.
+/// Build the structured execution state for a size and basis that passed
+/// [`check_transform_cap`] and `validate_basis`; both callers run those
+/// checks first.
 #[cfg(feature = "fft")]
 fn structured_kind<F: BinaryField + FieldBuffer>(
     size: usize,
     basis: &[Elem<F>],
     shift: Elem<F>,
     affine: bool,
-) -> Result<DomainKind<F>, DomainError> {
-    let cap = TransformPlan::<F>::MAX_SIZE;
-    if size > cap {
-        return Err(DomainError::TransformPlan { size, cap });
-    }
+) -> DomainKind<F> {
     let plan = if affine {
         TransformPlan::<F>::with_basis_and_shift(size, basis, shift)
     } else {
         TransformPlan::<F>::with_basis(size, basis)
     }
     .expect("validate_basis proved the basis independent");
-    Ok(DomainKind::Structured(Structured {
+    DomainKind::Structured(Structured {
         affine,
         plan: AssertUnwindSafe(Box::new(plan)),
-    }))
+    })
 }
 
 /// Build the transform-free execution state for a structured domain.
@@ -761,14 +758,13 @@ fn structured_kind<F: BinaryField + FieldBuffer>(
 /// paths over the enumerated points, so the domain is stored as
 /// `DomainKind::Arbitrary`.
 #[cfg(not(feature = "fft"))]
-#[allow(clippy::unnecessary_wraps)]
 fn structured_kind<F: BinaryField + FieldBuffer>(
     _size: usize,
     _basis: &[Elem<F>],
     _shift: Elem<F>,
     _affine: bool,
-) -> Result<DomainKind<F>, DomainError> {
-    Ok(arbitrary_kind::<F>())
+) -> DomainKind<F> {
+    arbitrary_kind::<F>()
 }
 
 /// The default bit basis `β_j = element with presentation index 1 << j`.
