@@ -20,6 +20,7 @@ use fgf::{Backend, FieldBuffer, backend_for};
 /// does not perform detection itself; [`BackendClass::detect`] is the single
 /// seam that queries the host, and the selectors below take a
 /// [`BackendClass`] by value.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BackendClass {
     lane_bytes: usize,
@@ -32,6 +33,7 @@ impl BackendClass {
     /// Prefer [`BackendClass::detect`] on a real decode path; this
     /// constructor exists so selectors can be exercised for held-out
     /// backends in tests.
+    #[allow(dead_code)]
     #[must_use]
     pub const fn new(lane_bytes: usize, scalar: bool) -> Self {
         Self { lane_bytes, scalar }
@@ -40,6 +42,7 @@ impl BackendClass {
     /// Classify the backend `fgf` selected for field `F`.
     ///
     /// This is the only cost-model function that observes the host.
+    #[allow(dead_code)]
     #[must_use]
     pub fn detect<F: FieldBuffer>() -> Self {
         let backend = backend_for::<F>();
@@ -50,12 +53,14 @@ impl BackendClass {
     }
 
     /// SIMD lane width in bytes reported by the selected backend.
+    #[allow(dead_code)]
     #[must_use]
     pub const fn lane_bytes(self) -> usize {
         self.lane_bytes
     }
 
     /// Whether the selected backend has no wide SIMD kernels.
+    #[allow(dead_code)]
     #[must_use]
     pub const fn is_scalar(self) -> bool {
         self.scalar
@@ -63,6 +68,7 @@ impl BackendClass {
 }
 
 /// Polynomial-product backend choice for one batch.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProductBackend {
     /// Truncated schoolbook multiplication.
@@ -72,6 +78,7 @@ pub enum ProductBackend {
 }
 
 /// Cost key for choosing a polynomial-product backend.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProductCostKey {
     /// Left operand coefficient count of the widest pair.
@@ -89,6 +96,7 @@ pub struct ProductCostKey {
 }
 
 /// Root-extraction backend choice for one interpolation polynomial.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootLiftingBackend {
     /// Coefficient-prefix Roth–Ruckenstein lifting.
@@ -98,6 +106,7 @@ pub enum RootLiftingBackend {
 }
 
 /// Base-field root-finding backend choice for one univariate polynomial.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaseRootBackend {
     /// Classical Chien domain scan, `O(|F| * deg)`.
@@ -110,6 +119,7 @@ pub enum BaseRootBackend {
 ///
 /// `roth_ruckenstein_crossover`/`backend_adaptive` carry the caller's root
 /// policy so the selector stays pure while honoring explicit overrides.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RootLiftingCostKey {
     /// Weighted input size (precision times `Y` rows).
@@ -127,6 +137,7 @@ pub struct RootLiftingCostKey {
 }
 
 /// Cost key for choosing a base-field root backend.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BaseRootCostKey {
     /// Polynomial degree.
@@ -143,6 +154,7 @@ pub struct BaseRootCostKey {
 /// `None` when the threshold exceeds the address range: the field is so
 /// wide that a full-field Chien scan is out of the question, and the
 /// caller must take the equal-degree route.
+#[allow(dead_code)]
 #[must_use]
 pub fn chien_equal_degree_crossover(field_order: u128) -> Option<usize> {
     // The scan visits every field element; the split route performs
@@ -183,12 +195,14 @@ pub fn product_crossover(scalar: bool, batch: usize) -> usize {
 ///
 /// Without the `fft` feature the AFFT tier does not exist and the selector
 /// degrades cleanly to schoolbook.
+#[allow(dead_code)]
 #[must_use]
 pub fn select_product(key: ProductCostKey) -> ProductBackend {
     select_product_backend(key)
 }
 
 #[cfg(not(feature = "fft"))]
+#[allow(dead_code)]
 fn select_product_backend(_key: ProductCostKey) -> ProductBackend {
     ProductBackend::Schoolbook
 }
@@ -206,6 +220,7 @@ fn select_product_backend(key: ProductCostKey) -> ProductBackend {
 }
 
 /// Polynomial-product backend choice over a field with a multiplicative NTT.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NttProductBackend {
     /// Packed Karatsuba, lane by lane.
@@ -216,42 +231,52 @@ pub enum NttProductBackend {
 
 /// Shorter-operand coefficient crossover for prepared Goldilocks and
 /// `QuadMersenne31` products at small batch widths. See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_PREPARED_PRODUCT_CROSSOVER: usize = 256;
 
 /// Shorter-operand coefficient crossover for prepared Goldilocks and
 /// `QuadMersenne31` products at medium batch widths. See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_PREPARED_BATCH4_CROSSOVER: usize = 128;
 
 /// Shorter-operand coefficient crossover for prepared Goldilocks and
 /// `QuadMersenne31` products at wide batch widths. See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_PREPARED_BATCH16_CROSSOVER: usize = 64;
 
 /// Shorter-operand coefficient crossover for prepared Mersenne31 products
 /// (embedded in `QuadMersenne31`) at small batch widths. See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_PREPARED_EMBEDDED_CROSSOVER: usize = 1024;
 
 /// Shorter-operand coefficient crossover for prepared Mersenne31 products
 /// (embedded in `QuadMersenne31`) at medium batch widths. See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_PREPARED_EMBEDDED_BATCH4_CROSSOVER: usize = 1024;
 
 /// Shorter-operand coefficient crossover for prepared Mersenne31 products
 /// (embedded in `QuadMersenne31`) at wide batch widths. See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_PREPARED_EMBEDDED_BATCH16_CROSSOVER: usize = 512;
 
 /// Shorter-operand coefficient crossover for one-shot Goldilocks products.
 /// See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_ONESHOT_PRODUCT_CROSSOVER: usize = 512;
 
 /// Shorter-operand coefficient crossover for one-shot `QuadMersenne31`
 /// products. See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_ONESHOT_QM31_CROSSOVER: usize = 1024;
 
 /// Shorter-operand coefficient crossover for one-shot Mersenne31 products
 /// (embedded in `QuadMersenne31`). See `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NTT_ONESHOT_EMBEDDED_CROSSOVER: usize = 4096;
 
 /// Return the measured prepared Goldilocks and `QuadMersenne31` crossover for
 /// a batch width.
+#[allow(dead_code)]
 #[must_use]
 pub const fn ntt_prepared_product_crossover(batch: usize) -> usize {
     match batch {
@@ -262,6 +287,7 @@ pub const fn ntt_prepared_product_crossover(batch: usize) -> usize {
 }
 
 /// Return the measured prepared Mersenne31 crossover for a batch width.
+#[allow(dead_code)]
 #[must_use]
 pub const fn ntt_prepared_product_crossover_embedded(batch: usize) -> usize {
     match batch {
@@ -273,6 +299,7 @@ pub const fn ntt_prepared_product_crossover_embedded(batch: usize) -> usize {
 
 /// Choose the NTT-field product backend against an explicit shorter-operand
 /// crossover. Pure. See `BENCHMARKS.md`.
+#[allow(dead_code)]
 #[must_use]
 pub fn select_ntt_product(
     left_coefficients: usize,
@@ -290,12 +317,14 @@ pub fn select_ntt_product(
 ///
 /// Without the `fft` feature the Alekhnovich tier does not exist and the
 /// selector degrades cleanly to Roth–Ruckenstein.
+#[allow(dead_code)]
 #[must_use]
 pub fn select_root_lifting(key: RootLiftingCostKey) -> RootLiftingBackend {
     select_root_lifting_backend(key)
 }
 
 #[cfg(not(feature = "fft"))]
+#[allow(dead_code)]
 fn select_root_lifting_backend(_key: RootLiftingCostKey) -> RootLiftingBackend {
     RootLiftingBackend::RothRuckenstein
 }
@@ -319,6 +348,7 @@ fn select_root_lifting_backend(key: RootLiftingCostKey) -> RootLiftingBackend {
 /// An unrepresentable Chien crossover routes to the equal-degree backend:
 /// the threshold only grows past `usize` for fields so wide that a
 /// full-field scan is never the right answer.
+#[allow(dead_code)]
 #[must_use]
 pub fn select_base_roots(key: BaseRootCostKey) -> BaseRootBackend {
     match chien_equal_degree_crossover(key.field_order) {
