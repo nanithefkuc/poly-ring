@@ -429,6 +429,13 @@ pub enum DomainError {
         /// Smallest power-of-two bound the size exceeds, when it is too large.
         limit: usize,
     },
+    /// An additive subspace or coset was requested over a field whose
+    /// characteristic is not two; the subspace geometry is additive and
+    /// exists only over binary extension fields.
+    FieldNotBinary {
+        /// The field's characteristic.
+        characteristic: u64,
+    },
     /// A butterfly-fft plan could not represent the requested domain.
     #[cfg(feature = "fft")]
     TransformPlan(PlanError),
@@ -468,6 +475,11 @@ impl fmt::Display for DomainError {
                     "size {size} is not a subspace size (limit {limit})"
                 )
             }
+            Self::FieldNotBinary { characteristic } => write!(
+                formatter,
+                "additive subspaces and cosets require characteristic two, \
+                 found characteristic {characteristic}"
+            ),
             #[cfg(feature = "fft")]
             Self::TransformPlan(error) => error.fmt(formatter),
             Self::LengthMismatch { expected, found } => write!(

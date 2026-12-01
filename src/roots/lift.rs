@@ -35,7 +35,9 @@ use crate::poly::binomial_odd;
 #[cfg(feature = "fft")]
 use crate::poly::substitute_y_affine_rows_truncated_into;
 
-use super::equal_degree::{BinaryRootScratch, binary_field_roots_into, element_key};
+use super::equal_degree::{
+    BinaryRootScratch, binary_field_roots_into, element_key, validate_binary_field,
+};
 
 /// Caller-provided limits for Roth–Ruckenstein prefix lifting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +211,7 @@ pub fn roth_ruckenstein_roots_into<F: FieldKernels>(
     limits: RothRuckensteinLimits,
     scratch: &mut RothRuckensteinScratch<F>,
 ) -> Result<(), RootError> {
+    validate_binary_field::<F>()?;
     scratch.recycle_frames();
     while let Some(mut candidate) = output.pop() {
         candidate.set_zero();

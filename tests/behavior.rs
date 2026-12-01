@@ -66,6 +66,8 @@ mod multiplicity;
 mod multiplicity_edges;
 #[path = "behavior/multivariate.rs"]
 mod multivariate;
+#[path = "behavior/odd_characteristic.rs"]
+mod odd_characteristic;
 #[path = "behavior/poly.rs"]
 mod poly;
 #[path = "behavior/poly_edges.rs"]

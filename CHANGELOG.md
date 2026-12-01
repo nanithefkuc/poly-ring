@@ -4,6 +4,44 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** The crate pins `fgf =2.1.0` and `butterfly-fft =2.0.0`, and
+  the crate version moves to 2.0.0 because `fgf` field types are part of the
+  public API. Migration: pin `fgf =2.1.0`, `butterfly-fft =2.0.0`, and
+  `poly-ring =2.0.0` together, so one `fgf` resolves across the graph.
+  `fgf` 2.x renames its backend ladder (`V4x` joins it) and requires
+  canonical element lanes on some packed Mersenne31 kernels; no `poly-ring`
+  signature changes.
+
+### Fixed
+
+- Prepared products canonicalize prime-field input lanes before the packed
+  kernels. `fgf` 2.1.0's packed Mersenne31 multiply requires canonical
+  (`0..p`) input lanes — 1.2.1 folded them on entry — and the raw-byte
+  entry point `multiply_rows_into` fed caller encodings through unmodified,
+  so noncanonical Mersenne31 lanes produced misreduced coefficients on the
+  schoolbook and Karatsuba routes. The lane gather and the NTT packing both
+  read through the scalar element; binary results are bit-identical.
+- Newton interpolation built its basis over `X + α` and folded the
+  discrepancy with an addition, which is exact only in characteristic two.
+  Over odd-characteristic fields the denominators, the duplicate-point
+  detection (which matched `a` against `−a`), and the interpolant itself
+  were wrong. The basis is now `∏(X − α_j)` and the discrepancy subtracts;
+  binary results are bit-identical.
+- Roth–Ruckenstein root lifting rejects a non-binary coefficient field with
+  `RootError::UnsupportedField`, the behavior its documentation always
+  stated. The lifted `Y` substitution selects terms by binomial parity,
+  which silently drops nonzero terms in every other characteristic;
+  Alekhnovich lifting is restricted to binary fields through the
+  `butterfly-fft` kernel bound.
+- Additive-subspace and affine-coset domains reject a field whose
+  characteristic is not two with the new `DomainError::FieldNotBinary`.
+  Subspace geometry combines basis elements with characteristic-two
+  addition; without `fft`, the constructors accepted any field and
+  enumerated a meaningless point set. Under `fft` the `TransformPlan` bound
+  rejects the same fields at compile time.
+
 ## [1.0.0] - 2026-09-26
 
 ### Added

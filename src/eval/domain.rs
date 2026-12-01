@@ -6,7 +6,12 @@
 //! subspace and coset domains carry a `butterfly-fft` plan and evaluate
 //! through the transform; without it, the same constructors enumerate the
 //! identical points and every operation falls back to the arbitrary-point
-//! paths over them.
+//! paths over them. Subspace and coset geometry is additive — point `i`
+//! combines basis elements with the characteristic-two addition — so those
+//! constructors exist only over `fgf`'s binary extension fields: the
+//! `fft` build enforces this through `TransformPlan`'s sealed
+//! `ButterflyKernels` bound, and every build rejects a non-binary field at
+//! construction with [`DomainError::FieldNotBinary`](crate::DomainError).
 
 use alloc::vec::Vec;
 
@@ -331,9 +336,9 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, the basis prefix is too short or dependent, or the plan
-    /// cannot be built.
+    /// Returns [`DomainError`] when the field's characteristic is not two,
+    /// `size` is not a power of two, exceeds the field, the basis prefix is
+    /// too short or dependent, or the plan cannot be built.
     pub fn additive_subspace_with_basis(
         size: usize,
         basis: &[F::Elem],
@@ -361,9 +366,9 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, the basis prefix is too short or dependent, or the plan
-    /// cannot be built.
+    /// Returns [`DomainError`] when the field's characteristic is not two,
+    /// `size` is not a power of two, exceeds the field, the basis prefix is
+    /// too short or dependent, or the plan cannot be built.
     pub fn affine_coset_with_basis(
         size: usize,
         basis: &[F::Elem],
@@ -475,8 +480,9 @@ impl<F: FieldKernels> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or the basis prefix is too short or dependent.
+    /// Returns [`DomainError`] when the field's characteristic is not two,
+    /// `size` is not a power of two, exceeds the field, or the basis prefix
+    /// is too short or dependent.
     pub fn additive_subspace_with_basis(
         size: usize,
         basis: &[F::Elem],
@@ -508,8 +514,9 @@ impl<F: FieldKernels> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or the basis prefix is too short or dependent.
+    /// Returns [`DomainError`] when the field's characteristic is not two,
+    /// `size` is not a power of two, exceeds the field, or the basis prefix
+    /// is too short or dependent.
     pub fn affine_coset_with_basis(
         size: usize,
         basis: &[F::Elem],
@@ -654,8 +661,18 @@ fn validate_subspace_size<F: FieldKernels>(size: usize) -> Result<u32, DomainErr
 }
 
 /// Validate an explicit basis prefix for a subspace of `size` points:
-/// long enough and GF(2)-independent.
+/// a binary extension field, a long enough prefix, and GF(2)-independent
+/// elements.
+///
+/// The subspace geometry is additive — point `i` combines basis elements
+/// with the characteristic-two addition — so non-binary fields are rejected
+/// rather than silently enumerated into a meaningless point set.
 fn validate_basis<F: FieldKernels>(size: usize, basis: &[F::Elem]) -> Result<(), DomainError> {
+    if F::CHARACTERISTIC != 2 {
+        return Err(DomainError::FieldNotBinary {
+            characteristic: F::CHARACTERISTIC,
+        });
+    }
     let log_size = size.trailing_zeros() as usize;
     debug_assert!(size.is_power_of_two());
     if basis.len() < log_size {

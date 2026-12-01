@@ -33,8 +33,9 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
+use fgf::field::Elem as _;
 #[cfg(feature = "fft")]
-use fgf::field::{Elem as _, Field};
+use fgf::field::Field;
 use fgf::kernel::FieldKernels;
 
 use crate::error::{ConfigError, ProductError};
@@ -338,7 +339,9 @@ impl_ntt_domain!(
 ///
 /// The lane rows are already coefficient-major — row `d` is `batch`
 /// contiguous lanes — which is exactly the NTT block layout, so packing is a
-/// row-by-row copy with zero padding.
+/// row-by-row canonicalizing copy with zero padding: reading through the
+/// scalar element keeps noncanonical raw encodings out of the packed
+/// transform kernels.
 #[cfg(feature = "fft")]
 #[allow(clippy::too_many_arguments)]
 fn ntt_rows_convolve<F: FieldKernels>(
@@ -360,13 +363,21 @@ fn ntt_rows_convolve<F: FieldKernels>(
     right_block.fill(0);
     for degree in 0..left_count {
         let source = degree * row_bytes;
-        left_block[degree * row_bytes..(degree + 1) * row_bytes]
-            .copy_from_slice(&left[source..source + row_bytes]);
+        for lane in 0..batch {
+            let slot = source + lane * F::BYTES;
+            let value = F::decode(&left[slot..slot + F::BYTES]).add(F::Elem::ZERO);
+            let target = degree * row_bytes + lane * F::BYTES;
+            F::encode(&mut left_block[target..target + F::BYTES], value);
+        }
     }
     for degree in 0..right_count {
         let source = degree * row_bytes;
-        right_block[degree * row_bytes..(degree + 1) * row_bytes]
-            .copy_from_slice(&right[source..source + row_bytes]);
+        for lane in 0..batch {
+            let slot = source + lane * F::BYTES;
+            let value = F::decode(&right[slot..slot + F::BYTES]).add(F::Elem::ZERO);
+            let target = degree * row_bytes + lane * F::BYTES;
+            F::encode(&mut right_block[target..target + F::BYTES], value);
+        }
     }
     let scratch = &mut route.scratch;
     route
@@ -1211,7 +1222,11 @@ fn auto_uses_transform<F: PolynomialField>(
     false
 }
 
-/// Copy lane `lane`'s coefficients out of coefficient-major rows.
+/// Gather lane `lane`'s coefficients into single-lane rows, canonicalized.
+///
+/// Reading through the scalar element canonicalizes each lane, so a
+/// noncanonical raw encoding cannot reach the packed multiply kernels; some
+/// upstream prime-field kernels require canonical (`0..p`) input lanes.
 fn gather_lane<F: FieldKernels>(
     rows: &[u8],
     count: usize,
@@ -1222,7 +1237,8 @@ fn gather_lane<F: FieldKernels>(
     for degree in 0..count {
         let source = (degree * batch + lane) * F::BYTES;
         let destination = degree * F::BYTES;
-        out[destination..destination + F::BYTES].copy_from_slice(&rows[source..source + F::BYTES]);
+        let value = F::decode(&rows[source..source + F::BYTES]).add(F::Elem::ZERO);
+        F::encode(&mut out[destination..destination + F::BYTES], value);
     }
 }
 

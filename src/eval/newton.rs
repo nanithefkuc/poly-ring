@@ -1,6 +1,6 @@
 //! Newton-basis interpolation over arbitrary point sets.
 //!
-//! The basis `N_i(X) = ∏_{j<i}(X + α_j)` with denominators `N_i(α_i)` is
+//! The basis `N_i(X) = ∏_{j<i}(X − α_j)` with denominators `N_i(α_i)` is
 //! built incrementally in `O(n²)`, and an interpolant is materialized by
 //! one discrepancy pass in the same cost. This is the small-`n` default
 //! (below [`NEWTON_INTERPOLATION_CROSSOVER`] points); the Lagrange
@@ -84,7 +84,7 @@ impl<F: FieldKernels> NewtonBasis<F> {
             let mut partial = Polynomial::zero();
             partial.assign_packed(current.as_packed())?;
             partials.push(partial);
-            current = current.multiply_x_plus(point)?;
+            current = current.multiply_x_plus(point.neg())?;
         }
         Ok(Self {
             points: points.to_vec(),
@@ -100,7 +100,7 @@ impl<F: FieldKernels> NewtonBasis<F> {
         &self.points
     }
 
-    /// The vanishing polynomial `∏(X + α_i)` over the support.
+    /// The vanishing polynomial `∏(X − α_i)` over the support.
     #[must_use]
     pub fn vanishing(&self) -> &Polynomial<F> {
         &self.vanishing
@@ -151,7 +151,7 @@ impl<F: FieldKernels> NewtonBasis<F> {
             .zip(&self.denominators)
             .zip(&self.partials)
         {
-            let discrepancy = value.add(output.evaluate(*point));
+            let discrepancy = value.sub(output.evaluate(*point));
             let coefficient = discrepancy.mul(*denominator);
             output.add_scaled_assign(coefficient, partial)?;
         }

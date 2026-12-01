@@ -113,17 +113,17 @@ fn assert_ring_identities<F: FieldKernels>() {
         (naive_g, naive_s, naive_t)
     );
 
-    // Characteristic-two square: bit-spread equals the naive self-product.
+    // Square equals the naive self-product in every characteristic.
     let squared = p.square().expect("square");
     assert_eq!(squared, naive_multiply(&p, &p));
 
-    // Derivatives: char-2 formal derivative of X^n is 0 for even n, X^(n-1)
-    // for odd n.
+    // Formal derivative of X^7: coefficient C(7, 1), taken in the field's
+    // characteristic.
     let mut powers = vec![F::Elem::ZERO; 8];
     powers[7] = F::Elem::ONE;
     let x7 = Polynomial::<F>::from_coefficients(&powers).expect("X^7");
     let derivative = x7.formal_derivative().expect("derivative");
-    assert_eq!(derivative.coefficient(6), F::Elem::ONE);
+    assert_eq!(derivative.coefficient(6), binomial::<F>(7, 1));
     assert_eq!(derivative.coefficient_count(), 7);
 
     // Canonical form: no constructor or mutating op leaves a high zero.
@@ -149,6 +149,8 @@ fn ring_identities_hold_across_every_field() {
     assert_ring_identities::<FanPaar16>();
     assert_ring_identities::<FanPaar32>();
     assert_ring_identities::<FanPaar64>();
+    assert_ring_identities::<Goldilocks>();
+    assert_ring_identities::<Mersenne31>();
 }
 
 #[test]

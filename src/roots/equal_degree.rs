@@ -433,7 +433,7 @@ fn reserve_elements<E>(
     Ok(())
 }
 
-fn validate_binary_field<F: FieldKernels>() -> Result<(), RootError> {
+pub(super) fn validate_binary_field<F: FieldKernels>() -> Result<(), RootError> {
     if !F::ORDER.is_power_of_two() || F::BYTES == 0 || F::BYTES > 16 {
         Err(RootError::UnsupportedField {
             field_order: F::ORDER,
