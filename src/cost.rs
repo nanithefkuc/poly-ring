@@ -185,21 +185,23 @@ pub fn product_crossover(scalar: bool, batch: usize) -> usize {
 /// degrades cleanly to schoolbook.
 #[must_use]
 pub fn select_product(key: ProductCostKey) -> ProductBackend {
-    #[cfg(not(feature = "fft"))]
-    {
-        let _ = key;
-        ProductBackend::Schoolbook
+    select_product_backend(key)
+}
+
+#[cfg(not(feature = "fft"))]
+fn select_product_backend(_key: ProductCostKey) -> ProductBackend {
+    ProductBackend::Schoolbook
+}
+
+#[cfg(feature = "fft")]
+fn select_product_backend(key: ProductCostKey) -> ProductBackend {
+    if key.field_order <= 256 {
+        return ProductBackend::Schoolbook;
     }
-    #[cfg(feature = "fft")]
-    {
-        if key.field_order <= 256 {
-            return ProductBackend::Schoolbook;
-        }
-        if key.output_coefficients >= product_crossover(key.backend.is_scalar(), key.batch) {
-            ProductBackend::Afft
-        } else {
-            ProductBackend::Schoolbook
-        }
+    if key.output_coefficients >= product_crossover(key.backend.is_scalar(), key.batch) {
+        ProductBackend::Afft
+    } else {
+        ProductBackend::Schoolbook
     }
 }
 
@@ -290,23 +292,25 @@ pub fn select_ntt_product(
 /// selector degrades cleanly to Roth–Ruckenstein.
 #[must_use]
 pub fn select_root_lifting(key: RootLiftingCostKey) -> RootLiftingBackend {
-    #[cfg(not(feature = "fft"))]
-    {
-        let _ = key;
+    select_root_lifting_backend(key)
+}
+
+#[cfg(not(feature = "fft"))]
+fn select_root_lifting_backend(_key: RootLiftingCostKey) -> RootLiftingBackend {
+    RootLiftingBackend::RothRuckenstein
+}
+
+#[cfg(feature = "fft")]
+fn select_root_lifting_backend(key: RootLiftingCostKey) -> RootLiftingBackend {
+    let crossover = if key.backend_adaptive && key.backend.is_scalar() {
+        usize::MAX
+    } else {
+        key.roth_ruckenstein_crossover
+    };
+    if key.weighted_coefficients <= crossover {
         RootLiftingBackend::RothRuckenstein
-    }
-    #[cfg(feature = "fft")]
-    {
-        let crossover = if key.backend_adaptive && key.backend.is_scalar() {
-            usize::MAX
-        } else {
-            key.roth_ruckenstein_crossover
-        };
-        if key.weighted_coefficients <= crossover {
-            RootLiftingBackend::RothRuckenstein
-        } else {
-            RootLiftingBackend::Alekhnovich
-        }
+    } else {
+        RootLiftingBackend::Alekhnovich
     }
 }
 

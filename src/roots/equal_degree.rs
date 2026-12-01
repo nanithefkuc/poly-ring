@@ -9,8 +9,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::FieldBuffer;
-use fgf::{Elem, FieldElem};
+use fgf::binary::BinaryField;
+use fgf::{Elem, FieldBuffer, FieldElem};
 
 use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
@@ -110,7 +110,7 @@ pub fn base_field_roots<F: FieldBuffer>(
     if F::ORDER.is_power_of_two() {
         let mut scratch = BinaryRootScratch::new();
         let mut roots = Vec::new();
-        return if binary_field_roots_into(&mut roots, polynomial, &mut scratch)? {
+        return if binary_field_roots_assuming_binary(&mut roots, polynomial, &mut scratch)? {
             Ok(BaseFieldRoots::All)
         } else {
             Ok(BaseFieldRoots::Finite(roots))
@@ -147,14 +147,23 @@ pub fn base_field_roots<F: FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when supporting arithmetic fails, the field is not a
-/// supported binary extension field, or a factorization invariant breaks.
-pub fn binary_field_roots_into<F: FieldBuffer>(
+/// Returns [`RootError`] when supporting arithmetic fails or a
+/// factorization invariant breaks.
+pub fn binary_field_roots_into<F: BinaryField + FieldBuffer>(
     roots: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     scratch: &mut BinaryRootScratch<F>,
 ) -> Result<bool, RootError> {
-    validate_binary_field::<F>()?;
+    binary_field_roots_assuming_binary(roots, polynomial, scratch)
+}
+
+/// Binary root extraction for a caller that has established the field's
+/// characteristic-two geometry.
+fn binary_field_roots_assuming_binary<F: FieldBuffer>(
+    roots: &mut Vec<Elem<F>>,
+    polynomial: &Polynomial<F>,
+    scratch: &mut BinaryRootScratch<F>,
+) -> Result<bool, RootError> {
     scratch.recycle_factors();
     roots.clear();
     let Some(degree) = polynomial.degree() else {
@@ -432,15 +441,4 @@ fn reserve_elements<E>(
             })?;
     }
     Ok(())
-}
-
-pub(super) fn validate_binary_field<F: FieldBuffer>() -> Result<(), RootError> {
-    if !F::ORDER.is_power_of_two() || F::BYTES == 0 {
-        Err(RootError::UnsupportedField {
-            field_order: F::ORDER,
-            element_bytes: F::BYTES,
-        })
-    } else {
-        Ok(())
-    }
 }

@@ -10,8 +10,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::FieldBuffer;
-use fgf::{Elem, FieldElem};
+use fgf::binary::BinaryField;
+use fgf::{Elem, FieldBuffer, FieldElem};
 
 use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
@@ -37,24 +37,18 @@ use crate::poly::Polynomial;
 /// # Errors
 ///
 /// Returns [`RootError::NotLinearized`] when a coefficient sits at degree
-/// zero or at a non-power-of-two degree, and [`RootError`] when the field is
-/// unsupported or storage cannot be reserved.
+/// zero or at a non-power-of-two degree, and [`RootError`] when storage
+/// cannot be reserved.
 ///
 /// # Panics
 ///
 /// Panics when an internally constructed presentation index is not below the
 /// field order, which the coordinate basis and the eliminated system
 /// structure make unreachable for a validated binary field.
-pub fn linearized_roots<F: FieldBuffer>(
+pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     linearized: &Polynomial<F>,
     affine: Elem<F>,
 ) -> Result<Vec<Elem<F>>, RootError> {
-    if !F::ORDER.is_power_of_two() || F::BYTES == 0 {
-        return Err(RootError::UnsupportedField {
-            field_order: F::ORDER,
-            element_bytes: F::BYTES,
-        });
-    }
     let extension_degree = F::ORDER.trailing_zeros() as usize;
     for degree in 0..linearized.coefficient_count() {
         if !linearized.coefficient(degree).is_zero() && !degree.is_power_of_two() {

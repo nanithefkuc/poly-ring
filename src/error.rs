@@ -297,13 +297,6 @@ pub enum RootError {
     Product(ProductError),
     /// Supporting finite-field factorization failed.
     Factorization(FactorizationError),
-    /// The field is not represented as a supported binary extension field.
-    UnsupportedField {
-        /// Number of elements in the field.
-        field_order: u128,
-        /// Bytes in the stable element representation.
-        element_bytes: usize,
-    },
     /// The zero bivariate polynomial has every bounded polynomial as a root.
     ZeroBivariatePolynomial,
     /// A polynomial passed to the linearized solver carries a coefficient at
@@ -358,13 +351,6 @@ impl fmt::Display for RootError {
             Self::Polynomial(error) => error.fmt(formatter),
             Self::Product(error) => error.fmt(formatter),
             Self::Factorization(error) => error.fmt(formatter),
-            Self::UnsupportedField {
-                field_order,
-                element_bytes,
-            } => write!(
-                formatter,
-                "field order {field_order} with {element_bytes}-byte elements is not a supported binary field representation"
-            ),
             Self::ZeroBivariatePolynomial => {
                 formatter.write_str("the zero bivariate polynomial has every polynomial as a root")
             }
@@ -413,13 +399,6 @@ pub enum DomainError {
         /// Smallest power-of-two bound the size exceeds, when it is too large.
         limit: usize,
     },
-    /// An additive subspace or coset was requested over a field whose
-    /// characteristic is not two; the subspace geometry is additive and
-    /// exists only over binary extension fields.
-    FieldNotBinary {
-        /// The field's characteristic.
-        characteristic: u64,
-    },
     /// The requested domain size exceeds what the field's plan represents.
     #[cfg(feature = "fft")]
     TransformPlan {
@@ -457,11 +436,6 @@ impl fmt::Display for DomainError {
                     "size {size} is not a subspace size (limit {limit})"
                 )
             }
-            Self::FieldNotBinary { characteristic } => write!(
-                formatter,
-                "additive subspaces and cosets require characteristic two, \
-                 found characteristic {characteristic}"
-            ),
             #[cfg(feature = "fft")]
             Self::TransformPlan { size, cap } => write!(
                 formatter,
@@ -739,12 +713,6 @@ mod tests {
             RootError::Polynomial(PolynomialError::Config(capacity_exceeded()))
         );
 
-        let unsupported = RootError::UnsupportedField {
-            field_order: 2_147_483_647,
-            element_bytes: 4,
-        };
-        assert!(format!("{unsupported}").contains("2147483647"));
-        assert!(format!("{unsupported}").contains('4'));
         let not_linearized = RootError::NotLinearized { degree: 3 };
         assert!(format!("{not_linearized}").contains('3'));
         let limited = RootError::ResourceLimitExceeded {
@@ -768,7 +736,6 @@ mod tests {
         assert!(format!("{invariant}").contains("the trace basis did not separate distinct roots"));
         let rendered = [
             format!("{}", RootError::Polynomial(PolynomialError::DivisionByZero)),
-            format!("{unsupported}"),
             format!("{not_linearized}"),
             format!("{limited}"),
             format!("{}", RootError::ZeroBivariatePolynomial),

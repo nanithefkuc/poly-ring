@@ -208,7 +208,7 @@ fn linearized_input<F: FieldBuffer>(seed: u64) -> (Polynomial<F>, Elem<F>) {
     (polynomial, affine)
 }
 
-fn assert_linearized_roots_exhaustive<F: FieldBuffer>() {
+fn assert_linearized_roots_exhaustive<F: fgf::binary::BinaryField + FieldBuffer>() {
     for seed in [0x6E_u64, 0xD1] {
         let (linearized, affine) = linearized_input::<F>(seed);
         let brute_force: Vec<Elem<F>> = (0..F::ORDER)

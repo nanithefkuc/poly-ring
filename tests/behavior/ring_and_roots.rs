@@ -2,10 +2,8 @@
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
 use fgf::FieldBuffer;
-use fgf::{Elem, Field, FieldElem};
-use poly_ring::{
-    BaseFieldRoots, Polynomial, RootError, base_field_roots, chien_roots, linearized_roots,
-};
+use fgf::{Elem, FieldElem};
+use poly_ring::{BaseFieldRoots, Polynomial, base_field_roots, chien_roots, linearized_roots};
 
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
@@ -66,33 +64,12 @@ fn chien_into_reuses_scratch_and_matches_scan() {
     assert_eq!(first, third);
 }
 
-fn chien_roots_into_wrap<F: FieldBuffer + fgf::HasGenerator>(
+fn chien_roots_into_wrap<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
     scratch: &mut poly_ring::ChienScratch<F>,
     roots: &mut Vec<Elem<F>>,
 ) -> bool {
     poly_ring::chien_roots_into(roots, polynomial, scratch).expect("chien into")
-}
-
-/// Prime fields remain outside the Chien and linearized binary backends.
-#[test]
-fn binary_specific_backends_reject_prime_fields() {
-    let polynomial =
-        Polynomial::<Mersenne31>::from_coefficients(&[m31(1), m31(2)]).expect("linear");
-    assert_eq!(
-        chien_roots(&polynomial).map(|_| ()),
-        Err(RootError::UnsupportedField {
-            field_order: Mersenne31::ORDER,
-            element_bytes: Mersenne31::BYTES,
-        })
-    );
-    assert_eq!(
-        linearized_roots(&polynomial, m31(0)).map(|_| ()),
-        Err(RootError::UnsupportedField {
-            field_order: Mersenne31::ORDER,
-            element_bytes: Mersenne31::BYTES,
-        })
-    );
 }
 
 /// Equal-degree scratch reuse: a warmed extraction matches the one-shot, and

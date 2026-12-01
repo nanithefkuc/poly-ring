@@ -12,9 +12,9 @@
 
 use alloc::vec::Vec;
 
-use fgf::FieldBuffer;
+use fgf::binary::BinaryField;
 use fgf::ops;
-use fgf::{Elem, FieldElem};
+use fgf::{Elem, FieldBuffer, FieldElem};
 
 use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
@@ -58,9 +58,40 @@ impl<F: FieldBuffer> Default for ChienScratch<F> {
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when the field is not a supported binary extension
-/// field or storage cannot be reserved.
-pub fn chien_roots<F: FieldBuffer + fgf::HasGenerator>(
+/// Returns [`RootError`] when storage cannot be reserved.
+///
+/// # Examples
+///
+/// A binary field with a selected generator admits the scan:
+///
+/// ```
+/// use fgf::binary::Rijndael16;
+/// use fgf::extension::Extension;
+/// use fgf::{Elem, FieldElem, FiniteField};
+/// use poly_ring::{Polynomial, chien_roots};
+///
+/// type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
+/// let polynomial = Polynomial::<Gf16>::from_coefficients(&[
+///     Elem::<Gf16>::ONE,
+///     Elem::<Gf16>::ONE,
+/// ])
+/// .unwrap();
+/// let roots = chien_roots(&polynomial).unwrap();
+/// assert!(roots.as_slice().is_some());
+/// ```
+///
+/// A prime field does not:
+///
+/// ```compile_fail
+/// use fgf::prime::Mersenne31;
+/// use poly_ring::{Polynomial, chien_roots};
+///
+/// // Chien search over Mersenne31 must not compile: the scan walks a binary
+/// // field and requires BinaryField on top of FieldBuffer + HasGenerator.
+/// let polynomial = Polynomial::<Mersenne31>::one().unwrap();
+/// let _ = chien_roots(&polynomial);
+/// ```
+pub fn chien_roots<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
 ) -> Result<BaseFieldRoots<Elem<F>>, RootError> {
     let mut scratch = ChienScratch::new();
@@ -85,19 +116,12 @@ pub fn chien_roots<F: FieldBuffer + fgf::HasGenerator>(
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when the field is not a supported binary extension
-/// field or storage cannot be reserved.
-pub fn chien_roots_into<F: FieldBuffer + fgf::HasGenerator>(
+/// Returns [`RootError`] when storage cannot be reserved.
+pub fn chien_roots_into<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
     roots: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     scratch: &mut ChienScratch<F>,
 ) -> Result<bool, RootError> {
-    if !F::ORDER.is_power_of_two() || F::BYTES == 0 {
-        return Err(RootError::UnsupportedField {
-            field_order: F::ORDER,
-            element_bytes: F::BYTES,
-        });
-    }
     roots.clear();
     let coefficient_count = polynomial.coefficient_count();
     if coefficient_count == 0 {

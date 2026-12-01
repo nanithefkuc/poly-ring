@@ -253,25 +253,6 @@ fn scratch_reuse_after_limit_error_recycles_frames() {
     }
 }
 
-/// Over a prime field the base-field factorizer is unsupported: lifting
-/// surfaces that error instead of inventing roots.
-#[test]
-fn prime_field_lift_reports_unsupported_base_factorization() {
-    use crate::fields::Mersenne31;
-
-    let coefficients = oracles::noise::<Mersenne31>(2, 0xE510);
-    let f = Polynomial::<Mersenne31>::from_coefficients(&coefficients).expect("f");
-    let one = Polynomial::<Mersenne31>::one().expect("one");
-    let rows = vec![f, one];
-    assert_eq!(
-        roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(10_000, 64)).map(|_| ()),
-        Err(RootError::UnsupportedField {
-            field_order: <Mersenne31 as fgf::Field>::ORDER,
-            element_bytes: Mersenne31::BYTES,
-        })
-    );
-}
-
 /// Candidates sharing a constant prefix sort by length: a constant root
 /// and a linear root with the same constant term exercise the
 /// count-then-compare tail of the candidate ordering.
