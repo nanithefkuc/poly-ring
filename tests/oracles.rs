@@ -1,17 +1,17 @@
 //! Naive reference implementations, written once and never optimized.
 //!
 //! These are the oracles the suite leans on: structurally unrelated to every
-//! dispatched path in the crate (scalar element loops over `fgf::field::Elem`
+//! dispatched path in the crate (scalar element loops over `fgf::FieldElem`
 //! only), deliberately slow, and shared by the per-surface test files.
 
 #![allow(dead_code)]
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::Polynomial;
 
 /// Fixed-seed LCG coefficients in `fgf`'s `noise` shape.
-pub fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+pub fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -25,25 +25,25 @@ pub fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
 }
 
 /// A noise polynomial with a nonzero constant coefficient (a unit).
-pub fn noise_unit<F: FieldKernels>(len: usize, seed: u64) -> Polynomial<F> {
+pub fn noise_unit<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
     let mut coefficients = noise::<F>(len, seed);
     if coefficients.is_empty() || coefficients[0].is_zero() {
-        coefficients[0] = F::Elem::ONE;
+        coefficients[0] = Elem::<F>::ONE;
     }
     Polynomial::from_coefficients(&coefficients).expect("noise polynomial")
 }
 
 /// A plain noise polynomial (possibly zero constant).
-pub fn noise_poly<F: FieldKernels>(len: usize, seed: u64) -> Polynomial<F> {
+pub fn noise_poly<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
     Polynomial::from_coefficients(&noise::<F>(len, seed)).expect("noise polynomial")
 }
 
 /// Naive per-coefficient convolution over scalar elements.
-pub fn naive_multiply<F: FieldKernels>(
+pub fn naive_multiply<F: FieldBuffer + fgf::HasGenerator>(
     left: &Polynomial<F>,
     right: &Polynomial<F>,
 ) -> Polynomial<F> {
-    let mut product = vec![F::Elem::ZERO; left.coefficient_count() + right.coefficient_count()];
+    let mut product = vec![Elem::<F>::ZERO; left.coefficient_count() + right.coefficient_count()];
     for (i, a) in left.coefficients().enumerate() {
         for (j, b) in right.coefficients().enumerate() {
             product[i + j] = product[i + j].add(a.mul(b));
@@ -53,8 +53,11 @@ pub fn naive_multiply<F: FieldKernels>(
 }
 
 /// Naive Horner evaluation.
-pub fn naive_evaluate<F: FieldKernels>(polynomial: &Polynomial<F>, point: F::Elem) -> F::Elem {
-    let mut value = F::Elem::ZERO;
+pub fn naive_evaluate<F: FieldBuffer + fgf::HasGenerator>(
+    polynomial: &Polynomial<F>,
+    point: Elem<F>,
+) -> Elem<F> {
+    let mut value = Elem::<F>::ZERO;
     for coefficient in polynomial.coefficients().rev() {
         value = value.mul(point).add(coefficient);
     }
@@ -63,12 +66,12 @@ pub fn naive_evaluate<F: FieldKernels>(polynomial: &Polynomial<F>, point: F::Ele
 
 /// Long division by hand over scalar coefficients: repeatedly cancel the
 /// leading term.
-pub fn naive_div_rem<F: FieldKernels>(
+pub fn naive_div_rem<F: FieldBuffer + fgf::HasGenerator>(
     dividend: &Polynomial<F>,
     divisor: &Polynomial<F>,
 ) -> (Polynomial<F>, Polynomial<F>) {
-    let mut quotient = vec![F::Elem::ZERO; dividend.coefficient_count()];
-    let mut remainder: Vec<F::Elem> = dividend.coefficients().collect();
+    let mut quotient = vec![Elem::<F>::ZERO; dividend.coefficient_count()];
+    let mut remainder: Vec<Elem<F>> = dividend.coefficients().collect();
     let divisor_degree = divisor.degree().expect("nonzero divisor");
     let divisor_leading = divisor.coefficient(divisor_degree);
     while remainder.len() > divisor_degree && remainder.iter().any(|c| !c.is_zero()) {
@@ -95,22 +98,22 @@ pub fn naive_div_rem<F: FieldKernels>(
 }
 
 /// Plain textbook extended Euclid over scalar coefficient vectors.
-pub fn naive_gcd_ext<F: FieldKernels>(
+pub fn naive_gcd_ext<F: FieldBuffer + fgf::HasGenerator>(
     a: &Polynomial<F>,
     b: &Polynomial<F>,
 ) -> (Polynomial<F>, Polynomial<F>, Polynomial<F>) {
-    let to_vec = |p: &Polynomial<F>| -> Vec<F::Elem> { p.coefficients().collect() };
-    let from_vec = |v: &[F::Elem]| -> Polynomial<F> {
+    let to_vec = |p: &Polynomial<F>| -> Vec<Elem<F>> { p.coefficients().collect() };
+    let from_vec = |v: &[Elem<F>]| -> Polynomial<F> {
         Polynomial::from_coefficients(v).expect("naive cofactor")
     };
     let mut r_old = to_vec(a);
     let mut r = to_vec(b);
-    let mut s_old = vec![F::Elem::ONE];
+    let mut s_old = vec![Elem::<F>::ONE];
     let mut s = vec![];
     let mut t_old = vec![];
-    let mut t = vec![F::Elem::ONE];
+    let mut t = vec![Elem::<F>::ONE];
 
-    let trim = |v: &mut Vec<F::Elem>| {
+    let trim = |v: &mut Vec<Elem<F>>| {
         while v.last().is_some_and(|coefficient| coefficient.is_zero()) {
             v.pop();
         }
@@ -118,7 +121,7 @@ pub fn naive_gcd_ext<F: FieldKernels>(
     while !r.is_empty() {
         // r_old = q * r + rem, computed by hand.
         let mut rem = r_old.clone();
-        let mut q = vec![F::Elem::ZERO; r_old.len().max(1)];
+        let mut q = vec![Elem::<F>::ZERO; r_old.len().max(1)];
         let r_degree = r.len() - 1;
         let r_leading = r[r_degree];
         while rem.len() > r_degree {
@@ -140,7 +143,7 @@ pub fn naive_gcd_ext<F: FieldKernels>(
         // s_next = s_old − q * s and t_next = t_old − q * t, all by hand.
         // The signs are explicit so the oracle is exact in every
         // characteristic; in characteristic two they collapse to XOR.
-        let mut qs = vec![F::Elem::ZERO; q.len() + s.len()];
+        let mut qs = vec![Elem::<F>::ZERO; q.len() + s.len()];
         for (i, q_coefficient) in q.iter().enumerate() {
             for (j, s_coefficient) in s.iter().enumerate() {
                 qs[i + j] = qs[i + j].add(q_coefficient.mul(*s_coefficient));
@@ -150,12 +153,12 @@ pub fn naive_gcd_ext<F: FieldKernels>(
         let mut s_next = s_old.clone();
         for (index, coefficient) in qs.iter().enumerate() {
             while s_next.len() <= index {
-                s_next.push(F::Elem::ZERO);
+                s_next.push(Elem::<F>::ZERO);
             }
             s_next[index] = s_next[index].sub(*coefficient);
         }
         trim(&mut s_next);
-        let mut qt = vec![F::Elem::ZERO; q.len() + t.len()];
+        let mut qt = vec![Elem::<F>::ZERO; q.len() + t.len()];
         for (i, q_coefficient) in q.iter().enumerate() {
             for (j, t_coefficient) in t.iter().enumerate() {
                 qt[i + j] = qt[i + j].add(q_coefficient.mul(*t_coefficient));
@@ -165,7 +168,7 @@ pub fn naive_gcd_ext<F: FieldKernels>(
         let mut t_next = t_old.clone();
         for (index, coefficient) in qt.iter().enumerate() {
             while t_next.len() <= index {
-                t_next.push(F::Elem::ZERO);
+                t_next.push(Elem::<F>::ZERO);
             }
             t_next[index] = t_next[index].sub(*coefficient);
         }
@@ -178,9 +181,9 @@ pub fn naive_gcd_ext<F: FieldKernels>(
     let leading = r_old.last().copied();
     let scale = match leading {
         Some(value) if !value.is_zero() => value.inv(),
-        _ => F::Elem::ONE,
+        _ => Elem::<F>::ONE,
     };
-    let scale_vec = |v: &mut Vec<F::Elem>| {
+    let scale_vec = |v: &mut Vec<Elem<F>>| {
         for coefficient in v.iter_mut() {
             *coefficient = coefficient.mul(scale);
         }
@@ -194,7 +197,9 @@ pub fn naive_gcd_ext<F: FieldKernels>(
 
 /// Full-domain Chien-style scan by plain Horner: every field element of a
 /// GF(2^8) field.
-pub fn naive_roots_small_field<F: FieldKernels>(polynomial: &Polynomial<F>) -> Vec<F::Elem> {
+pub fn naive_roots_small_field<F: FieldBuffer + fgf::HasGenerator>(
+    polynomial: &Polynomial<F>,
+) -> Vec<Elem<F>> {
     let mut roots = Vec::new();
     for key in 0..F::ORDER {
         let bytes = key.to_le_bytes();
@@ -210,12 +215,14 @@ pub fn naive_roots_small_field<F: FieldKernels>(polynomial: &Polynomial<F>) -> V
 ///
 /// Returns the minimal connection polynomial `C(x) = 1 + c_1 x + … + c_L x^L`
 /// (constant term one) and its degree `L`.
-pub fn reference_berlekamp_massey<F: FieldKernels>(sequence: &[F::Elem]) -> (Vec<F::Elem>, usize) {
-    let mut c = vec![F::Elem::ONE];
-    let mut b = vec![F::Elem::ONE];
+pub fn reference_berlekamp_massey<F: FieldBuffer + fgf::HasGenerator>(
+    sequence: &[Elem<F>],
+) -> (Vec<Elem<F>>, usize) {
+    let mut c = vec![Elem::<F>::ONE];
+    let mut b = vec![Elem::<F>::ONE];
     let mut l = 0_usize;
     let mut m = 1_usize;
-    let mut bb = F::Elem::ONE;
+    let mut bb = Elem::<F>::ONE;
     for n in 0..sequence.len() {
         let mut discrepancy = sequence[n];
         for i in 1..=l {
@@ -226,7 +233,7 @@ pub fn reference_berlekamp_massey<F: FieldKernels>(sequence: &[F::Elem]) -> (Vec
         } else if 2 * l <= n {
             let t = c.clone();
             while c.len() < b.len() + m {
-                c.push(F::Elem::ZERO);
+                c.push(Elem::<F>::ZERO);
             }
             for (index, coefficient) in b.iter().enumerate() {
                 c[index + m] = c[index + m].sub(discrepancy.mul(bb.inv()).mul(*coefficient));
@@ -237,7 +244,7 @@ pub fn reference_berlekamp_massey<F: FieldKernels>(sequence: &[F::Elem]) -> (Vec
             m = 1;
         } else {
             while c.len() < b.len() + m {
-                c.push(F::Elem::ZERO);
+                c.push(Elem::<F>::ZERO);
             }
             for (index, coefficient) in b.iter().enumerate() {
                 c[index + m] = c[index + m].sub(discrepancy.mul(bb.inv()).mul(*coefficient));
@@ -250,17 +257,17 @@ pub fn reference_berlekamp_massey<F: FieldKernels>(sequence: &[F::Elem]) -> (Vec
 }
 
 /// Linear schoolbook series inverse: solve one coefficient at a time.
-pub fn naive_series_inverse<F: FieldKernels>(
+pub fn naive_series_inverse<F: FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
     t: usize,
 ) -> Polynomial<F> {
     if t == 0 {
         return Polynomial::zero();
     }
-    let mut coefficients = vec![F::Elem::ZERO; t];
+    let mut coefficients = vec![Elem::<F>::ZERO; t];
     coefficients[0] = polynomial.coefficient(0).inv();
     for degree in 1..t {
-        let mut discrepancy = F::Elem::ZERO;
+        let mut discrepancy = Elem::<F>::ZERO;
         for j in 1..=degree {
             discrepancy = discrepancy.add(polynomial.coefficient(j).mul(coefficients[degree - j]));
         }

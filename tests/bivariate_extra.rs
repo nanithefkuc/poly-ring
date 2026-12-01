@@ -9,19 +9,21 @@
 //! oracle, or error variants with payloads — on branches the agreement
 //! suites never take.
 
-use fgf::field::{Elem, Field};
-use fgf::{Gf8B, Gf16, Mersenne31, gf8b, mersenne31};
+mod fields;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
+use fields::{Gf8B, Gf16, Mersenne31};
 use poly_ring::{BivariatePolynomial, ConfigError, Polynomial, PolynomialError};
 
 mod oracles;
 use oracles::{noise, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -120,7 +122,7 @@ fn row_vector_growth_reports_allocation_failure() {
 #[test]
 fn linear_substitution_matches_hand_expansion() {
     // Q(X,Y) = (1 + X) + (1 + X²)·Y + Y² over Gf8B, constant 2.
-    let one = <Gf8B as Field>::Elem::ONE;
+    let one = Elem::<Gf8B>::ONE;
     let rows = vec![
         Polynomial::<Gf8B>::from_coefficients(&[one, b(7)]).expect("row"),
         Polynomial::<Gf8B>::from_coefficients(&[one, b(0), b(3)]).expect("row"),
@@ -163,11 +165,11 @@ fn linear_substitution_matches_hand_expansion() {
     // Spot-check evaluation: Q(c + X·z) at X = x with z = 1 must equal the
     // composed-then-evaluated value at the same X.
     let x = b(9);
-    let z = <Gf8B as Field>::Elem::ONE;
+    let z = Elem::<Gf8B>::ONE;
     let candidate = Polynomial::<Gf8B>::from_coefficients(&[constant, z]).expect("Y = c + Xz");
     let direct = polynomial.compose_y(&candidate).expect("compose");
     let folded = {
-        let mut value = <Gf8B as Field>::Elem::ZERO;
+        let mut value = Elem::<Gf8B>::ZERO;
         for row in got.y_coefficients().iter().rev() {
             value = value.mul(z).add(row.evaluate(x));
         }
@@ -536,7 +538,7 @@ fn packed_row_mid_replacement_failure_normalizes() {
 /// `C(j,k) mod p` factors.
 #[test]
 fn prime_field_linear_substitution_matches_hand_expansion() {
-    let one = <Mersenne31 as Field>::Elem::ONE;
+    let one = Elem::<Mersenne31>::ONE;
     // Q(X,Y) = 1 + (1 + X)·Y + Y², constant 5.
     let rows = vec![
         Polynomial::<Mersenne31>::one().expect("row"),

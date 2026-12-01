@@ -5,18 +5,19 @@
 //! growth under a failing allocator, and the per-row truncated product that
 //! fails only after the prefix-power and staging tables fit.
 
-use fgf::field::Field;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+mod fields;
+use fgf::Elem;
+use fields::{Gf8B, Mersenne31};
 use poly_ring::{BivariatePolynomial, ConfigError, Polynomial, PolynomialError};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 fn row(coefficients: &[u8]) -> Polynomial<Gf8B> {
@@ -121,7 +122,7 @@ fn packed_row_assignment_round_trips_and_reports_reservation_failure() {
     // The unused GF(31) row keeps the odd-characteristic instantiation.
     assert!(truncated.is_zero());
     let _ = m31(1);
-    let _ = <Mersenne31 as Field>::BYTES;
+    let _ = <Mersenne31 as fgf::FieldBuffer>::BYTES;
 }
 
 /// Affine substitution of a constant prefix composes rows exactly, and the

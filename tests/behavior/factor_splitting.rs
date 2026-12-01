@@ -1,8 +1,8 @@
 //! Factor splitting behavior and error boundaries.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, gf8b};
+use crate::fields::{Gf8B, Gf16};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::{BaseFieldRoots, Polynomial, base_field_roots, binary_field_roots_into};
 
 use crate::oracles;
@@ -12,13 +12,16 @@ use oracles::noise;
 /// repeatedly, including pool recycling across factors.
 #[test]
 fn many_planted_roots_split_repeatedly() {
-    fn with_roots<F: FieldKernels>(seed: u64, root_count: usize) -> (Polynomial<F>, Vec<F::Elem>) {
+    fn with_roots<F: FieldBuffer + fgf::HasGenerator>(
+        seed: u64,
+        root_count: usize,
+    ) -> (Polynomial<F>, Vec<Elem<F>>) {
         let mut polynomial = Polynomial::one().expect("one");
         let mut roots = Vec::new();
         for index in 0..root_count {
             let mut root = noise::<F>(1, seed + 100 * index as u64 + 1)[0];
             while roots.contains(&root) || root.is_zero() {
-                root = root.mul(F::GENERATOR).add(F::Elem::ONE);
+                root = root.mul(Elem::<F>::GENERATOR).add(Elem::<F>::ONE);
             }
             roots.push(root);
             polynomial = polynomial.multiply_x_plus(root).expect("linear factor");
@@ -60,11 +63,10 @@ fn many_planted_roots_split_repeatedly() {
 fn repeated_roots_collapse_to_the_distinct_set() {
     let mut root = noise::<Gf8B>(1, 0xF203)[0];
     if root.is_zero() {
-        root = <Gf8B as Field>::GENERATOR;
+        root = Elem::<Gf8B>::GENERATOR;
     }
     // (X + r)^6: one distinct root with multiplicity six.
-    let linear =
-        Polynomial::<Gf8B>::from_coefficients(&[root, <Gf8B as Field>::Elem::ONE]).expect("linear");
+    let linear = Polynomial::<Gf8B>::from_coefficients(&[root, Elem::<Gf8B>::ONE]).expect("linear");
     let mut polynomial = Polynomial::<Gf8B>::one().expect("one");
     for _ in 0..6 {
         polynomial = polynomial.multiply(&linear).expect("power");
@@ -83,7 +85,7 @@ fn rootless_polynomial_returns_empty() {
     // elsewhere in Gf256; use a constant instead for a guaranteed empty set
     // plus a high-degree construction whose base factor vanishes.
     let constant =
-        Polynomial::<Gf8B>::from_coefficients(&[gf8b::Elem::from_raw(5)]).expect("constant");
+        Polynomial::<Gf8B>::from_coefficients(&[Elem::<Gf8B>::from_raw(5)]).expect("constant");
     assert_eq!(
         base_field_roots(&constant).expect("roots"),
         BaseFieldRoots::Finite(Vec::new())
@@ -91,9 +93,9 @@ fn rootless_polynomial_returns_empty() {
     // An irreducible quadratic over Gf8B: X^2 + GENERATOR·X + 1. Its base
     // factor is empty iff it has no Gf256 root; verify against Chien.
     let irreducible = Polynomial::<Gf8B>::from_coefficients(&[
-        gf8b::Elem::from_raw(1),
-        <Gf8B as Field>::GENERATOR,
-        gf8b::Elem::from_raw(1),
+        Elem::<Gf8B>::from_raw(1),
+        Elem::<Gf8B>::GENERATOR,
+        Elem::<Gf8B>::from_raw(1),
     ])
     .expect("quadratic");
     let split = base_field_roots(&irreducible).expect("split");
@@ -110,9 +112,7 @@ fn mid_size_gf16_splits_match_chien() {
     for index in 0..12 {
         let mut root = noise::<Gf16>(1, 0xF205 + index as u64)[0];
         while planted.contains(&root) {
-            root = root
-                .mul(<Gf16 as Field>::GENERATOR)
-                .add(<Gf16 as Field>::Elem::ONE);
+            root = root.mul(Elem::<Gf16>::GENERATOR).add(Elem::<Gf16>::ONE);
         }
         planted.push(root);
         polynomial = polynomial.multiply_x_plus(root).expect("factor");

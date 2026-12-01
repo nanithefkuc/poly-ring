@@ -7,12 +7,13 @@
 //! equal to one, `X^2 + d` with `d` an odd power of the generator, and
 //! `X^3 + c` with `-c` outside the cube subgroup.
 
+mod fields;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8D, Gf16, Goldilocks, QuadMersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, Field, FieldElem};
+use fields::{FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8D, Gf16, Goldilocks, QuadMersenne31};
 use poly_ring::{
     ConfigError, DistinctDegreeFactor, FactorizationError, ModulusPlan, ModulusScratch, Polynomial,
     PolynomialError, SquareFreeFactor, series_divide, truncated_eea,
@@ -81,21 +82,24 @@ fn reject_matching<R>(size: usize, skip: usize, operation: impl FnOnce() -> R) -
 
 /// The generator raised to `exponent`, the only element constructor every
 /// field here shares.
-fn element<F: Field>(exponent: u64) -> F::Elem {
-    F::GENERATOR.pow(exponent)
+fn element<F: Field + fgf::HasGenerator>(exponent: u64) -> Elem<F> {
+    Elem::<F>::GENERATOR.pow(u128::from(exponent))
 }
 
-fn poly<F: FieldKernels>(coefficients: &[F::Elem]) -> Polynomial<F> {
+fn poly<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Polynomial<F> {
     Polynomial::from_coefficients(coefficients).expect("coefficients build a polynomial")
 }
 
 /// The monic linear factor `X - root`.
-fn linear<F: FieldKernels>(root: F::Elem) -> Polynomial<F> {
-    poly(&[root.neg(), F::Elem::ONE])
+fn linear<F: FieldBuffer + fgf::HasGenerator>(root: Elem<F>) -> Polynomial<F> {
+    poly(&[root.neg(), Elem::<F>::ONE])
 }
 
 /// `factor^exponent` by repeated multiplication.
-fn power<F: FieldKernels>(factor: &Polynomial<F>, exponent: usize) -> Polynomial<F> {
+fn power<F: FieldBuffer + fgf::HasGenerator>(
+    factor: &Polynomial<F>,
+    exponent: usize,
+) -> Polynomial<F> {
     let mut result = Polynomial::one().expect("one");
     for _ in 0..exponent {
         result = result.multiply(factor).expect("power product");
@@ -103,7 +107,7 @@ fn power<F: FieldKernels>(factor: &Polynomial<F>, exponent: usize) -> Polynomial
     result
 }
 
-fn monic_product<F: FieldKernels>(factors: &[Polynomial<F>]) -> Polynomial<F> {
+fn monic_product<F: FieldBuffer + fgf::HasGenerator>(factors: &[Polynomial<F>]) -> Polynomial<F> {
     let mut product = Polynomial::one().expect("one");
     for factor in factors {
         product = product.multiply(factor).expect("product");
@@ -112,15 +116,15 @@ fn monic_product<F: FieldKernels>(factors: &[Polynomial<F>]) -> Polynomial<F> {
 }
 
 /// The monic monomial `X^degree`.
-fn monomial<F: FieldKernels>(degree: usize) -> Polynomial<F> {
-    let mut coefficients = vec![F::Elem::ZERO; degree];
-    coefficients.push(F::Elem::ONE);
+fn monomial<F: FieldBuffer + fgf::HasGenerator>(degree: usize) -> Polynomial<F> {
+    let mut coefficients = vec![Elem::<F>::ZERO; degree];
+    coefficients.push(Elem::<F>::ONE);
     poly(&coefficients)
 }
 
 /// Whether the absolute trace of a binary-field element is one, evaluated as
 /// the sum of its conjugates.
-fn has_absolute_trace_one<F: Field>(value: F::Elem) -> bool {
+fn has_absolute_trace_one<F: Field>(value: Elem<F>) -> bool {
     let extension = u64::from(F::ORDER.trailing_zeros());
     let mut trace = value;
     let mut conjugate = value;
@@ -138,10 +142,10 @@ fn has_absolute_trace_one<F: Field>(value: F::Elem) -> bool {
 /// quadratic factors precisely through that difference. In odd
 /// characteristic `X^2 + d` is irreducible exactly when `d` is a quadratic
 /// nonresidue, and every odd power of a generator is one.
-fn irreducible_quadratics<F: FieldKernels>(count: usize) -> Vec<Polynomial<F>> {
+fn irreducible_quadratics<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Polynomial<F>> {
     let mut found = Vec::new();
-    if F::CHARACTERISTIC == 2 {
-        let one_trace = has_absolute_trace_one::<F>(F::Elem::ONE);
+    if fields::characteristic::<F>() == 2 {
+        let one_trace = has_absolute_trace_one::<F>(Elem::<F>::ONE);
         // Generator powers with absolute trace one, one needed per factor.
         let mut trace_one_constants = Vec::new();
         let mut exponent = 0_u64;
@@ -157,7 +161,7 @@ fn irreducible_quadratics<F: FieldKernels>(count: usize) -> Vec<Polynomial<F>> {
         // generator power whose absolute trace differs from 1's, so the
         // trace separator splits the leading pair; any further factors
         // (used only where no splitting follows) need only distinct b.
-        let mut linear_coefficients = vec![F::Elem::ONE];
+        let mut linear_coefficients = vec![Elem::<F>::ONE];
         let mut exponent = 1_u64;
         while linear_coefficients.len() < count {
             let candidate = element::<F>(exponent);
@@ -178,7 +182,7 @@ fn irreducible_quadratics<F: FieldKernels>(count: usize) -> Vec<Polynomial<F>> {
             let constant = linear_coefficient
                 .mul(*linear_coefficient)
                 .mul(trace_one_constants[index]);
-            found.push(poly::<F>(&[constant, *linear_coefficient, F::Elem::ONE]));
+            found.push(poly::<F>(&[constant, *linear_coefficient, Elem::<F>::ONE]));
         }
     } else {
         for exponent in [1_u64, 3, 5, 7] {
@@ -187,8 +191,8 @@ fn irreducible_quadratics<F: FieldKernels>(count: usize) -> Vec<Polynomial<F>> {
             }
             found.push(poly::<F>(&[
                 element::<F>(exponent),
-                F::Elem::ZERO,
-                F::Elem::ONE,
+                Elem::<F>::ZERO,
+                Elem::<F>::ONE,
             ]));
         }
     }
@@ -202,7 +206,7 @@ fn irreducible_quadratics<F: FieldKernels>(count: usize) -> Vec<Polynomial<F>> {
 /// with different absolute traces: the trace separator of two cubics
 /// evaluates to the trace of `c` plus the candidate's constant term, so
 /// equal traces would never separate.
-fn irreducible_cubics<F: FieldKernels>() -> Vec<Polynomial<F>> {
+fn irreducible_cubics<F: FieldBuffer + fgf::HasGenerator>() -> Vec<Polynomial<F>> {
     if (F::ORDER - 1) % 3 != 0 {
         return Vec::new();
     }
@@ -212,10 +216,10 @@ fn irreducible_cubics<F: FieldKernels>() -> Vec<Polynomial<F>> {
     while constants.len() < 2 {
         let constant = element::<F>(exponent);
         exponent += 1;
-        if constant.neg().pow(cube_exponent).is_one() {
+        if constant.neg().pow(u128::from(cube_exponent)).is_one() {
             continue;
         }
-        if F::CHARACTERISTIC == 2
+        if fields::characteristic::<F>() == 2
             && constants.len() == 1
             && has_absolute_trace_one::<F>(constant) == has_absolute_trace_one::<F>(constants[0])
         {
@@ -225,11 +229,11 @@ fn irreducible_cubics<F: FieldKernels>() -> Vec<Polynomial<F>> {
     }
     constants
         .iter()
-        .map(|constant| poly::<F>(&[*constant, F::Elem::ZERO, F::Elem::ZERO, F::Elem::ONE]))
+        .map(|constant| poly::<F>(&[*constant, Elem::<F>::ZERO, Elem::<F>::ZERO, Elem::<F>::ONE]))
         .collect()
 }
 
-fn square_free_multiplicities_recover_for<F: FieldKernels + PartialEq>() {
+fn square_free_multiplicities_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let first = linear::<F>(element::<F>(0));
     let second = linear::<F>(element::<F>(5));
     let input = power(&first, 2)
@@ -276,7 +280,7 @@ fn square_free_multiplicities_recover_for<F: FieldKernels + PartialEq>() {
 
 /// Frobenius squares and fourth powers have zero derivative, so the
 /// decomposition extracts p-th roots before splitting multiplicities.
-fn frobenius_powers_decompose_for<F: FieldKernels + PartialEq>() {
+fn frobenius_powers_decompose_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let square_free = linear::<F>(element::<F>(0))
         .multiply(&linear::<F>(element::<F>(5)))
         .expect("square-free base");
@@ -304,7 +308,7 @@ fn frobenius_powers_decompose_for<F: FieldKernels + PartialEq>() {
     assert_eq!(reconstructed, deep.monic());
 }
 
-fn distinct_degree_groups_recover_for<F: FieldKernels + PartialEq>() {
+fn distinct_degree_groups_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(3);
     let cubics = irreducible_cubics::<F>();
     let linears = [
@@ -389,7 +393,7 @@ fn distinct_degree_groups_recover_for<F: FieldKernels + PartialEq>() {
     );
 }
 
-fn equal_degree_splits_recover_for<F: FieldKernels + PartialEq>() {
+fn equal_degree_splits_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(3);
     let cubics = irreducible_cubics::<F>();
 
@@ -407,7 +411,7 @@ fn equal_degree_splits_recover_for<F: FieldKernels + PartialEq>() {
     // candidate digits, so enumeration is immediate; characteristic two
     // partitions by trace instead, and a two-value trace cannot separate
     // every subset of three.
-    if F::CHARACTERISTIC != 2 {
+    if fields::characteristic::<F>() != 2 {
         let triple = monic_product(&quadratics);
         let split = triple
             .equal_degree_factorization(2)
@@ -468,7 +472,7 @@ fn equal_degree_splits_recover_for<F: FieldKernels + PartialEq>() {
     );
 }
 
-fn complete_factorization_recovers_for<F: FieldKernels + PartialEq>() {
+fn complete_factorization_recovers_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let cubics = irreducible_cubics::<F>();
     let first = linear::<F>(element::<F>(0));
@@ -539,7 +543,7 @@ fn complete_factorization_recovers_for<F: FieldKernels + PartialEq>() {
     );
 }
 
-fn quotient_ring_routes_hold_for<F: FieldKernels + PartialEq>() {
+fn quotient_ring_routes_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let modulus = quadratics[0].clone();
     let plan = ModulusPlan::new(&modulus).expect("plan");
@@ -553,8 +557,8 @@ fn quotient_ring_routes_hold_for<F: FieldKernels + PartialEq>() {
         Err(PolynomialError::ConstantModulus)
     );
 
-    let value = poly::<F>(&[element::<F>(1), element::<F>(2), F::Elem::ONE]);
-    let other = poly::<F>(&[element::<F>(3), F::Elem::ONE]);
+    let value = poly::<F>(&[element::<F>(1), element::<F>(2), Elem::<F>::ONE]);
+    let other = poly::<F>(&[element::<F>(3), Elem::<F>::ONE]);
     let mut scratch = plan.scratch();
     // Destinations are write-only, so a dirty output must not survive.
     let mut output = poly::<F>(&[element::<F>(9), element::<F>(9)]);
@@ -615,7 +619,7 @@ fn quotient_ring_routes_hold_for<F: FieldKernels + PartialEq>() {
     )
     .expect("constant composition");
     assert_eq!(output, poly::<F>(&[element::<F>(7)]));
-    let sparse = poly::<F>(&[element::<F>(5), F::Elem::ZERO, F::Elem::ONE]);
+    let sparse = poly::<F>(&[element::<F>(5), Elem::<F>::ZERO, Elem::<F>::ONE]);
     plan.compose_into(&sparse, &other, &mut scratch, &mut output)
         .expect("sparse composition");
     let expected_composition = sparse
@@ -630,7 +634,7 @@ fn quotient_ring_routes_hold_for<F: FieldKernels + PartialEq>() {
     );
 
     // X is a unit modulo the irreducible quadratic.
-    let unit = poly::<F>(&[F::Elem::ZERO, F::Elem::ONE]);
+    let unit = poly::<F>(&[Elem::<F>::ZERO, Elem::<F>::ONE]);
     plan.inverse_into(&unit, &mut scratch, &mut output)
         .expect("inverse into");
     assert_eq!(output, plan.inverse(&unit).expect("allocating inverse"));
@@ -664,7 +668,7 @@ fn quotient_ring_routes_hold_for<F: FieldKernels + PartialEq>() {
     );
 }
 
-fn euclidean_identities_hold_for<F: FieldKernels + PartialEq>() {
+fn euclidean_identities_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let left = linear::<F>(element::<F>(0))
         .multiply(&linear::<F>(element::<F>(5)))
@@ -742,12 +746,12 @@ fn euclidean_identities_hold_for<F: FieldKernels + PartialEq>() {
     // same identity; a bound above every degree stops immediately.
     let dividend = monomial::<F>(8);
     let series = poly::<F>(&[
-        F::Elem::ONE,
+        Elem::<F>::ONE,
         element::<F>(1),
-        F::Elem::ZERO,
+        Elem::<F>::ZERO,
         element::<F>(4),
         element::<F>(2),
-        F::Elem::ONE,
+        Elem::<F>::ONE,
         element::<F>(3),
         element::<F>(7),
     ]);
@@ -777,13 +781,13 @@ fn euclidean_identities_hold_for<F: FieldKernels + PartialEq>() {
     assert!(immediate.b_cofactor.is_one());
 }
 
-fn truncated_series_routes_hold_for<F: FieldKernels + PartialEq>() {
+fn truncated_series_routes_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     let series = poly::<F>(&[
-        F::Elem::ONE,
+        Elem::<F>::ONE,
         element::<F>(1),
-        F::Elem::ZERO,
+        Elem::<F>::ZERO,
         element::<F>(4),
-        F::Elem::ONE,
+        Elem::<F>::ONE,
         element::<F>(2),
     ]);
     for truncation in [1, 3, 6, 9] {
@@ -812,7 +816,7 @@ fn truncated_series_routes_hold_for<F: FieldKernels + PartialEq>() {
         Polynomial::<F>::zero()
     );
 
-    let zero_constant = poly::<F>(&[F::Elem::ZERO, F::Elem::ONE, element::<F>(3)]);
+    let zero_constant = poly::<F>(&[Elem::<F>::ZERO, Elem::<F>::ONE, element::<F>(3)]);
     assert!(matches!(
         zero_constant.inverse_mod_x_power(4),
         Err(PolynomialError::ZeroConstantTerm { .. })
@@ -826,9 +830,9 @@ fn truncated_series_routes_hold_for<F: FieldKernels + PartialEq>() {
     // matches the numerator coefficient by coefficient.
     let numerator = poly::<F>(&[
         element::<F>(2),
-        F::Elem::ONE,
+        Elem::<F>::ONE,
         element::<F>(5),
-        F::Elem::ZERO,
+        Elem::<F>::ZERO,
         element::<F>(1),
     ]);
     let quotient = series_divide(&numerator, &series, 5).expect("series quotient");
@@ -847,17 +851,17 @@ fn truncated_series_routes_hold_for<F: FieldKernels + PartialEq>() {
     // Truncation drops shifted terms and skips zero coefficients of the
     // shorter operand.
     let dense = poly::<F>(&[
-        F::Elem::ONE,
+        Elem::<F>::ONE,
         element::<F>(1),
         element::<F>(2),
         element::<F>(3),
     ]);
-    let sparse = poly::<F>(&[F::Elem::ONE, F::Elem::ZERO, element::<F>(4)]);
+    let sparse = poly::<F>(&[Elem::<F>::ONE, Elem::<F>::ZERO, element::<F>(4)]);
     let product = dense
         .multiply_truncated(&sparse, 2)
         .expect("truncated product");
     assert_eq!(product.coefficient_count(), 2);
-    assert_eq!(product.coefficient(0), F::Elem::ONE);
+    assert_eq!(product.coefficient(0), Elem::<F>::ONE);
     assert_eq!(product.coefficient(1), element::<F>(1));
 
     let reversed = series.reverse();
@@ -869,7 +873,7 @@ fn truncated_series_routes_hold_for<F: FieldKernels + PartialEq>() {
 
 /// Every factorization stage over one field of characteristic two,
 /// including the Frobenius root extractions only binary fields admit.
-fn binary_factorization_stages_for<F: FieldKernels + PartialEq>() {
+fn binary_factorization_stages_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
     square_free_multiplicities_recover_for::<F>();
     frobenius_powers_decompose_for::<F>();
     distinct_degree_groups_recover_for::<F>();
@@ -952,12 +956,12 @@ fn quad_mersenne_routes_report_refused_allocations() {
         .expect("right input");
     let dividend = monomial::<QuadMersenne31>(8);
     let series = poly::<QuadMersenne31>(&[
-        <QuadMersenne31 as Field>::Elem::ONE,
+        Elem::<QuadMersenne31>::ONE,
         element::<QuadMersenne31>(1),
-        <QuadMersenne31 as Field>::Elem::ZERO,
+        Elem::<QuadMersenne31>::ZERO,
         element::<QuadMersenne31>(4),
         element::<QuadMersenne31>(2),
-        <QuadMersenne31 as Field>::Elem::ONE,
+        Elem::<QuadMersenne31>::ONE,
         element::<QuadMersenne31>(3),
         element::<QuadMersenne31>(7),
     ]);
@@ -965,20 +969,15 @@ fn quad_mersenne_routes_report_refused_allocations() {
     let value = poly::<QuadMersenne31>(&[
         element::<QuadMersenne31>(1),
         element::<QuadMersenne31>(2),
-        <QuadMersenne31 as Field>::Elem::ONE,
+        Elem::<QuadMersenne31>::ONE,
     ]);
-    let other = poly::<QuadMersenne31>(&[
-        element::<QuadMersenne31>(3),
-        <QuadMersenne31 as Field>::Elem::ONE,
-    ]);
-    let unit = poly::<QuadMersenne31>(&[
-        <QuadMersenne31 as Field>::Elem::ZERO,
-        <QuadMersenne31 as Field>::Elem::ONE,
-    ]);
+    let other =
+        poly::<QuadMersenne31>(&[element::<QuadMersenne31>(3), Elem::<QuadMersenne31>::ONE]);
+    let unit = poly::<QuadMersenne31>(&[Elem::<QuadMersenne31>::ZERO, Elem::<QuadMersenne31>::ONE]);
     let sparse = poly::<QuadMersenne31>(&[
         element::<QuadMersenne31>(5),
-        <QuadMersenne31 as Field>::Elem::ZERO,
-        <QuadMersenne31 as Field>::Elem::ONE,
+        Elem::<QuadMersenne31>::ZERO,
+        Elem::<QuadMersenne31>::ONE,
     ]);
     let mixed = linear::<QuadMersenne31>(element::<QuadMersenne31>(0))
         .multiply(&quadratics[0])
@@ -1330,28 +1329,20 @@ fn gf8d_routes_report_refused_allocations() {
         .expect("right input");
     let dividend = monomial::<Gf8D>(8);
     let series = poly::<Gf8D>(&[
-        <Gf8D as Field>::Elem::ONE,
+        Elem::<Gf8D>::ONE,
         element::<Gf8D>(1),
-        <Gf8D as Field>::Elem::ZERO,
+        Elem::<Gf8D>::ZERO,
         element::<Gf8D>(4),
         element::<Gf8D>(2),
-        <Gf8D as Field>::Elem::ONE,
+        Elem::<Gf8D>::ONE,
         element::<Gf8D>(3),
         element::<Gf8D>(7),
     ]);
     let plan = ModulusPlan::new(&quadratics[0]).expect("plan");
-    let value = poly::<Gf8D>(&[
-        element::<Gf8D>(1),
-        element::<Gf8D>(2),
-        <Gf8D as Field>::Elem::ONE,
-    ]);
-    let other = poly::<Gf8D>(&[element::<Gf8D>(3), <Gf8D as Field>::Elem::ONE]);
-    let unit = poly::<Gf8D>(&[<Gf8D as Field>::Elem::ZERO, <Gf8D as Field>::Elem::ONE]);
-    let sparse = poly::<Gf8D>(&[
-        element::<Gf8D>(5),
-        <Gf8D as Field>::Elem::ZERO,
-        <Gf8D as Field>::Elem::ONE,
-    ]);
+    let value = poly::<Gf8D>(&[element::<Gf8D>(1), element::<Gf8D>(2), Elem::<Gf8D>::ONE]);
+    let other = poly::<Gf8D>(&[element::<Gf8D>(3), Elem::<Gf8D>::ONE]);
+    let unit = poly::<Gf8D>(&[Elem::<Gf8D>::ZERO, Elem::<Gf8D>::ONE]);
+    let sparse = poly::<Gf8D>(&[element::<Gf8D>(5), Elem::<Gf8D>::ZERO, Elem::<Gf8D>::ONE]);
     let mixed = linear::<Gf8D>(element::<Gf8D>(0))
         .multiply(&quadratics[0])
         .expect("mixed product");

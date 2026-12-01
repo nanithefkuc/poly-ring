@@ -1,25 +1,30 @@
 //! Hermite substitution behavior and error boundaries.
 
 #[cfg(feature = "fft")]
-use fgf::Gf16;
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
-use poly_ring::{BivariatePolynomial, HermitePlan, Polynomial};
+use crate::fields::Gf16;
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
+#[cfg(feature = "fft")]
+use fgf::FieldBuffer;
+#[cfg(feature = "fft")]
+use poly_ring::BivariatePolynomial;
+use poly_ring::{HermitePlan, Polynomial};
 
+#[cfg(feature = "fft")]
 use crate::oracles;
 #[cfg(feature = "fft")]
 use oracles::{noise, noise_poly};
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn rows<F: FieldKernels>(rows: &[&[F::Elem]]) -> BivariatePolynomial<F> {
+#[cfg(feature = "fft")]
+fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -50,7 +55,7 @@ fn three_entry_hermite_blends_every_weight() {
                     value = value.add(
                         coefficient
                             .mul(poly_ring::binomial::<Mersenne31>(degree, order))
-                            .mul(point.pow((degree - order) as u64)),
+                            .mul(point.pow((degree - order) as u128)),
                     );
                 }
             }
@@ -95,11 +100,11 @@ fn binary_hermite_above_the_characteristic_blends() {
     let plan = HermitePlan::<Gf8B>::new(&points, &weights).expect("plan");
     // Independent jets: Horner-jet oracle, no binomials.
     fn horner_jet(
-        coefficients: &[gf8b::Elem],
-        point: gf8b::Elem,
+        coefficients: &[Elem<Gf8B>],
+        point: Elem<Gf8B>,
         multiplicity: usize,
-    ) -> Vec<gf8b::Elem> {
-        let mut jet = vec![<Gf8B as Field>::Elem::ZERO; multiplicity];
+    ) -> Vec<Elem<Gf8B>> {
+        let mut jet = vec![Elem::<Gf8B>::ZERO; multiplicity];
         for &coefficient in coefficients.iter().rev() {
             for order in (1..multiplicity).rev() {
                 jet[order] = point.mul(jet[order]).add(jet[order - 1]);
@@ -108,7 +113,7 @@ fn binary_hermite_above_the_characteristic_blends() {
         }
         jet
     }
-    let coefficients: Vec<gf8b::Elem> = expected.coefficients().collect();
+    let coefficients: Vec<Elem<Gf8B>> = expected.coefficients().collect();
     let mut jets = Vec::new();
     for (point, &weight) in points.iter().zip(&weights) {
         jets.extend(horner_jet(&coefficients, *point, weight));
@@ -126,7 +131,7 @@ fn fast_affine_substitution_agrees_on_large_inputs() {
 
     fn check<F>()
     where
-        F: FieldKernels + butterfly_fft::kernel::ButterflyKernels,
+        F: FieldBuffer + fgf::HasGenerator + fgf::binary::BinaryField,
     {
         let prefix = Polynomial::<F>::from_coefficients(&noise::<F>(9, 0xE401)).expect("prefix");
         let q = BivariatePolynomial::from_y_coefficients(
@@ -172,7 +177,7 @@ fn fast_affine_substitution_degenerate_inputs_are_zero() {
             .expect("zero")
             .is_zero()
     );
-    let q = rows::<Gf16>(&[&[<Gf16 as Field>::Elem::ONE]]);
+    let q = rows::<Gf16>(&[&[Elem::<Gf16>::ONE]]);
     assert!(
         q.substitute_y_affine_truncated_fast(&prefix, 1, 0, &mut scratch)
             .expect("zero precision")

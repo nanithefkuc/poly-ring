@@ -17,16 +17,19 @@
 //!
 //! Run with `cargo bench --bench prepared --features internals`.
 
+#[path = "../tests/fields/mod.rs"]
+mod fields;
+
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf8D, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::FieldBuffer;
+use fields::{Gf8B, Gf8D, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::PolynomialField;
 
 #[cfg(feature = "internals")]
 use poly_ring::internals::{ProductRoute, karatsuba_multiply, multiply_rows_route_into};
 use poly_ring::{ConvolutionScratch, Polynomial, multiply_rows_into};
 
-fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<u8> {
+fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<u8> {
     let mut state = seed;
     let mut buffer = vec![0_u8; len * F::BYTES];
     for degree in 0..len {
@@ -41,7 +44,7 @@ fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<u8> {
     buffer
 }
 
-fn lanes<F: FieldKernels>(count: usize, batch: usize, seed: u64) -> Vec<u8> {
+fn lanes<F: FieldBuffer + fgf::HasGenerator>(count: usize, batch: usize, seed: u64) -> Vec<u8> {
     let mut buffer = vec![0_u8; count * batch * F::BYTES];
     for lane in 0..batch {
         let coefficients = noise::<F>(count, seed.wrapping_add(lane as u64));
@@ -54,7 +57,11 @@ fn lanes<F: FieldKernels>(count: usize, batch: usize, seed: u64) -> Vec<u8> {
     buffer
 }
 
-fn panel<F: PolynomialField>(criterion: &mut Criterion, name: &str, transform_cap: usize) {
+fn panel<F: PolynomialField + fgf::HasGenerator>(
+    criterion: &mut Criterion,
+    name: &str,
+    transform_cap: usize,
+) {
     let mut group = criterion.benchmark_group(format!("prepared/{name}"));
 
     for size in [64_usize, 256, 1024, 4096, 16384, 65536] {
@@ -186,7 +193,7 @@ fn prepared(c: &mut Criterion) {
 /// (`internals`) over equal and asymmetric products. Inputs and scratch stay
 /// outside the timed region, and every route is checked before timing. Not a
 /// public record panel — internal A/B evidence for the route selectors.
-fn prepared_tuning<F: PolynomialField>(criterion: &mut Criterion, name: &str) {
+fn prepared_tuning<F: PolynomialField + fgf::HasGenerator>(criterion: &mut Criterion, name: &str) {
     let mut group = criterion.benchmark_group(format!("prepared_tuning/{name}"));
 
     let equal: Vec<(usize, usize)> = [64_usize, 96, 128, 160, 192, 256, 384, 512, 768, 1024]
@@ -347,7 +354,7 @@ fn prepared_tuning_mersenne31(criterion: &mut Criterion) {
 /// pays the one-shot plan build per call, which is exactly the cost the
 /// selector must beat. Not a public record panel — internal A/B evidence
 /// for the one-shot selectors.
-fn oneshot_tuning<F: PolynomialField>(
+fn oneshot_tuning<F: PolynomialField + fgf::HasGenerator>(
     criterion: &mut Criterion,
     name: &str,
     sizes: &[usize],

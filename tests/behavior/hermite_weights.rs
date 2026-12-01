@@ -1,36 +1,36 @@
 //! Hermite weights behavior and error boundaries.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::{HermitePlan, Polynomial};
 
 use crate::oracles;
 use oracles::noise;
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn taylor_jets<F: FieldKernels>(
+fn taylor_jets<F: FieldBuffer + fgf::HasGenerator>(
     expected: &Polynomial<F>,
-    points: &[F::Elem],
+    points: &[Elem<F>],
     weights: &[usize],
-) -> Vec<F::Elem> {
+) -> Vec<Elem<F>> {
     let mut jets = Vec::new();
     for (point, &weight) in points.iter().zip(weights) {
         for order in 0..weight {
-            let mut value = F::Elem::ZERO;
+            let mut value = Elem::<F>::ZERO;
             for (degree, coefficient) in expected.coefficients().enumerate() {
                 if degree >= order {
                     value = value.add(
                         coefficient
                             .mul(poly_ring::binomial::<F>(degree, order))
-                            .mul(point.pow((degree - order) as u64)),
+                            .mul(point.pow((degree - order) as u128)),
                     );
                 }
             }
@@ -40,7 +40,11 @@ fn taylor_jets<F: FieldKernels>(
     jets
 }
 
-fn check_round_trip<F: poly_ring::PolynomialField>(seed: u64, npoints: usize, max_weight: usize) {
+fn check_round_trip<F: poly_ring::PolynomialField + fgf::HasGenerator>(
+    seed: u64,
+    npoints: usize,
+    max_weight: usize,
+) {
     // The interpolant has degree below the total weight, so keep the noise
     // polynomial shorter than the weight sum.
     let weights: Vec<usize> = (0..npoints)
@@ -51,9 +55,9 @@ fn check_round_trip<F: poly_ring::PolynomialField>(seed: u64, npoints: usize, ma
     let expected = Polynomial::<F>::from_coefficients(&noise::<F>(degree_total, seed)).expect("f");
     // Distinct deterministic points from the generator powers.
     let mut points = Vec::new();
-    let mut candidate = F::Elem::ONE;
+    let mut candidate = Elem::<F>::ONE;
     while points.len() < npoints {
-        candidate = candidate.mul(F::GENERATOR);
+        candidate = candidate.mul(Elem::<F>::GENERATOR);
         if !points.contains(&candidate) {
             points.push(candidate);
         }
@@ -81,19 +85,19 @@ fn single_entry_interpolation_blends_one_weight() {
 #[test]
 fn mixed_weights_with_interior_zero_reconstruct() {
     // f = 1 + 2X + X^3 + 4X^5 over Gf16.
-    let one = <Gf16 as Field>::Elem::ONE;
+    let one = Elem::<Gf16>::ONE;
     let two = one.add(one);
     let four = two.add(two);
     let expected = Polynomial::<Gf16>::from_coefficients(&[
         one,
         two,
-        <Gf16 as Field>::Elem::ZERO,
+        Elem::<Gf16>::ZERO,
         one,
-        <Gf16 as Field>::Elem::ZERO,
+        Elem::<Gf16>::ZERO,
         four,
     ])
     .expect("f");
-    let g = <Gf16 as Field>::GENERATOR;
+    let g = Elem::<Gf16>::GENERATOR;
     let points = [g, g.pow(3), g.pow(5), g.pow(7), g.pow(9)];
     let weights = [3_usize, 0, 2, 4, 1];
     let plan = HermitePlan::<Gf16>::new(&points, &weights).expect("plan");

@@ -11,8 +11,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 use super::bivariate::BivariatePolynomial;
 use super::dense::Polynomial;
@@ -26,11 +26,11 @@ use crate::error::{ConfigError, PolynomialError};
 /// `C(a_i, r_i)` binomial factors taken in the field's characteristic, and
 /// no optimized strategy stands in for them yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SparsePolynomial<F: FieldKernels, const N: usize> {
+pub struct SparsePolynomial<F: FieldBuffer, const N: usize> {
     terms: Vec<Term<F, N>>,
 }
 
-impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
+impl<F: FieldBuffer, const N: usize> SparsePolynomial<F, N> {
     /// The zero polynomial: no terms.
     #[must_use]
     pub const fn zero() -> Self {
@@ -75,11 +75,11 @@ impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
 
     /// The coefficient of one monomial, zero beyond the stored support.
     #[must_use]
-    pub fn coefficient(&self, exponents: &MultiIndex<N>) -> F::Elem {
+    pub fn coefficient(&self, exponents: &MultiIndex<N>) -> Elem<F> {
         self.terms
             .binary_search_by(|term| term.exponents.exponents().cmp(exponents.exponents()))
             .ok()
-            .map_or(F::Elem::ZERO, |index| self.terms[index].coefficient)
+            .map_or(Elem::<F>::ZERO, |index| self.terms[index].coefficient)
     }
 
     /// The row-wise sum with `rhs`, merged in storage order.
@@ -112,7 +112,7 @@ impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
     ///
     /// Returns [`ConfigError`] reserved for later allocation-tracking
     /// strategies; a zero scale yields the canonical zero polynomial.
-    pub fn scaled(&self, scale: F::Elem) -> Result<Self, ConfigError> {
+    pub fn scaled(&self, scale: Elem<F>) -> Result<Self, ConfigError> {
         let mut terms = self.terms.clone();
         if scale.is_zero() {
             terms.clear();
@@ -164,8 +164,8 @@ impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
 
     /// Evaluate at `point` as the defining sum of monomials.
     #[must_use]
-    pub fn evaluate(&self, point: &[F::Elem; N]) -> F::Elem {
-        let mut total = F::Elem::ZERO;
+    pub fn evaluate(&self, point: &[Elem<F>; N]) -> Elem<F> {
+        let mut total = Elem::<F>::ZERO;
         for term in &self.terms {
             total = total.add(
                 term.coefficient
@@ -198,7 +198,7 @@ impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
             })?;
         for term in &self.terms {
             let exponents = *term.exponents.exponents();
-            let mut factor = F::Elem::ONE;
+            let mut factor = Elem::<F>::ONE;
             let mut reduced = [0_usize; N];
             let mut within_support = true;
             for index in 0..N {
@@ -232,12 +232,12 @@ impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
     /// The defining scalar sum: no intermediate derivative polynomial is
     /// built. Orders beyond a term's support contribute zero.
     #[must_use]
-    pub fn evaluate_hasse(&self, point: &[F::Elem; N], order: &MultiIndex<N>) -> F::Elem {
-        let mut total = F::Elem::ZERO;
+    pub fn evaluate_hasse(&self, point: &[Elem<F>; N], order: &MultiIndex<N>) -> Elem<F> {
+        let mut total = Elem::<F>::ZERO;
         for term in &self.terms {
             let exponents = *term.exponents.exponents();
-            let mut factor = F::Elem::ONE;
-            let mut monomial = F::Elem::ONE;
+            let mut factor = Elem::<F>::ONE;
+            let mut monomial = Elem::<F>::ONE;
             let mut within_support = true;
             for index in 0..N {
                 if order.exponents()[index] > exponents[index] {
@@ -248,7 +248,7 @@ impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
                     exponents[index],
                     order.exponents()[index],
                 ));
-                let mut power = F::Elem::ONE;
+                let mut power = Elem::<F>::ONE;
                 for _ in 0..(exponents[index] - order.exponents()[index]) {
                     power = power.mul(point[index]);
                 }
@@ -277,11 +277,11 @@ impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
     /// represented.
     pub fn evaluate_jet_into(
         &self,
-        point: &[F::Elem; N],
+        point: &[Elem<F>; N],
         orders: &[MultiIndex<N>],
-        output: &mut [F::Elem],
+        output: &mut [Elem<F>],
     ) -> Result<(), ConfigError> {
-        let unit = core::mem::size_of::<F::Elem>();
+        let unit = core::mem::size_of::<Elem<F>>();
         if output.len() != orders.len() {
             let expected = orders
                 .len()
@@ -333,7 +333,7 @@ impl<F: FieldKernels, const N: usize> SparsePolynomial<F, N> {
     }
 }
 
-impl<F: FieldKernels, const N: usize> Default for SparsePolynomial<F, N> {
+impl<F: FieldBuffer, const N: usize> Default for SparsePolynomial<F, N> {
     fn default() -> Self {
         Self::zero()
     }
@@ -341,7 +341,7 @@ impl<F: FieldKernels, const N: usize> Default for SparsePolynomial<F, N> {
 
 /// Merge two sorted term lists, negating the right side when asked, into
 /// canonical storage: duplicates combined, zero coefficients dropped.
-fn merge_terms<F: FieldKernels, const N: usize>(
+fn merge_terms<F: FieldBuffer, const N: usize>(
     left: &[Term<F, N>],
     right: &[Term<F, N>],
     negate_right: bool,
@@ -421,11 +421,11 @@ fn merge_terms<F: FieldKernels, const N: usize>(
 }
 
 /// The monomial `point^exponents` as a plain product of powers.
-fn monomial_value<F: FieldKernels, const N: usize>(
-    point: &[F::Elem; N],
+fn monomial_value<F: FieldBuffer, const N: usize>(
+    point: &[Elem<F>; N],
     exponents: &MultiIndex<N>,
-) -> F::Elem {
-    let mut value = F::Elem::ONE;
+) -> Elem<F> {
+    let mut value = Elem::<F>::ONE;
     for (variable, &exponent) in point.iter().zip(exponents.exponents()) {
         for _ in 0..exponent {
             value = value.mul(*variable);
@@ -434,7 +434,7 @@ fn monomial_value<F: FieldKernels, const N: usize>(
     value
 }
 
-impl<F: FieldKernels> SparsePolynomial<F, 2> {
+impl<F: FieldBuffer> SparsePolynomial<F, 2> {
     /// Enumerate a dense bivariate polynomial's stored coefficients as
     /// sparse terms. Variable 0 is `X`, variable 1 is `Y`.
     ///
@@ -518,7 +518,7 @@ impl<F: FieldKernels> SparsePolynomial<F, 2> {
     }
 }
 
-impl<F: FieldKernels> SparsePolynomial<F, 1> {
+impl<F: FieldBuffer> SparsePolynomial<F, 1> {
     /// Enumerate a univariate polynomial's stored coefficients as sparse
     /// terms of the single variable `X`.
     ///

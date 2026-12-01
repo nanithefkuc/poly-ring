@@ -10,7 +10,7 @@
 
 use alloc::vec::Vec;
 
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
 
 use crate::error::{ConfigError, PolynomialError};
 use crate::poly::Polynomial;
@@ -29,7 +29,7 @@ pub(super) const LEAF: usize = usize::MAX;
 /// the covered leaf range in caller order — traversal reads them from the
 /// node, so output order always follows input order.
 #[derive(Debug)]
-pub(super) struct ProductNode<F: FieldKernels> {
+pub(super) struct ProductNode<F: FieldBuffer> {
     /// The product of every leaf coefficient range below this node.
     pub(super) polynomial: Polynomial<F>,
     /// Left child id, or [`LEAF`].
@@ -44,14 +44,14 @@ pub(super) struct ProductNode<F: FieldKernels> {
 
 /// Recycled node storage for one product tree.
 #[derive(Debug)]
-pub(super) struct TreePool<F: FieldKernels> {
+pub(super) struct TreePool<F: FieldBuffer> {
     /// The current tree, post-order.
     pub(super) tree: Vec<ProductNode<F>>,
     /// Drained nodes kept for reuse.
     pool: Vec<ProductNode<F>>,
 }
 
-impl<F: FieldKernels> TreePool<F> {
+impl<F: FieldBuffer> TreePool<F> {
     /// Construct an empty pool.
     pub(super) const fn new() -> Self {
         Self {

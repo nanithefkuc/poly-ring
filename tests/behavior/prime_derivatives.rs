@@ -1,11 +1,11 @@
 //! Prime derivatives behavior and error boundaries.
 
-use fgf::field::Field;
-use fgf::{Mersenne31, mersenne31};
+use crate::fields::Mersenne31;
+use fgf::Elem;
 use poly_ring::DerivativePlan;
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 /// Batched odd-characteristic rows match the scalar path row for row, and
@@ -19,7 +19,7 @@ fn odd_characteristic_batches_match_scalar() {
         for lane in 0..2 {
             let value = m31(((degree * 3 + lane * 7) % 30 + 1) as u32);
             let offset = (degree * 2 + lane) * 4;
-            <Mersenne31 as Field>::encode(&mut packed[offset..offset + 4], value);
+            <Mersenne31 as fgf::FieldBuffer>::encode(&mut packed[offset..offset + 4], value);
         }
     }
     let mut batch_output = vec![0_u8; 38 * 2 * 4];
@@ -29,14 +29,14 @@ fn odd_characteristic_batches_match_scalar() {
         let mut scalar = vec![m31(0); 40];
         for (degree, slot) in scalar.iter_mut().enumerate() {
             let offset = (degree * 2 + lane) * 4;
-            *slot = <Mersenne31 as Field>::decode(&packed[offset..offset + 4]);
+            *slot = <Mersenne31 as fgf::FieldBuffer>::decode(&packed[offset..offset + 4]);
         }
         let mut scalar_output = vec![m31(0); 38];
         plan.apply_into(&scalar, &mut scalar_output).expect("apply");
         for (degree, expected) in scalar_output.iter().enumerate() {
             let offset = (degree * 2 + lane) * 4;
             assert_eq!(
-                <Mersenne31 as Field>::decode(&batch_output[offset..offset + 4]),
+                <Mersenne31 as fgf::FieldBuffer>::decode(&batch_output[offset..offset + 4]),
                 *expected,
                 "lane {lane} row {degree} diverged"
             );
@@ -44,8 +44,8 @@ fn odd_characteristic_batches_match_scalar() {
     }
     // Spot-check one row against the defining binomial: row 4 is
     // C(6,2)·a_6 = 15·a_6.
-    let lane0_row4 = <Mersenne31 as Field>::decode(&batch_output[(4 * 2) * 4..][..4]);
-    let lane0_in6 = <Mersenne31 as Field>::decode(&packed[(6 * 2) * 4..][..4]);
+    let lane0_row4 = <Mersenne31 as fgf::FieldBuffer>::decode(&batch_output[(4 * 2) * 4..][..4]);
+    let lane0_in6 = <Mersenne31 as fgf::FieldBuffer>::decode(&packed[(6 * 2) * 4..][..4]);
     assert_eq!(lane0_row4, lane0_in6.mul(m31(15)));
 }
 

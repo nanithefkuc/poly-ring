@@ -2,22 +2,27 @@
 //! `MultiplicityPlan` surface, plus one two-polynomial packed batch whose
 //! lanes are asserted equal to their scalar evaluations.
 
-use fgf::field::Field;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::MultiplicityPlan;
 
-fn m31(n: u64) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(n as u32)
+/// GF(2^8) under the AES polynomial `0x11B`.
+type Gf8B = fgf::FiniteField<2, 8, fgf::binary::Polynomial<{ fgf::binary::AES }>>;
+/// GF(2^31 − 1).
+type Mersenne31 = fgf::prime::Mersenne31;
+
+fn m31(n: u64) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(n as u32)
 }
 
 fn main() {
     // Fixture 1 (binary): f = 1 + X^2 over GF(2^8), points [0, 1],
     // multiplicities [3, 4]. f(T) = 1 + T^2 and f(1 + T) = T^2.
-    let binary = [gf8b::Elem::ONE, gf8b::Elem::ZERO, gf8b::Elem::ONE];
-    let binary_points = [gf8b::Elem::ZERO, gf8b::Elem::ONE];
+    let binary = [Elem::<Gf8B>::ONE, Elem::<Gf8B>::ZERO, Elem::<Gf8B>::ONE];
+    let binary_points = [Elem::<Gf8B>::ZERO, Elem::<Gf8B>::ONE];
     let plan = MultiplicityPlan::<Gf8B>::new(&binary_points, &[3, 4], 8).expect("plan");
     let mut scratch = plan.scratch(1).expect("scratch");
-    let mut output = [gf8b::Elem::ZERO; 7];
+    let mut output = [Elem::<Gf8B>::ZERO; 7];
     plan.evaluate_into(&binary, &mut scratch, &mut output)
         .expect("evaluate");
     println!("GF(2^8), f = 1 + X^2, points [0, 1], multiplicities [3, 4]:");
@@ -31,13 +36,13 @@ fn main() {
     assert_eq!(
         output,
         [
-            gf8b::Elem::ONE,
-            gf8b::Elem::ZERO,
-            gf8b::Elem::ONE,
-            gf8b::Elem::ZERO,
-            gf8b::Elem::ZERO,
-            gf8b::Elem::ONE,
-            gf8b::Elem::ZERO,
+            Elem::<Gf8B>::ONE,
+            Elem::<Gf8B>::ZERO,
+            Elem::<Gf8B>::ONE,
+            Elem::<Gf8B>::ZERO,
+            Elem::<Gf8B>::ZERO,
+            Elem::<Gf8B>::ONE,
+            Elem::<Gf8B>::ZERO,
         ]
     );
 

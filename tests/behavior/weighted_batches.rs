@@ -1,18 +1,18 @@
 //! Weighted batches behavior and error boundaries.
 
-use fgf::field::Field;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
 use poly_ring::{HasseError, MultiplicityPlan};
 
 use crate::oracles;
 use oracles::noise;
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 /// A scratch from a different plan is rejected even when the capacities
@@ -45,7 +45,7 @@ fn all_zero_weights_evaluate_to_empty() {
         .expect("empty");
     assert!(output.is_empty());
     // Scalar form agrees.
-    let mut scalar_out: [gf8b::Elem; 0] = [];
+    let mut scalar_out: [Elem<Gf8B>; 0] = [];
     plan.evaluate_into(&[b(1), b(2)], &mut scratch, &mut scalar_out)
         .expect("scalar empty");
 }
@@ -71,8 +71,8 @@ fn odd_characteristic_batches_canonicalize_and_match_scalar() {
     // Batch-2: lane 0 carries the coefficients, lane 1 carries zeros.
     let mut packed = vec![0_u8; 9 * 2 * 4];
     for (degree, value) in coefficients.iter().enumerate() {
-        <Mersenne31 as Field>::encode(&mut packed[(degree * 2) * 4..][..4], *value);
-        <Mersenne31 as Field>::encode(&mut packed[(degree * 2 + 1) * 4..][..4], m31(0));
+        <Mersenne31 as fgf::FieldBuffer>::encode(&mut packed[(degree * 2) * 4..][..4], *value);
+        <Mersenne31 as fgf::FieldBuffer>::encode(&mut packed[(degree * 2 + 1) * 4..][..4], m31(0));
     }
     let mut output = vec![0_u8; 5 * 2 * 4];
     plan.evaluate_batch_into(&packed, 9, 2, &mut scratch, &mut output)
@@ -83,13 +83,13 @@ fn odd_characteristic_batches_canonicalize_and_match_scalar() {
     for (order, want) in expected.iter().enumerate() {
         let offset = (order * 2) * 4;
         assert_eq!(
-            <Mersenne31 as Field>::decode(&output[offset..offset + 4]),
+            <Mersenne31 as fgf::FieldBuffer>::decode(&output[offset..offset + 4]),
             *want,
             "lane 0 order {order} diverged"
         );
         let offset1 = (order * 2 + 1) * 4;
         assert_eq!(
-            <Mersenne31 as Field>::decode(&output[offset1..offset1 + 4]),
+            <Mersenne31 as fgf::FieldBuffer>::decode(&output[offset1..offset1 + 4]),
             m31(0),
             "lane 1 order {order} must vanish"
         );

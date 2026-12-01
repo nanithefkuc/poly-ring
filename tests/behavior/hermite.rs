@@ -4,16 +4,16 @@
 //! independent `MultiplicityPlan` evaluator), never by round-tripping the
 //! plan under test alone.
 
-use fgf::field::Elem;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::{Elem, FieldElem};
 use poly_ring::{HermiteError, HermitePlan, Polynomial, interpolate_lagrange};
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn gf8b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn gf8b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// M31 points `[0,1]`, multiplicities `[2,2]`, jets `[1,2,10,20]`
@@ -36,7 +36,7 @@ fn m31_weighted_fixture_reconstructs_the_expanded_polynomial() {
                     value = value.add(
                         coefficient
                             .mul(poly_ring::binomial::<Mersenne31>(degree, order))
-                            .mul(point.pow((degree - order) as u64)),
+                            .mul(point.pow((degree - order) as u128)),
                     );
                 }
             }
@@ -104,8 +104,8 @@ fn degenerate_requests_hold_their_contracts() {
     // same point, so both positive is still a conflict.
     let noncanonical = HermitePlan::<Mersenne31>::new(
         &[
-            mersenne31::Elem::from_raw(3),
-            mersenne31::Elem::from_raw((<Mersenne31 as fgf::field::Field>::ORDER as u32) + 3),
+            Elem::<Mersenne31>::from_raw(3),
+            Elem::<Mersenne31>::from_raw((<Mersenne31 as fgf::Field>::ORDER as u32) + 3),
         ],
         &[1, 1],
     );
@@ -134,14 +134,16 @@ fn degenerate_requests_hold_their_contracts() {
 /// data at every point, with degree strictly below the positive weight.
 #[test]
 fn simple_and_weighted_reconstruction_agree_with_the_definition() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         // Distinct points 1..9 embedded through the generator.
-        let points: Vec<F::Elem> = (1..9).map(|index| F::GENERATOR.pow(index as u64)).collect();
+        let points: Vec<Elem<F>> = (1..9)
+            .map(|index| Elem::<F>::GENERATOR.pow(index as u128))
+            .collect();
         // The deterministic polynomial 1 + 2X + 3X².
         let expected: Polynomial<F> = Polynomial::from_coefficients(&[
-            F::Elem::ONE,
-            F::Elem::ONE.add(F::Elem::ONE),
-            F::Elem::ONE.add(F::Elem::ONE).add(F::Elem::ONE),
+            Elem::<F>::ONE,
+            Elem::<F>::ONE.add(Elem::<F>::ONE),
+            Elem::<F>::ONE.add(Elem::<F>::ONE).add(Elem::<F>::ONE),
         ])
         .expect("f");
 
@@ -153,13 +155,13 @@ fn simple_and_weighted_reconstruction_agree_with_the_definition() {
         let mut jets = Vec::with_capacity(total);
         for (point, &weight) in points.iter().zip(&weights) {
             for order in 0..weight {
-                let mut value = F::Elem::ZERO;
+                let mut value = Elem::<F>::ZERO;
                 for (degree, coefficient) in expected.coefficients().enumerate() {
                     if degree >= order {
                         value = value.add(
                             coefficient
                                 .mul(poly_ring::binomial::<F>(degree, order))
-                                .mul(point.pow((degree - order) as u64)),
+                                .mul(point.pow((degree - order) as u128)),
                         );
                     }
                 }
@@ -173,7 +175,7 @@ fn simple_and_weighted_reconstruction_agree_with_the_definition() {
 
         // All weights one: the reconstruction must agree with Lagrange on
         // the same points.
-        let values: Vec<F::Elem> = points.iter().map(|p| expected.evaluate(*p)).collect();
+        let values: Vec<Elem<F>> = points.iter().map(|p| expected.evaluate(*p)).collect();
         let lagrange = interpolate_lagrange::<F>(&points, &values).expect("lagrange");
         let simple = HermitePlan::<F>::new(&points, &[1; 8]).expect("simple plan");
         assert_eq!(simple.interpolate(&values).expect("interpolate"), lagrange);

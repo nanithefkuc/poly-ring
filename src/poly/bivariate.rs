@@ -8,10 +8,10 @@
 
 use alloc::vec::Vec;
 
+use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
-use butterfly_fft::kernel::ButterflyKernels;
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::binary::BinaryField;
+use fgf::{Elem, FieldElem};
 
 use super::binomial;
 use super::dense::Polynomial;
@@ -33,11 +33,11 @@ pub struct WeightedTerm {
 
 /// A bivariate polynomial `Q(X,Y) = sum_j Q_j(X) Y^j`.
 #[derive(Clone, Debug)]
-pub struct BivariatePolynomial<F: FieldKernels> {
+pub struct BivariatePolynomial<F: FieldBuffer> {
     y_coefficients: Vec<Polynomial<F>>,
 }
 
-impl<F: FieldKernels> BivariatePolynomial<F> {
+impl<F: FieldBuffer> BivariatePolynomial<F> {
     /// The zero bivariate polynomial.
     #[must_use]
     pub const fn zero() -> Self {
@@ -185,11 +185,11 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
 
     /// Evaluate `Q(x,y)`.
     #[must_use]
-    pub fn evaluate(&self, x: F::Elem, y: F::Elem) -> F::Elem {
+    pub fn evaluate(&self, x: Elem<F>, y: Elem<F>) -> Elem<F> {
         self.y_coefficients
             .iter()
             .rev()
-            .fold(F::Elem::ZERO, |value, coefficient| {
+            .fold(Elem::<F>::ZERO, |value, coefficient| {
                 value.mul(y).add(coefficient.evaluate(x))
             })
     }
@@ -203,25 +203,20 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
     #[must_use]
     pub fn hasse_discrepancy(
         &self,
-        x: F::Elem,
-        y: F::Elem,
+        x: Elem<F>,
+        y: Elem<F>,
         x_order: usize,
         y_order: usize,
-    ) -> F::Elem {
+    ) -> Elem<F> {
         if y_order >= self.y_coefficients.len() {
-            return F::Elem::ZERO;
+            return Elem::<F>::ZERO;
         }
-        let mut y_power = F::Elem::ONE;
-        let mut value = F::Elem::ZERO;
-        for y_degree in y_order..self.y_coefficients.len() {
+        let mut y_power = Elem::<F>::ONE;
+        let mut value = Elem::<F>::ZERO;
+        for (y_degree, row) in self.y_coefficients.iter().enumerate().skip(y_order) {
             let factor = binomial::<F>(y_degree, y_order);
             if !factor.is_zero() {
-                value = value.add(
-                    self.y_coefficients[y_degree]
-                        .evaluate_hasse(x, x_order)
-                        .mul(factor)
-                        .mul(y_power),
-                );
+                value = value.add(row.evaluate_hasse(x, x_order).mul(factor).mul(y_power));
             }
             y_power = y_power.mul(y);
         }
@@ -236,7 +231,7 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
     /// buffer cannot be reserved.
     pub fn add(&self, rhs: &Self) -> Result<Self, PolynomialError> {
         let mut result = self.clone();
-        result.add_scaled_x_shifted_assign(F::Elem::ONE, rhs, 0)?;
+        result.add_scaled_x_shifted_assign(Elem::<F>::ONE, rhs, 0)?;
         Ok(result)
     }
 
@@ -249,7 +244,7 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
     /// As [`Self::add`].
     pub fn sub(&self, rhs: &Self) -> Result<Self, PolynomialError> {
         let mut result = self.clone();
-        result.add_scaled_x_shifted_assign(F::Elem::ONE.neg(), rhs, 0)?;
+        result.add_scaled_x_shifted_assign(Elem::<F>::ONE.neg(), rhs, 0)?;
         Ok(result)
     }
 
@@ -259,7 +254,7 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when a row buffer cannot be
     /// reserved. A zero scale yields the canonical zero polynomial.
-    pub fn scaled(&self, scale: F::Elem) -> Result<Self, PolynomialError> {
+    pub fn scaled(&self, scale: Elem<F>) -> Result<Self, PolynomialError> {
         let mut result = self.clone();
         for row in &mut result.y_coefficients {
             row.scale_assign(scale);
@@ -354,7 +349,7 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when a row product cannot be
     /// reserved.
-    pub fn multiply_x_plus(&self, constant: F::Elem) -> Result<Self, PolynomialError> {
+    pub fn multiply_x_plus(&self, constant: Elem<F>) -> Result<Self, PolynomialError> {
         let mut coefficients = Vec::new();
         coefficients
             .try_reserve_exact(self.y_coefficients.len())
@@ -380,7 +375,7 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] for geometry overflow or a failed
     /// reservation.
-    pub fn substitute_y_linear(&self, constant: F::Elem) -> Result<Self, PolynomialError> {
+    pub fn substitute_y_linear(&self, constant: Elem<F>) -> Result<Self, PolynomialError> {
         let Some(y_degree) = self.y_degree() else {
             return Ok(Self::zero());
         };
@@ -389,8 +384,8 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
             .ok_or(ConfigError::GeometryOverflow {
                 context: "bivariate substitution rows",
             })?;
-        let mut powers = try_zeroed::<F::Elem>("bivariate substitution powers", count)?;
-        powers[0] = F::Elem::ONE;
+        let mut powers = try_zeroed::<Elem<F>>("bivariate substitution powers", count)?;
+        powers[0] = Elem::<F>::ONE;
         for exponent in 1..count {
             powers[exponent] = powers[exponent - 1].mul(constant);
         }
@@ -525,7 +520,7 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
         scratch: &mut super::afft::PolynomialProductScratch<F>,
     ) -> Result<Self, ProductError>
     where
-        F: ButterflyKernels,
+        F: BinaryField + FieldBuffer,
     {
         use super::afft::{ProductStrategy, multiply_batch_truncated_into};
 
@@ -573,7 +568,7 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
             ProductError::Config(ConfigError::AllocationFailed {
                 context: "fast affine substitution metadata",
                 elements: pair_capacity,
-                element_size: core::mem::size_of::<(usize, usize, F::Elem)>(),
+                element_size: core::mem::size_of::<(usize, usize, Elem<F>)>(),
             })
         })?;
         for (source_y, coefficient) in self.y_coefficients.iter().enumerate() {
@@ -692,7 +687,7 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
     /// shifted row cannot be reserved.
     pub fn add_scaled_x_shifted_assign(
         &mut self,
-        scale: F::Elem,
+        scale: Elem<F>,
         other: &Self,
         x_shift: usize,
     ) -> Result<(), PolynomialError> {
@@ -770,21 +765,21 @@ impl<F: FieldKernels> BivariatePolynomial<F> {
     }
 }
 
-impl<F: FieldKernels> PartialEq for BivariatePolynomial<F> {
+impl<F: FieldBuffer> PartialEq for BivariatePolynomial<F> {
     fn eq(&self, other: &Self) -> bool {
         self.y_coefficients == other.y_coefficients
     }
 }
 
-impl<F: FieldKernels> Eq for BivariatePolynomial<F> {}
+impl<F: FieldBuffer> Eq for BivariatePolynomial<F> {}
 
-impl<F: FieldKernels> Default for BivariatePolynomial<F> {
+impl<F: FieldBuffer> Default for BivariatePolynomial<F> {
     fn default() -> Self {
         Self::zero()
     }
 }
 
-fn normalize_y_coefficients<F: FieldKernels>(coefficients: &mut Vec<Polynomial<F>>) {
+fn normalize_y_coefficients<F: FieldBuffer>(coefficients: &mut Vec<Polynomial<F>>) {
     while coefficients.last().is_some_and(Polynomial::is_zero) {
         coefficients.pop();
     }

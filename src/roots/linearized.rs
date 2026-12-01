@@ -10,8 +10,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
@@ -45,10 +45,10 @@ use super::equal_degree::element_key;
 ///
 /// The internal span expectations hold for a validated binary field basis,
 /// which every `fgf` field provides.
-pub fn linearized_roots<F: FieldKernels>(
+pub fn linearized_roots<F: FieldBuffer + fgf::HasGenerator>(
     linearized: &Polynomial<F>,
-    affine: F::Elem,
-) -> Result<Vec<F::Elem>, RootError> {
+    affine: Elem<F>,
+) -> Result<Vec<Elem<F>>, RootError> {
     if !F::ORDER.is_power_of_two() || F::BYTES == 0 || F::BYTES > 16 {
         return Err(RootError::UnsupportedField {
             field_order: F::ORDER,
@@ -69,8 +69,8 @@ pub fn linearized_roots<F: FieldKernels>(
     }
 
     // Power basis of GF(2^m) over GF(2): 1, γ, ..., γ^(m-1).
-    let basis: Vec<F::Elem> = (0..extension_degree)
-        .map(|exponent| F::GENERATOR.pow(exponent as u64))
+    let basis: Vec<Elem<F>> = (0..extension_degree)
+        .map(|exponent| Elem::<F>::GENERATOR.pow(exponent as u128))
         .collect();
 
     // Reduced table for coordinate extraction: pairs (element key,
@@ -119,7 +119,7 @@ pub fn linearized_roots<F: FieldKernels>(
         RootError::from(ConfigError::AllocationFailed {
             context: "linearized roots",
             elements: combination_count,
-            element_size: core::mem::size_of::<F::Elem>(),
+            element_size: core::mem::size_of::<Elem<F>>(),
         })
     })?;
     for ordinal in 0..combination_count {
@@ -140,7 +140,7 @@ pub fn linearized_roots<F: FieldKernels>(
 }
 
 /// Every field element in canonical key order.
-fn enumerate_field<F: FieldKernels>() -> Result<Vec<F::Elem>, RootError> {
+fn enumerate_field<F: FieldBuffer>() -> Result<Vec<Elem<F>>, RootError> {
     let order = usize::try_from(F::ORDER).map_err(|_| {
         RootError::from(ConfigError::GeometryOverflow {
             context: "linearized roots of the zero polynomial",
@@ -151,7 +151,7 @@ fn enumerate_field<F: FieldKernels>() -> Result<Vec<F::Elem>, RootError> {
         RootError::from(ConfigError::AllocationFailed {
             context: "linearized roots of the zero polynomial",
             elements: order,
-            element_size: core::mem::size_of::<F::Elem>(),
+            element_size: core::mem::size_of::<Elem<F>>(),
         })
     })?;
     for key in 0..F::ORDER {
@@ -161,8 +161,8 @@ fn enumerate_field<F: FieldKernels>() -> Result<Vec<F::Elem>, RootError> {
 }
 
 /// Evaluate `L(point)` for a 2-linearized polynomial.
-fn evaluate_linearized<F: FieldKernels>(linearized: &Polynomial<F>, point: F::Elem) -> F::Elem {
-    let mut value = F::Elem::ZERO;
+fn evaluate_linearized<F: FieldBuffer>(linearized: &Polynomial<F>, point: Elem<F>) -> Elem<F> {
+    let mut value = Elem::<F>::ZERO;
     let mut power = point;
     let mut degree = 1_usize;
     while degree < linearized.coefficient_count() {
@@ -292,8 +292,8 @@ fn kernel_basis(rows: &[(u128, u128)], columns: usize) -> Vec<u128> {
 }
 
 /// Decode a field element from its power-basis coordinate mask.
-fn element_from_coordinates<F: FieldKernels>(basis: &[F::Elem], mask: u128) -> F::Elem {
-    let mut element = F::Elem::ZERO;
+fn element_from_coordinates<F: FieldBuffer>(basis: &[Elem<F>], mask: u128) -> Elem<F> {
+    let mut element = Elem::<F>::ZERO;
     for (index, &basis_element) in basis.iter().enumerate() {
         if mask >> index & 1 != 0 {
             element = element.add(basis_element);
@@ -303,7 +303,7 @@ fn element_from_coordinates<F: FieldKernels>(basis: &[F::Elem], mask: u128) -> F
 }
 
 /// Decode a field element from its canonical little-endian key.
-fn element_from_key<F: FieldKernels>(key: u128) -> F::Elem {
+fn element_from_key<F: FieldBuffer>(key: u128) -> Elem<F> {
     let bytes = key.to_le_bytes();
     F::decode(&bytes[..F::BYTES])
 }

@@ -33,11 +33,15 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-#[cfg(feature = "fft")]
-use fgf::field::{Elem as _, Field};
-use fgf::kernel::FieldKernels;
+use fgf::{Elem, FieldBuffer, FieldElem as _};
 
 use crate::error::{ConfigError, ProductError};
+use crate::fields::{
+    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf8D, Gf16, Gf32, Gf64, Goldilocks,
+    Mersenne31, QuadMersenne31,
+};
+#[cfg(feature = "fft")]
+use crate::geometry::MAX_VEC_BYTES;
 use crate::geometry::checked_product;
 
 use super::karatsuba::{KARATSUBA_CROSSOVER, KaratsubaScratch, karatsuba_into, schoolbook_into};
@@ -49,18 +53,18 @@ use {
     butterfly_fft::transform::TransformPlan,
     core::any::TypeId,
     fgf::ops,
-    fgf::{Goldilocks, Mersenne31, QuadMersenne31},
 };
 
 /// A field whose polynomials the prepared product engine serves.
 ///
-/// Sealed: the implementor set is exactly `fgf`'s packed fields. Bit-packed
-/// GF(2) is deliberately absent — this is a byte-lane engine. Existing
-/// generic polynomial APIs keep their `FieldKernels` bounds; only the
+/// Sealed: the implementor set is exactly `fgf`'s packed byte-lane fields.
+/// Bit-packed GF(2) is deliberately absent — this is a byte-lane engine.
+/// Existing generic polynomial APIs keep their `FieldBuffer` bounds.
+//
 // The private supertrait seals the route surface, exactly as in `fgf`.
 #[allow(private_bounds)]
-pub trait PolynomialField: FieldKernels + private::Sealed + ConvolutionDomain {}
-impl<F> PolynomialField for F where F: FieldKernels + private::Sealed + ConvolutionDomain {}
+pub trait PolynomialField: FieldBuffer + private::Sealed + ConvolutionDomain {}
+impl<F> PolynomialField for F where F: FieldBuffer + private::Sealed + ConvolutionDomain {}
 
 mod private {
     pub trait Sealed {}
@@ -101,7 +105,7 @@ pub(crate) struct TransformRows<'a, P> {
 /// kernel-dispatch pattern: generic code bounds on the public name and gets
 /// the field's route through this trait without being able to name or
 /// implement it.
-pub(crate) trait ConvolutionDomain: FieldKernels {
+pub(crate) trait ConvolutionDomain: FieldBuffer {
     /// A cached, cloneable transform plan (with its execution scratch, where
     /// the route needs one) for a single full-product size.
     type Plan: Clone;
@@ -123,6 +127,15 @@ pub(crate) trait ConvolutionDomain: FieldKernels {
     /// `(operands, products, conversion)`.
     fn work_bytes(_: usize, _: usize) -> Result<(usize, usize, usize), ConfigError> {
         Ok((0, 0, 0))
+    }
+
+    /// Whether the additive transform admits `transform_size`, checked
+    /// without constructing a plan. Sizes above the field's cap are "no
+    /// route"; an admitted size has its work buffers validated before the
+    /// plan is built.
+    #[cfg_attr(not(feature = "fft"), allow(dead_code))]
+    fn admits_size(_transform_size: usize) -> bool {
+        false
     }
 
     /// Run the transform product over coefficient-major lane rows.
@@ -168,16 +181,44 @@ pub enum ProductRoute {
 /// the same field.
 #[cfg(feature = "fft")]
 #[derive(Clone, Debug)]
-pub(crate) struct NttRoute<F: FieldKernels> {
+pub(crate) struct NttRoute<F: FieldBuffer> {
     plan: NttPlan<F>,
     scratch: NttScratch,
 }
 
+/// Batched-schedule region size `NttScratch` caps its two region buffers at
+/// (see `butterfly-fft` 2.0 `ntt/plan.rs`).
 #[cfg(feature = "fft")]
-impl<F: FieldKernels> NttRoute<F> {
-    fn new(size: usize, row_len: usize) -> Option<Self> {
-        let plan = NttPlan::new(size).ok()?;
-        let scratch = plan.scratch(row_len).ok()?;
+const NTT_BATCH_BYTES: usize = 64 * 1024;
+
+#[cfg(feature = "fft")]
+impl<F: FieldBuffer + fgf::HasGenerator> NttRoute<F> {
+    fn new(size: usize, batch: usize) -> Option<Self> {
+        // `butterfly-fft` 2.0's `NttPlan::scratch` reserves fallibly and
+        // panics when a reservation fails. Probe the same byte total before
+        // calling it, so an allocation refusal is "no route": the caller
+        // falls back, or errors under a forced route.
+        let row_len = batch.checked_mul(F::BYTES)?;
+        if size == 0
+            || !size.is_power_of_two()
+            || size > NttPlan::<F>::MAX_SIZE
+            || row_len == 0
+            || row_len > MAX_VEC_BYTES
+        {
+            return None;
+        }
+        // `NttScratch::new(row_len, size >> 1)` reserves one row of
+        // `row_len` bytes and two region buffers of
+        // `min((size >> 1) * row_len, max(NTT_BATCH_BYTES, row_len))`.
+        let widest_half = (size >> 1).saturating_mul(row_len);
+        let region = widest_half.min(NTT_BATCH_BYTES.max(row_len));
+        let mut probe = Vec::<u8>::new();
+        probe
+            .try_reserve_exact(row_len.checked_add(region.checked_mul(2)?)?)
+            .ok()?;
+        drop(probe);
+        let plan = NttPlan::new(size);
+        let scratch = plan.scratch(row_len);
         Some(Self { plan, scratch })
     }
 }
@@ -196,8 +237,10 @@ macro_rules! impl_afft_domain {
             const ROUTE: Route = Route::Afft;
 
             fn build_plan(full_size: usize, _batch: usize) -> Option<Self::Plan> {
+                // Sizes above `MAX_SIZE` are rejected before plan
+                // construction.
                 let size = full_size.checked_next_power_of_two()?;
-                TransformPlan::new(size).ok()
+                (size <= TransformPlan::<Self>::MAX_SIZE).then(|| TransformPlan::new(size))
             }
 
             fn work_bytes(
@@ -205,12 +248,17 @@ macro_rules! impl_afft_domain {
                 batch: usize,
             ) -> Result<(usize, usize, usize), ConfigError> {
                 let pair_bytes = checked_product("AFFT lane bytes", batch, Self::BYTES)?;
-                let operand_row_bytes = checked_product("AFFT operand row bytes", pair_bytes, 2)?;
+                let operand_row_bytes =
+                    checked_product("AFFT operand row bytes", pair_bytes, 2)?;
                 let operands =
                     checked_product("AFFT operand bytes", transform_size, operand_row_bytes)?;
                 let products = checked_product("AFFT product bytes", transform_size, pair_bytes)?;
                 let conversion = products;
                 Ok((operands, products, conversion))
+            }
+
+            fn admits_size(transform_size: usize) -> bool {
+                transform_size <= TransformPlan::<Self>::MAX_SIZE
             }
 
             fn transform_rows(rows: TransformRows<'_, Self::Plan>) -> Result<(), ProductError> {
@@ -242,7 +290,7 @@ macro_rules! impl_afft_domain {
                         }
                     }
                 }
-                afft_rows_convolve::<Self>(plan, operands, products, conversion, pair_bytes)?;
+                afft_rows_convolve::<Self>(plan, operands, products, conversion, pair_bytes);
                 let out_rows = (left_count + right_count - 1).min(precision);
                 let kept = out_rows * pair_bytes;
                 output[..kept].copy_from_slice(&products[..kept]);
@@ -254,14 +302,7 @@ macro_rules! impl_afft_domain {
 
 #[cfg(feature = "fft")]
 impl_afft_domain!(
-    fgf::Gf8B,
-    fgf::Gf16,
-    fgf::Gf32,
-    fgf::Gf64,
-    fgf::FanPaar8,
-    fgf::FanPaar16,
-    fgf::FanPaar32,
-    fgf::FanPaar64,
+    Gf8B, Gf16, Gf32, Gf64, FanPaar8, FanPaar16, FanPaar32, FanPaar64
 );
 
 // ---------------------------------------------------------------------------
@@ -284,7 +325,11 @@ macro_rules! impl_ntt_domain {
                 // length would wrap the high coefficients back into the
                 // kept ones.
                 let size = full_size.checked_next_power_of_two()?;
-                NttRoute::new(size, batch * Self::BYTES)
+                NttRoute::new(size, batch)
+            }
+
+            fn admits_size(transform_size: usize) -> bool {
+                transform_size <= NttPlan::<Self>::MAX_SIZE
             }
 
             fn work_bytes(
@@ -322,7 +367,8 @@ macro_rules! impl_ntt_domain {
                     operands,
                     products,
                     output,
-                )
+                );
+                Ok(())
             }
         }
     )+};
@@ -338,10 +384,12 @@ impl_ntt_domain!(
 ///
 /// The lane rows are already coefficient-major — row `d` is `batch`
 /// contiguous lanes — which is exactly the NTT block layout, so packing is a
-/// row-by-row copy with zero padding.
+/// row-by-row canonicalizing copy with zero padding: reading through the
+/// scalar element keeps noncanonical raw encodings out of the packed
+/// transform kernels.
 #[cfg(feature = "fft")]
 #[allow(clippy::too_many_arguments)]
-fn ntt_rows_convolve<F: FieldKernels>(
+fn ntt_rows_convolve<F: FieldBuffer>(
     left: &[u8],
     left_count: usize,
     right: &[u8],
@@ -352,7 +400,7 @@ fn ntt_rows_convolve<F: FieldKernels>(
     operands: &mut [u8],
     products: &mut [u8],
     output: &mut [u8],
-) -> Result<(), ProductError> {
+) {
     let row_bytes = batch * F::BYTES;
     let block = route.plan.size() * row_bytes;
     let (left_block, right_block) = operands.split_at_mut(block);
@@ -360,39 +408,43 @@ fn ntt_rows_convolve<F: FieldKernels>(
     right_block.fill(0);
     for degree in 0..left_count {
         let source = degree * row_bytes;
-        left_block[degree * row_bytes..(degree + 1) * row_bytes]
-            .copy_from_slice(&left[source..source + row_bytes]);
+        for lane in 0..batch {
+            let slot = source + lane * F::BYTES;
+            let value = F::decode(&left[slot..slot + F::BYTES]).add(Elem::<F>::ZERO);
+            let target = degree * row_bytes + lane * F::BYTES;
+            F::encode(&mut left_block[target..target + F::BYTES], value);
+        }
     }
     for degree in 0..right_count {
         let source = degree * row_bytes;
-        right_block[degree * row_bytes..(degree + 1) * row_bytes]
-            .copy_from_slice(&right[source..source + row_bytes]);
+        for lane in 0..batch {
+            let slot = source + lane * F::BYTES;
+            let value = F::decode(&right[slot..slot + F::BYTES]).add(Elem::<F>::ZERO);
+            let target = degree * row_bytes + lane * F::BYTES;
+            F::encode(&mut right_block[target..target + F::BYTES], value);
+        }
     }
     let scratch = &mut route.scratch;
     route
         .plan
-        .forward_bytes_scratch(left_block, row_bytes, scratch)
-        .map_err(ProductError::from)?;
+        .forward_bytes_scratch(left_block, row_bytes, scratch);
     route
         .plan
-        .forward_bytes_scratch(right_block, row_bytes, scratch)
-        .map_err(ProductError::from)?;
+        .forward_bytes_scratch(right_block, row_bytes, scratch);
     for (left_row, right_row, product_row) in left_block
         .chunks_exact(row_bytes)
         .zip(right_block.chunks_exact(row_bytes))
         .zip(products.chunks_exact_mut(row_bytes))
         .map(|((left_row, right_row), product_row)| (left_row, right_row, product_row))
     {
-        ops::mul_elementwise::<F>(product_row, left_row, right_row);
+        ops::mul_elementwise_into::<F>(product_row, left_row, right_row);
     }
     route
         .plan
-        .inverse_bytes_scratch(products, row_bytes, scratch)
-        .map_err(ProductError::from)?;
+        .inverse_bytes_scratch(products, row_bytes, scratch);
     let out_rows = (left_count + right_count - 1).min(precision);
     let kept = out_rows * row_bytes;
     output[..kept].copy_from_slice(&products[..kept]);
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -404,17 +456,21 @@ fn ntt_rows_convolve<F: FieldKernels>(
 // convolution), convolves there, and projects the real limb.
 
 #[cfg(feature = "fft")]
-impl private::Sealed for fgf::Mersenne31 {}
+impl private::Sealed for Mersenne31 {}
 
 #[cfg(feature = "fft")]
-impl ConvolutionDomain for fgf::Mersenne31 {
+impl ConvolutionDomain for Mersenne31 {
     type Plan = NttRoute<QuadMersenne31>;
 
     const ROUTE: Route = Route::Embedded;
 
     fn build_plan(full_size: usize, batch: usize) -> Option<Self::Plan> {
         let size = full_size.checked_next_power_of_two()?;
-        NttRoute::new(size, batch * QuadMersenne31::BYTES)
+        NttRoute::new(size, batch)
+    }
+
+    fn admits_size(transform_size: usize) -> bool {
+        transform_size <= NttPlan::<QuadMersenne31>::MAX_SIZE
     }
 
     fn work_bytes(
@@ -446,30 +502,27 @@ impl ConvolutionDomain for fgf::Mersenne31 {
         let (left_block, right_block) = operands.split_at_mut(block);
         left_block.fill(0);
         right_block.fill(0);
-        embed_rows::<fgf::Mersenne31>(left, left_count, batch, left_block);
-        embed_rows::<fgf::Mersenne31>(right, right_count, batch, right_block);
+        embed_rows::<Mersenne31>(left, left_count, batch, left_block);
+        embed_rows::<Mersenne31>(right, right_count, batch, right_block);
 
         let scratch = &mut route.scratch;
         route
             .plan
-            .forward_bytes_scratch(left_block, wide_row, scratch)
-            .map_err(ProductError::from)?;
+            .forward_bytes_scratch(left_block, wide_row, scratch);
         route
             .plan
-            .forward_bytes_scratch(right_block, wide_row, scratch)
-            .map_err(ProductError::from)?;
+            .forward_bytes_scratch(right_block, wide_row, scratch);
         for (left_row, right_row, product_row) in left_block
             .chunks_exact(wide_row)
             .zip(right_block.chunks_exact(wide_row))
             .zip(products.chunks_exact_mut(wide_row))
             .map(|((left_row, right_row), product_row)| (left_row, right_row, product_row))
         {
-            ops::mul_elementwise::<QuadMersenne31>(product_row, left_row, right_row);
+            ops::mul_elementwise_into::<QuadMersenne31>(product_row, left_row, right_row);
         }
         route
             .plan
-            .inverse_bytes_scratch(products, wide_row, scratch)
-            .map_err(ProductError::from)?;
+            .inverse_bytes_scratch(products, wide_row, scratch);
 
         let full = left_count + right_count - 1;
         let out_rows = full.min(precision);
@@ -484,9 +537,9 @@ impl ConvolutionDomain for fgf::Mersenne31 {
                         .expect("im limb"),
                 );
                 debug_assert_eq!(im, 0, "embedded convolution leaves zero imaginary limbs");
-                let destination = &mut output[(degree * batch + lane) * fgf::Mersenne31::BYTES..]
-                    [..fgf::Mersenne31::BYTES];
-                fgf::Mersenne31::encode(destination, fgf::mersenne31::Elem::from_raw(re));
+                let destination =
+                    &mut output[(degree * batch + lane) * Mersenne31::BYTES..][..Mersenne31::BYTES];
+                Mersenne31::encode(destination, Elem::<Mersenne31>::from_raw(re));
             }
         }
         Ok(())
@@ -500,13 +553,13 @@ impl ConvolutionDomain for fgf::Mersenne31 {
 #[cfg(feature = "fft")]
 fn embed_rows<Base>(rows: &[u8], count: usize, batch: usize, destination: &mut [u8])
 where
-    Base: FieldKernels,
+    Base: FieldBuffer,
 {
     let wide_row = batch * QuadMersenne31::BYTES;
     for degree in 0..count {
         for lane in 0..batch {
             let source = (degree * batch + lane) * Base::BYTES;
-            let value = Base::decode(&rows[source..source + Base::BYTES]).add(Base::Elem::ZERO);
+            let value = Base::decode(&rows[source..source + Base::BYTES]).add(Elem::<Base>::ZERO);
             let mut encoded = [0_u8; 8];
             Base::encode(&mut encoded[..Base::BYTES], value);
             let target = degree * wide_row + lane * QuadMersenne31::BYTES;
@@ -543,21 +596,21 @@ macro_rules! impl_karatsuba_only_domain {
 // loses everywhere under the field-order ceiling (see
 // `bench-records/routing-gf8d-20260925.md`), so no prepared product route
 // consumes its upstream kernels.
-impl_karatsuba_only_domain!(fgf::Gf8D);
+impl_karatsuba_only_domain!(Gf8D);
 // Without `fft`, every other field is schoolbook/Karatsuba-only.
 #[cfg(not(feature = "fft"))]
 impl_karatsuba_only_domain!(
-    fgf::Gf8B,
-    fgf::Gf16,
-    fgf::Gf32,
-    fgf::Gf64,
-    fgf::FanPaar8,
-    fgf::FanPaar16,
-    fgf::FanPaar32,
-    fgf::FanPaar64,
-    fgf::Goldilocks,
-    fgf::Mersenne31,
-    fgf::QuadMersenne31,
+    Gf8B,
+    Gf16,
+    Gf32,
+    Gf64,
+    FanPaar8,
+    FanPaar16,
+    FanPaar32,
+    FanPaar64,
+    Goldilocks,
+    Mersenne31,
+    QuadMersenne31,
 );
 
 // ---------------------------------------------------------------------------
@@ -569,8 +622,9 @@ impl_karatsuba_only_domain!(
 /// [`multiply_rows_into`] any number of times: every execution inside the
 /// prepared capacity — fallback or transform route — allocates nothing. The
 /// constructor pre-warms the Karatsuba slots and caches a transform plan
-/// for every transform size the maximum can request, so even the first
-/// transform-routed execution is allocation-free.
+/// for every transform size the maximum can request that the field's route
+/// and the address space admit, so even the first transform-routed
+/// execution is allocation-free.
 /// [`ConvolutionScratch::prepare_transform`] remains for callers that want
 /// an explicit confirmation, and is idempotent.
 pub struct ConvolutionScratch<F: PolynomialField> {
@@ -593,8 +647,13 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError::Config`] when a derived byte length overflows
-    /// or the buffers cannot be reserved.
+    /// Returns [`ProductError::Config`] when one of this crate's own
+    /// reservations overflows or cannot be reserved. An additive transform
+    /// whose work buffers cannot be represented is an error; an NTT scratch
+    /// that cannot be allocated leaves that transform route uncached, so
+    /// executions fall back. Transform-plan construction panics (NTT routes)
+    /// or aborts (additive-FFT routes) when the transform crate cannot
+    /// allocate a plan table.
     pub fn new(
         max_left: usize,
         max_right: usize,
@@ -657,9 +716,10 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             let mut size = 1_usize;
             while size <= top {
                 prepared.prepare_transform_size(size, batch_capacity)?;
-                size = size.checked_mul(2).ok_or(ConfigError::GeometryOverflow {
-                    context: "prepared transform size ladder",
-                })?;
+                // `top` never exceeds the largest representable power of
+                // two, so a saturated step exits the ladder instead of
+                // overflowing.
+                size = size.saturating_mul(2);
             }
         }
         Ok(prepared)
@@ -676,8 +736,11 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError::Config`] when the work buffers cannot be
-    /// reserved.
+    /// Returns [`ProductError::Config`] when one of this crate's own work
+    /// buffers cannot be represented or reserved. An NTT scratch that cannot
+    /// be allocated leaves the size uncached instead. Transform-plan
+    /// construction panics (NTT routes) or aborts (additive-FFT routes) when
+    /// the transform crate cannot allocate a plan table.
     pub fn prepare_transform(
         &mut self,
         full_size: usize,
@@ -700,10 +763,11 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
         // Plans and buffers serve any lane count within the capacity: build
         // them once at the largest batch this scratch accepts.
         let lanes = batch.max(self.max_batch);
-        let Some(plan) = F::build_plan(transform_size, lanes) else {
+        // A size above the route's cap is "no route": nothing is cached and
+        // the execution path falls back (or errors, under a forced route).
+        if !F::admits_size(transform_size) {
             return Ok(());
-        };
-        let (operands, products, conversion) = F::work_bytes(transform_size, lanes)?;
+        }
         let grow = |buffer: &mut Vec<u8>, required: usize, context: &'static str| {
             if buffer.len() < required {
                 buffer
@@ -717,13 +781,39 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             }
             Result::<(), ProductError>::Ok(())
         };
-        grow(&mut self.operands, operands, "prepared transform operands")?;
-        grow(&mut self.products, products, "prepared transform products")?;
-        grow(
-            &mut self.conversion,
-            conversion,
-            "prepared transform conversion",
-        )?;
+        let plan = if F::ROUTE == Route::Afft {
+            // Validate and reserve the work buffers before constructing the
+            // additive plan, so a geometry that cannot be represented never
+            // allocates a plan first.
+            let (operands, products, conversion) = F::work_bytes(transform_size, lanes)?;
+            grow(&mut self.operands, operands, "prepared transform operands")?;
+            grow(&mut self.products, products, "prepared transform products")?;
+            grow(
+                &mut self.conversion,
+                conversion,
+                "prepared transform conversion",
+            )?;
+            let Some(plan) = F::build_plan(transform_size, lanes) else {
+                return Ok(());
+            };
+            plan
+        } else {
+            // NTT routes carry their execution scratch in the plan; an
+            // allocation refusal there is "no route", decided before any
+            // work buffer is sized or reserved.
+            let Some(plan) = F::build_plan(transform_size, lanes) else {
+                return Ok(());
+            };
+            let (operands, products, conversion) = F::work_bytes(transform_size, lanes)?;
+            grow(&mut self.operands, operands, "prepared transform operands")?;
+            grow(&mut self.products, products, "prepared transform products")?;
+            grow(
+                &mut self.conversion,
+                conversion,
+                "prepared transform conversion",
+            )?;
+            plan
+        };
         self.plans.push((transform_size, plan));
         Ok(())
     }
@@ -742,9 +832,12 @@ impl<F: PolynomialField> core::fmt::Debug for ConvolutionScratch<F> {
 }
 
 /// The transform size covering a full product of `full_size` coefficients.
+///
+/// Zero when no power of two represents the size; the transform route is
+/// then unavailable.
 #[cfg(feature = "fft")]
 fn transform_size_of(full_size: usize) -> usize {
-    full_size.next_power_of_two()
+    full_size.checked_next_power_of_two().unwrap_or(0)
 }
 
 #[cfg(not(feature = "fft"))]
@@ -1066,7 +1159,8 @@ fn auto_uses_transform<F: PolynomialField>(
 /// shorter operand reaches the field's one-shot crossover, a transform plan
 /// is available, and the engine accepts the internally generated buffers.
 /// Every other case leaves route selection to the caller.
-pub(crate) fn oneshot_ntt_product<F: FieldKernels>(
+#[cfg_attr(not(feature = "fft"), allow(clippy::extra_unused_type_parameters))]
+pub(crate) fn oneshot_ntt_product<F: FieldBuffer>(
     left: &[u8],
     left_count: usize,
     right: &[u8],
@@ -1131,7 +1225,7 @@ fn oneshot_buffer(bytes: usize) -> Option<Vec<u8>> {
 
 /// Run the field's NTT engine once over freshly allocated work buffers.
 #[cfg(feature = "fft")]
-fn oneshot_ntt_convolve<F: ConvolutionDomain>(
+fn oneshot_ntt_convolve<F: ConvolutionDomain + fgf::HasGenerator>(
     left: &[u8],
     left_count: usize,
     right: &[u8],
@@ -1139,7 +1233,7 @@ fn oneshot_ntt_convolve<F: ConvolutionDomain>(
 ) -> Option<Vec<u8>> {
     let full = left_count.checked_add(right_count)?.checked_sub(1)?;
     let size = full.checked_next_power_of_two()?;
-    let mut route = NttRoute::<F>::new(size, F::BYTES)?;
+    let mut route = NttRoute::<F>::new(size, 1)?;
     let (operands_bytes, products_bytes, _) = F::work_bytes(size, 1).ok()?;
     let output_bytes = checked_product("polynomial product coefficients", full, F::BYTES).ok()?;
     let mut operands = oneshot_buffer(operands_bytes)?;
@@ -1156,8 +1250,7 @@ fn oneshot_ntt_convolve<F: ConvolutionDomain>(
         &mut operands,
         &mut products,
         &mut output,
-    )
-    .ok()?;
+    );
     Some(output)
 }
 
@@ -1211,8 +1304,12 @@ fn auto_uses_transform<F: PolynomialField>(
     false
 }
 
-/// Copy lane `lane`'s coefficients out of coefficient-major rows.
-fn gather_lane<F: FieldKernels>(
+/// Gather lane `lane`'s coefficients into single-lane rows, canonicalized.
+///
+/// Reading through the scalar element canonicalizes each lane, so a
+/// noncanonical raw encoding cannot reach the packed multiply kernels; some
+/// upstream prime-field kernels require canonical (`0..p`) input lanes.
+fn gather_lane<F: FieldBuffer>(
     rows: &[u8],
     count: usize,
     batch: usize,
@@ -1222,12 +1319,13 @@ fn gather_lane<F: FieldKernels>(
     for degree in 0..count {
         let source = (degree * batch + lane) * F::BYTES;
         let destination = degree * F::BYTES;
-        out[destination..destination + F::BYTES].copy_from_slice(&rows[source..source + F::BYTES]);
+        let value = F::decode(&rows[source..source + F::BYTES]).add(Elem::<F>::ZERO);
+        F::encode(&mut out[destination..destination + F::BYTES], value);
     }
 }
 
 /// Copy lane `lane`'s first `count` coefficients into coefficient-major rows.
-fn scatter_lane<F: FieldKernels>(
+fn scatter_lane<F: FieldBuffer>(
     lanes: &[u8],
     count: usize,
     batch: usize,
@@ -1247,20 +1345,17 @@ mod tests {
 
     #[test]
     fn transform_free_domain_needs_no_work_buffers() {
-        assert_eq!(
-            <fgf::Gf8D as ConvolutionDomain>::work_bytes(8, 2),
-            Ok((0, 0, 0))
-        );
-        let mut scratch = ConvolutionScratch::<fgf::Gf8D>::new(0, 0, 1).unwrap();
+        assert_eq!(<Gf8D as ConvolutionDomain>::work_bytes(8, 2), Ok((0, 0, 0)));
+        let mut scratch = ConvolutionScratch::<Gf8D>::new(0, 0, 1).unwrap();
         scratch.prepare_transform_size(0, 1).unwrap();
     }
 
     #[test]
     #[should_panic(expected = "this field has no transform route")]
     fn transform_free_domain_rejects_transform_execution() {
-        let mut plan = NoPlan::<fgf::Gf8D>::default();
+        let mut plan = NoPlan::<Gf8D>::default();
         let mut empty = [];
-        <fgf::Gf8D as ConvolutionDomain>::transform_rows(TransformRows {
+        <Gf8D as ConvolutionDomain>::transform_rows(TransformRows {
             left: &[],
             left_count: 0,
             right: &[],

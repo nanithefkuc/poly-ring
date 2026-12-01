@@ -16,9 +16,10 @@ use super::lane::{LaneScratch, evaluate_lane_packed_into};
 use super::multipoint::MULTIPOINT_LANE_STEP_CROSSOVER;
 use crate::error::HasseError;
 use crate::eval::{RemainderScratch, RemainderTree};
+use crate::fields::characteristic;
 use crate::jet::{JetPlan, JetScratch};
 use crate::poly::{Polynomial, PolynomialField};
-use fgf::field::Elem;
+use fgf::{Elem, FieldElem};
 
 /// A prepared weighted multipoint evaluation request.
 ///
@@ -32,7 +33,7 @@ use fgf::field::Elem;
 /// points stay separate in caller order. There is no `W ≤ field order`
 /// restriction: multiplicity is not a count of distinct field elements.
 pub struct MultiplicityPlan<F: PolynomialField> {
-    points: Vec<F::Elem>,
+    points: Vec<Elem<F>>,
     multiplicities: Vec<usize>,
     offsets: Vec<usize>,
     max_coefficients: usize,
@@ -85,7 +86,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     /// length, and the geometry, allocation, and product errors of the
     /// underlying constructions.
     pub fn new(
-        points: &[F::Elem],
+        points: &[Elem<F>],
         multiplicities: &[usize],
         max_coefficients: usize,
     ) -> Result<Self, HasseError> {
@@ -114,7 +115,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         // reach a packed kernel or a stored modulus.
         let mut canonical = reserved(points.len(), "multiplicity points")?;
         for &point in points {
-            canonical.push(point.add(F::Elem::ZERO));
+            canonical.push(point.add(Elem::<F>::ZERO));
         }
 
         // Weighted moduli (X − a)^s, by exponentiation through univariate
@@ -170,7 +171,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     ///
     /// As [`MultiplicityPlan::new`].
     pub fn uniform(
-        points: &[F::Elem],
+        points: &[Elem<F>],
         multiplicity: usize,
         max_coefficients: usize,
     ) -> Result<Self, HasseError> {
@@ -181,7 +182,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
 
     /// The prepared points, in caller order.
     #[must_use]
-    pub fn points(&self) -> &[F::Elem] {
+    pub fn points(&self) -> &[Elem<F>] {
         &self.points
     }
 
@@ -303,9 +304,9 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     /// must hold exactly `total_weight` elements.
     pub fn evaluate_into(
         &self,
-        coefficients: &[F::Elem],
+        coefficients: &[Elem<F>],
         scratch: &mut MultiplicityScratch<F>,
-        output: &mut [F::Elem],
+        output: &mut [Elem<F>],
     ) -> Result<(), HasseError> {
         let count = coefficients.len();
         let input_bytes = count
@@ -453,7 +454,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         // Odd characteristic runs through a canonicalized copy, so the
         // caller's raw prime lanes never reach a packed kernel.
         let input_bytes_total = coefficient_count * row_bytes;
-        if F::CHARACTERISTIC == 2 {
+        if characteristic::<F>() == 2 {
             self.tree
                 .remainders_into(
                     coefficients,
@@ -472,7 +473,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             staged[..input_bytes_total].copy_from_slice(coefficients);
             for slot in staged[..input_bytes_total].chunks_exact_mut(F::BYTES) {
                 let value = F::decode(slot);
-                F::encode(slot, value.add(F::Elem::ZERO));
+                F::encode(slot, value.add(Elem::<F>::ZERO));
             }
             let result = self
                 .tree
@@ -509,8 +510,8 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     }
 
     /// The weighted modulus `(X − a)^weight`, `1` at weight zero.
-    fn weighted_modulus(point: F::Elem, weight: usize) -> Result<Polynomial<F>, HasseError> {
-        let base = Polynomial::from_coefficients(&[point.neg(), F::Elem::ONE])
+    fn weighted_modulus(point: Elem<F>, weight: usize) -> Result<Polynomial<F>, HasseError> {
+        let base = Polynomial::from_coefficients(&[point.neg(), Elem::<F>::ONE])
             .map_err(HasseError::from)?;
         let mut result = Polynomial::one().map_err(HasseError::from)?;
         let mut remaining = weight;

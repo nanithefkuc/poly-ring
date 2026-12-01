@@ -18,8 +18,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::Elem as _;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::FieldElem as _;
 use fgf::ops;
 
 use crate::error::{ConfigError, PolynomialError};
@@ -101,7 +101,7 @@ impl KaratsubaScratch {
 ///
 /// The coefficient-aligned product expectation holds for the byte-exact
 /// recombination this function computes itself.
-pub fn karatsuba_multiply<F: FieldKernels>(
+pub fn karatsuba_multiply<F: FieldBuffer>(
     a: &Polynomial<F>,
     b: &Polynomial<F>,
 ) -> Result<Polynomial<F>, PolynomialError> {
@@ -137,7 +137,7 @@ pub fn karatsuba_multiply<F: FieldKernels>(
 }
 
 /// Accumulate the packed schoolbook convolution `a · b` into zeroed `dst`.
-pub(crate) fn schoolbook_into<F: FieldKernels>(dst: &mut [u8], a: &[u8], b: &[u8]) {
+pub(crate) fn schoolbook_into<F: FieldBuffer>(dst: &mut [u8], a: &[u8], b: &[u8]) {
     debug_assert_eq!(dst.len() + F::BYTES, a.len() + b.len());
     for index in 0..b.len() / F::BYTES {
         let scale = F::decode(&b[index * F::BYTES..(index + 1) * F::BYTES]);
@@ -155,7 +155,7 @@ pub(crate) fn schoolbook_into<F: FieldKernels>(dst: &mut [u8], a: &[u8], b: &[u8
 /// Only the common full-element overlap is touched: the recombination
 /// deliberately writes products whose tails fall past the truncated
 /// destination, and those coefficients cannot affect an in-range result.
-fn add_into<F: FieldKernels>(destination: &mut [u8], offset: usize, source: &[u8]) {
+fn add_into<F: FieldBuffer>(destination: &mut [u8], offset: usize, source: &[u8]) {
     let Some(window) = destination.get_mut(offset..) else {
         return;
     };
@@ -166,7 +166,7 @@ fn add_into<F: FieldKernels>(destination: &mut [u8], offset: usize, source: &[u8
 }
 
 /// Subtract `source` from `destination` at `offset`, element for element.
-fn sub_into<F: FieldKernels>(destination: &mut [u8], offset: usize, source: &[u8]) {
+fn sub_into<F: FieldBuffer>(destination: &mut [u8], offset: usize, source: &[u8]) {
     let Some(window) = destination.get_mut(offset..) else {
         return;
     };
@@ -177,7 +177,7 @@ fn sub_into<F: FieldKernels>(destination: &mut [u8], offset: usize, source: &[u8
 }
 
 /// Write the Karatsuba product of packed `a` and `b` into zeroed `dst`.
-pub(crate) fn karatsuba_into<F: FieldKernels>(
+pub(crate) fn karatsuba_into<F: FieldBuffer>(
     dst: &mut [u8],
     a: &[u8],
     b: &[u8],
@@ -246,7 +246,7 @@ pub(crate) fn karatsuba_into<F: FieldKernels>(
 
 /// Add one packed operand into another (in-place field addition), matching
 /// element boundaries from the start.
-fn add_elementwise<F: FieldKernels>(destination: &mut [u8], source: &[u8]) {
+fn add_elementwise<F: FieldBuffer>(destination: &mut [u8], source: &[u8]) {
     // Only the common full-element prefix: operands may differ in length,
     // and the tail of the longer one is left untouched.
     let overlap = destination.len().min(source.len());
@@ -261,8 +261,8 @@ mod tests {
     #[test]
     fn out_of_range_recombination_is_ignored() {
         let mut destination = [0_u8; 1];
-        add_into::<fgf::Gf8B>(&mut destination, 2, &[1]);
-        sub_into::<fgf::Gf8B>(&mut destination, 2, &[1]);
+        add_into::<crate::fields::Gf8B>(&mut destination, 2, &[1]);
+        sub_into::<crate::fields::Gf8B>(&mut destination, 2, &[1]);
         assert_eq!(destination, [0]);
     }
 }

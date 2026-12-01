@@ -9,13 +9,14 @@
 
 #![cfg(feature = "fft")]
 
-use fgf::{Gf16, gf16};
+use crate::fields::Gf16;
+use fgf::Elem;
 use poly_ring::{
     AlekhnovichLimits, AlekhnovichScratch, Polynomial, alekhnovich_roots, alekhnovich_roots_into,
 };
 
-fn g16(value: u16) -> gf16::Elem {
-    gf16::Elem::from_raw(value)
+fn g16(value: u16) -> Elem<Gf16> {
+    Elem::<Gf16>::from_raw(value)
 }
 
 fn forced_limits(
@@ -35,7 +36,7 @@ fn forced_limits(
 }
 
 /// Build `Q(X, Y) = f(X) + Y`.
-fn with_root(coefficients: &[gf16::Elem]) -> Vec<Polynomial<Gf16>> {
+fn with_root(coefficients: &[Elem<Gf16>]) -> Vec<Polynomial<Gf16>> {
     let f = Polynomial::<Gf16>::from_coefficients(coefficients).expect("f");
     let one = Polynomial::<Gf16>::one().expect("one");
     vec![f, one]

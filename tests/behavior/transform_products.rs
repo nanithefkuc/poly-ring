@@ -1,9 +1,9 @@
 //! Transform products behavior and error boundaries.
 #![cfg(feature = "fft")]
 
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf16, Gf32};
+use crate::fields::{Gf16, Gf32};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::Polynomial;
 
 use crate::oracles;
@@ -70,7 +70,7 @@ fn afft_scratch_reuse_across_geometries_stays_exact() {
 fn row_slice_affine_substitution_with_shift_matches() {
     use poly_ring::{BivariatePolynomial, PolynomialProductScratch};
 
-    fn rows<F: FieldKernels>(rows: &[&[F::Elem]]) -> BivariatePolynomial<F> {
+    fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
         BivariatePolynomial::from_y_coefficients(
             rows.iter()
                 .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -79,8 +79,8 @@ fn row_slice_affine_substitution_with_shift_matches() {
     }
 
     // Q(X,Y) = (1 + X) + (1 + X)Y + Y^2 over Gf16, prefix 1 + X, shift 2.
-    let one = <Gf16 as Field>::Elem::ONE;
-    let x = <Gf16 as Field>::GENERATOR;
+    let one = Elem::<Gf16>::ONE;
+    let x = Elem::<Gf16>::GENERATOR;
     let q = rows::<Gf16>(&[&[one, x], &[one, x], &[one]]);
     let prefix = Polynomial::<Gf16>::from_coefficients(&[one, x]).expect("prefix");
     let expected = q
@@ -108,12 +108,8 @@ fn row_slice_affine_substitution_with_shift_matches() {
     let z = noise::<Gf16>(1, 0xE306)[0];
     let candidate = prefix
         .add(
-            &Polynomial::from_coefficients(&[
-                <Gf16 as Field>::Elem::ZERO,
-                <Gf16 as Field>::Elem::ZERO,
-                z,
-            ])
-            .expect("shift"),
+            &Polynomial::from_coefficients(&[Elem::<Gf16>::ZERO, Elem::<Gf16>::ZERO, z])
+                .expect("shift"),
         )
         .expect("candidate");
     // The row-slice output and the bivariate substitution agree row by
@@ -126,9 +122,9 @@ fn row_slice_affine_substitution_with_shift_matches() {
     let _ = direct;
     for seed in 0..4 {
         let point = noise::<Gf16>(1, 0xE310 + seed)[0];
-        let mut total = <Gf16 as Field>::Elem::ZERO;
+        let mut total = Elem::<Gf16>::ZERO;
         for (target_y, row) in output.iter().enumerate() {
-            total = total.add(row.evaluate(point).mul(point.pow((target_y * 2) as u64)));
+            total = total.add(row.evaluate(point).mul(point.pow((target_y * 2) as u128)));
         }
         assert_eq!(
             total,
@@ -136,8 +132,8 @@ fn row_slice_affine_substitution_with_shift_matches() {
                 .y_coefficients()
                 .iter()
                 .enumerate()
-                .fold(<Gf16 as Field>::Elem::ZERO, |acc, (t, row)| {
-                    acc.add(row.evaluate(point).mul(point.pow((t * 2) as u64)))
+                .fold(Elem::<Gf16>::ZERO, |acc, (t, row)| {
+                    acc.add(row.evaluate(point).mul(point.pow((t * 2) as u128)))
                 }),
             "seed {seed} diverged"
         );

@@ -7,8 +7,9 @@
 //! agreement suites never take.
 
 #![cfg(feature = "fft")]
-use fgf::field::Field;
-use fgf::{Gf8B, Gf16, Gf32, gf8b};
+mod fields;
+use fgf::Elem;
+use fields::{Gf8B, Gf16, Gf32};
 use poly_ring::{ConfigError, Polynomial, ProductError};
 
 mod oracles;
@@ -53,8 +54,8 @@ fn with_gate<R>(bytes: usize, operation: impl FnOnce() -> R) -> R {
     operation()
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// A full product whose power-of-two size overflows the address space is a
@@ -94,9 +95,13 @@ fn forced_afft_on_unrepresentable_size_is_a_checked_failure() {
         &mut scratch,
     )
     .map(|_| ());
-    assert!(
-        matches!(result, Err(ProductError::Plan(_))),
-        "oversized forced AFFT must fail as a plan error, got {result:?}"
+    assert_eq!(
+        result,
+        Err(ProductError::Plan {
+            size: 1024,
+            cap: 256,
+        }),
+        "oversized forced AFFT must fail as a plan error"
     );
     // `Auto` on the same geometry falls back to schoolbook and stays
     // exact against the naive oracle.
@@ -283,8 +288,8 @@ fn row_slice_affine_power_failure_and_shift_overflow() {
     };
 
     // Three Y rows over Gf16; prefix 1 + X.
-    let one = <Gf16 as Field>::Elem::ONE;
-    let x = <Gf16 as Field>::GENERATOR;
+    let one = Elem::<Gf16>::ONE;
+    let x = Elem::<Gf16>::GENERATOR;
     let rows = vec![
         Polynomial::<Gf16>::from_coefficients(&[one, x]).expect("row"),
         Polynomial::<Gf16>::from_coefficients(&[x]).expect("row"),

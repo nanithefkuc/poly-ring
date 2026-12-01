@@ -7,19 +7,19 @@
 //! variants with their payloads, and the `fft`-gated interpolation entry
 //! points.
 
-use fgf::Gf8B;
+use crate::fields::Gf8B;
 #[cfg(feature = "fft")]
-use fgf::Gf16;
+use crate::fields::Gf16;
 #[cfg(feature = "fft")]
-use fgf::Gf32;
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
+use crate::fields::Gf32;
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{
     ConfigError, DomainError, DomainScratch, EvalError, EvaluationBackend, EvaluationDomain,
     MultipointScratch, NewtonBasis, Polynomial, evaluate_multipoint_into, interpolate_lagrange,
 };
 
-fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -32,7 +32,7 @@ fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
         .collect()
 }
 
-fn distinct_points<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -48,7 +48,7 @@ fn distinct_points<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
     points
 }
 
-fn noise_poly<F: FieldKernels>(len: usize, seed: u64) -> Polynomial<F> {
+fn noise_poly<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
     Polynomial::from_coefficients(&noise::<F>(len, seed)).expect("noise polynomial")
 }
 
@@ -126,7 +126,7 @@ fn default_multipoint_scratch_evaluates() {
     evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch).expect("evaluate");
     let mut horner = Vec::new();
     for point in &points {
-        let mut value = <Gf8B as Field>::Elem::ZERO;
+        let mut value = Elem::<Gf8B>::ZERO;
         for coefficient in polynomial.coefficients().rev() {
             value = value.mul(*point).add(coefficient);
         }
@@ -164,7 +164,7 @@ fn subspace_sizes_reject_non_subspaces_and_overcapacity() {
         Err(DomainError::NotSubspace { size: 8, limit: 8 })
     );
     // A repeated basis vector is linearly dependent.
-    let generator = <Gf8B as Field>::GENERATOR;
+    let generator = Elem::<Gf8B>::GENERATOR;
     assert_eq!(
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(4, &[generator, generator])
             .map(|_| ()),
@@ -183,16 +183,36 @@ fn subspace_sizes_reject_non_subspaces_and_overcapacity() {
 #[cfg(feature = "fft")]
 #[test]
 fn oversized_subspace_reports_the_plan_failure() {
-    use butterfly_fft::kernel::ButterflyKernels;
-
-    fn check<F: FieldKernels + ButterflyKernels>() {}
-    check::<Gf32>();
     // 2^21 points fit in GF(2^32) but exceed the transform domain cap of
     // 2^20: the plan construction fails and the domain reports it.
-    assert!(matches!(
+    assert_eq!(
         EvaluationDomain::<Gf32>::additive_subspace(1 << 21).map(|_| ()),
-        Err(DomainError::TransformPlan(_))
-    ));
+        Err(DomainError::TransformPlan {
+            size: 1 << 21,
+            cap: 1 << 20,
+        })
+    );
+}
+
+/// An affine coset beyond the field's plan cap reports the rejected size and
+/// the cap, even though its basis is valid.
+#[cfg(feature = "fft")]
+#[test]
+fn oversized_affine_coset_reports_the_plan_cap() {
+    let basis: Vec<_> = (0..21)
+        .map(|bit| {
+            let bytes = (1_u128 << bit).to_le_bytes();
+            <Gf32 as FieldBuffer>::decode(&bytes[..Gf32::BYTES])
+        })
+        .collect();
+    assert_eq!(
+        EvaluationDomain::<Gf32>::affine_coset_with_basis(1 << 21, &basis, Elem::<Gf32>::ZERO)
+            .map(|_| ()),
+        Err(DomainError::TransformPlan {
+            size: 1 << 21,
+            cap: 1 << 20,
+        })
+    );
 }
 
 /// Small arbitrary domains evaluate through Horner and interpolate through
@@ -213,7 +233,7 @@ fn small_domains_take_the_scalar_paths() {
         .evaluate(&polynomial, &mut scratch)
         .expect("evaluate");
     for (point, value) in points.iter().zip(&values) {
-        let mut expected = <Gf16 as Field>::Elem::ZERO;
+        let mut expected = Elem::<Gf16>::ZERO;
         for coefficient in polynomial.coefficients().rev() {
             expected = expected.mul(*point).add(coefficient);
         }
@@ -261,15 +281,15 @@ fn structured_domains_report_transform_backends() {
 fn explicit_basis_cosets_enumerate_the_shifted_span() {
     let mut scratch = DomainScratch::<Gf16>::new();
     let polynomial = noise_poly::<Gf16>(9, 0xE080);
-    let one = <Gf16 as Field>::Elem::ONE;
-    let generator = <Gf16 as Field>::GENERATOR;
+    let one = Elem::<Gf16>::ONE;
+    let generator = Elem::<Gf16>::GENERATOR;
     let basis = [one, generator];
     let shift = generator.mul(generator);
     let coset = EvaluationDomain::<Gf16>::affine_coset_with_basis(4, &basis, shift).expect("coset");
     assert_eq!(coset.len(), 4);
     let values = coset.evaluate(&polynomial, &mut scratch).expect("evaluate");
     for (point, value) in coset.points().iter().zip(&values) {
-        let mut expected = <Gf16 as Field>::Elem::ZERO;
+        let mut expected = Elem::<Gf16>::ZERO;
         for coefficient in polynomial.coefficients().rev() {
             expected = expected.mul(*point).add(coefficient);
         }
@@ -332,7 +352,7 @@ fn subspace_interpolation_inverts_subspace_evaluation() {
     use butterfly_fft::transform::TransformPlan;
     use poly_ring::{TransformScratch, evaluate_subspace, interpolate_subspace};
 
-    let plan = TransformPlan::<Gf16>::new(16).expect("plan");
+    let plan = TransformPlan::<Gf16>::new(16);
     let mut scratch = TransformScratch::default();
     let polynomial = noise_poly::<Gf16>(11, 0xE0A0);
     let values = evaluate_subspace(&polynomial, &plan, &mut scratch).expect("evaluate");
@@ -360,7 +380,7 @@ fn default_transform_scratch_evaluates() {
     use butterfly_fft::transform::TransformPlan;
     use poly_ring::{TransformScratch, evaluate_subspace_into};
 
-    let plan = TransformPlan::<Gf8B>::new(8).expect("plan");
+    let plan = TransformPlan::<Gf8B>::new(8);
     let mut scratch = TransformScratch::default();
     let polynomial = noise_poly::<Gf8B>(8, 0xE0B0);
     let mut values = Vec::new();

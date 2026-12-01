@@ -1,21 +1,25 @@
 //! The prepared remainder tree against an independent scalar long-division
 //! oracle, plus its steady-state zero-allocation proof.
 
+mod fields;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
+use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::{Polynomial, PolynomialError, ProductError, RemainderTree};
 
 // ---------------------------------------------------------------------------
 // Independent oracle: long division by hand over scalar elements.
 
-fn oracle_remainder<F: FieldKernels>(dividend: &[F::Elem], divisor: &[F::Elem]) -> Vec<F::Elem> {
+fn oracle_remainder<F: FieldBuffer + fgf::HasGenerator>(
+    dividend: &[Elem<F>],
+    divisor: &[Elem<F>],
+) -> Vec<Elem<F>> {
     let divisor_degree = divisor.len() - 1;
-    let mut remainder: Vec<F::Elem> = dividend.to_vec();
+    let mut remainder: Vec<Elem<F>> = dividend.to_vec();
     let leading = divisor[divisor_degree];
     loop {
         let degree = match remainder.iter().rposition(|c| !c.is_zero()) {
@@ -29,11 +33,11 @@ fn oracle_remainder<F: FieldKernels>(dividend: &[F::Elem], divisor: &[F::Elem]) 
         }
     }
     remainder.truncate(divisor_degree);
-    remainder.resize(divisor_degree, F::Elem::ZERO);
+    remainder.resize(divisor_degree, Elem::<F>::ZERO);
     remainder
 }
 
-fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -46,16 +50,16 @@ fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
         .collect()
 }
 
-fn poly<F: FieldKernels>(coefficients: &[F::Elem]) -> Polynomial<F> {
+fn poly<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Polynomial<F> {
     Polynomial::from_coefficients(coefficients).expect("polynomial")
 }
 
-fn small_points<F: FieldKernels>(count: usize) -> Vec<F::Elem> {
+fn small_points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
     (0..count)
         .map(|index| {
-            let mut value = F::Elem::ONE;
+            let mut value = Elem::<F>::ONE;
             for _ in 0..index {
-                value = value.add(F::Elem::ONE);
+                value = value.add(Elem::<F>::ONE);
             }
             value
         })
@@ -64,15 +68,15 @@ fn small_points<F: FieldKernels>(count: usize) -> Vec<F::Elem> {
 
 /// Run the tree over every lane and compare against the oracle per lane,
 /// declaring an explicit coefficient capacity for the prepared tree.
-fn check_tree_with_capacity<F: poly_ring::PolynomialField>(
-    dividend: &[F::Elem],
-    moduli: &[Vec<F::Elem>],
+fn check_tree_with_capacity<F: poly_ring::PolynomialField + fgf::HasGenerator>(
+    dividend: &[Elem<F>],
+    moduli: &[Vec<Elem<F>>],
     batch: usize,
     capacity: usize,
 ) {
     let modulus_polys: Vec<Polynomial<F>> = moduli.iter().map(|m| poly(m)).collect();
     let tree = RemainderTree::new(&modulus_polys, capacity).expect("tree");
-    let lanes: Vec<Vec<F::Elem>> = (0..batch)
+    let lanes: Vec<Vec<Elem<F>>> = (0..batch)
         .map(|lane| {
             let mut coefficients = dividend.to_vec();
             // Genuinely different polynomials per lane: rotate the noise.
@@ -117,9 +121,9 @@ fn check_tree_with_capacity<F: poly_ring::PolynomialField>(
 
 /// Run the tree over every lane and compare against the oracle per lane,
 /// with the capacity padded just past the dividend length.
-fn check_tree<F: poly_ring::PolynomialField>(
-    dividend: &[F::Elem],
-    moduli: &[Vec<F::Elem>],
+fn check_tree<F: poly_ring::PolynomialField + fgf::HasGenerator>(
+    dividend: &[Elem<F>],
+    moduli: &[Vec<Elem<F>>],
     batch: usize,
 ) {
     check_tree_with_capacity::<F>(dividend, moduli, batch, dividend.len() + 4)
@@ -127,33 +131,33 @@ fn check_tree<F: poly_ring::PolynomialField>(
 
 #[test]
 fn remainders_match_long_division_across_fields() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let dividend = noise::<F>(23, 0x5EED_0001);
         let points = small_points::<F>(4);
         // Nonmonic moduli (X − a)·c, a constant, and a cubic.
-        let scaled: Vec<F::Elem> = [points[0].neg(), F::Elem::ONE]
+        let scaled: Vec<Elem<F>> = [points[0].neg(), Elem::<F>::ONE]
             .iter()
             .map(|value| value.mul(points[2]))
             .collect();
         let cubic = [
             points[1].neg(),
-            F::Elem::ONE.add(F::Elem::ONE),
-            F::Elem::ZERO,
-            F::Elem::ONE,
+            Elem::<F>::ONE.add(Elem::<F>::ONE),
+            Elem::<F>::ZERO,
+            Elem::<F>::ONE,
         ]
         .to_vec();
-        let linear = vec![points[3].neg(), F::Elem::ONE];
+        let linear = vec![points[3].neg(), Elem::<F>::ONE];
         check_tree::<F>(
             &dividend,
             &[
                 scaled.clone(),
-                vec![F::Elem::ONE],
+                vec![Elem::<F>::ONE],
                 cubic.clone(),
                 linear.clone(),
             ],
             1,
         );
-        check_tree::<F>(&dividend, &[scaled, vec![F::Elem::ONE], cubic, linear], 3);
+        check_tree::<F>(&dividend, &[scaled, vec![Elem::<F>::ONE], cubic, linear], 3);
     }
     check::<Gf8B>();
     check::<Gf16>();
@@ -166,7 +170,7 @@ fn remainders_match_long_division_across_fields() {
 fn fixed_length_reversal_handles_leading_zero_head() {
     // X^10 + 1 divided by X^3 − 2 over Mersenne31: the reversed dividend has
     // a zero constant term, which breaks any normalized-reverse shortcut.
-    let mut dividend = vec![<Mersenne31 as Field>::Elem::from_raw(0); 11];
+    let mut dividend = vec![Elem::<Mersenne31>::from_raw(0); 11];
     dividend[0] = Mersenne31Elem::from_raw(1);
     dividend[10] = Mersenne31Elem::from_raw(1);
     let mut modulus = vec![Mersenne31Elem::from_raw(0); 4];
@@ -175,7 +179,7 @@ fn fixed_length_reversal_handles_leading_zero_head() {
     check_tree::<Mersenne31>(&dividend, &[modulus], 1);
 
     // D far above the total modulus degree: the root single reduction.
-    let mut long = vec![<Mersenne31 as Field>::Elem::from_raw(0); 600];
+    let mut long = vec![Elem::<Mersenne31>::from_raw(0); 600];
     long[0] = Mersenne31Elem::from_raw(7);
     long[599] = Mersenne31Elem::from_raw(3);
     let quadratic = vec![
@@ -190,29 +194,29 @@ fn fixed_length_reversal_handles_leading_zero_head() {
     check_tree::<Mersenne31>(&long, &[quadratic.clone(), linear, quadratic], 2);
 }
 
-use fgf::mersenne31::Elem as Mersenne31Elem;
+type Mersenne31Elem = Elem<Mersenne31>;
 
 #[test]
 fn heavily_unequal_and_repeated_moduli_hold() {
     let dividend = noise::<Gf8B>(131, 0x5EED_0002);
     let points = small_points::<Gf8B>(8);
-    let mut heavy = vec![Gf8B_Elem::ZERO; 65];
+    let mut heavy = vec![Gf8BElem::ZERO; 65];
     for (index, slot) in heavy.iter_mut().enumerate().take(64) {
         if index % 3 == 0 {
             *slot = noise::<Gf8B>(1, 0xAA + index as u64)[0];
         }
     }
-    heavy[64] = Gf8B_Elem::ONE;
+    heavy[64] = Gf8BElem::ONE;
     let mut moduli = vec![heavy];
     for point in &points {
-        moduli.push(vec![point.neg(), Gf8B_Elem::ONE]);
+        moduli.push(vec![point.neg(), Gf8BElem::ONE]);
     }
     // Repeated identical moduli keep separate leaves in caller order.
-    moduli.push(vec![points[0].neg(), Gf8B_Elem::ONE]);
+    moduli.push(vec![points[0].neg(), Gf8BElem::ONE]);
     check_tree::<Gf8B>(&dividend, &moduli, 1);
 }
 
-use fgf::gf8b::Elem as Gf8B_Elem;
+type Gf8BElem = Elem<Gf8B>;
 
 #[test]
 fn input_lengths_straddle_the_product_crossovers() {
@@ -221,14 +225,14 @@ fn input_lengths_straddle_the_product_crossovers() {
         let dividend = noise::<Gf8B>(len, 0x5EED_0003 + len as u64);
         let points = small_points::<Gf8B>(3);
         let moduli = vec![
-            vec![points[0].neg(), Gf8B_Elem::ONE],
+            vec![points[0].neg(), Gf8BElem::ONE],
             vec![
                 points[1].neg(),
-                Gf8B_Elem::ONE,
-                Gf8B_Elem::ZERO,
-                Gf8B_Elem::ONE,
+                Gf8BElem::ONE,
+                Gf8BElem::ZERO,
+                Gf8BElem::ONE,
             ],
-            vec![points[2].neg(), Gf8B_Elem::ONE],
+            vec![points[2].neg(), Gf8BElem::ONE],
         ];
         check_tree::<Gf8B>(&dividend, &moduli, 1);
     }
@@ -236,34 +240,34 @@ fn input_lengths_straddle_the_product_crossovers() {
 
 #[test]
 fn short_dividends_reduce_under_oversized_capacity() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let points = small_points::<F>(6);
         // Two monic heavies whose degrees exceed a short dividend, a
         // constant that contributes an empty output range, and mixed
         // smaller degrees.
         let mut heavy_33 = noise::<F>(33, 0x5EED_C001);
-        heavy_33.push(F::Elem::ONE);
+        heavy_33.push(Elem::<F>::ONE);
         let mut heavy_40 = noise::<F>(40, 0x5EED_C002);
-        heavy_40.push(F::Elem::ONE);
-        let constant = vec![points[1].add(F::Elem::ONE)];
+        heavy_40.push(Elem::<F>::ONE);
+        let constant = vec![points[1].add(Elem::<F>::ONE)];
         let quadratic = vec![
             points[2].neg(),
-            F::Elem::ONE.add(F::Elem::ONE),
-            F::Elem::ONE,
+            Elem::<F>::ONE.add(Elem::<F>::ONE),
+            Elem::<F>::ONE,
         ];
         let mut moduli = vec![
             heavy_33.clone(),
-            vec![points[3].neg(), F::Elem::ONE],
+            vec![points[3].neg(), Elem::<F>::ONE],
             constant,
             quadratic,
             heavy_40.clone(),
-            vec![points[4].neg(), F::Elem::ONE],
+            vec![points[4].neg(), Elem::<F>::ONE],
         ];
         // Many linears push the descent several levels deep, so a dividend
         // of a handful of rows is shorter than the tree itself, level by
         // level, not only at the root.
         for index in 0..64 {
-            moduli.push(vec![points[index % points.len()].neg(), F::Elem::ONE]);
+            moduli.push(vec![points[index % points.len()].neg(), Elem::<F>::ONE]);
         }
         let capacity = 512_usize;
 
@@ -310,7 +314,7 @@ fn noncanonical_prime_lanes_evaluate_their_field_values() {
 #[test]
 fn zero_modulus_is_rejected_and_geometry_errors_preserve_output() {
     let points = small_points::<Gf8B>(2);
-    let linear = vec![points[0].neg(), Gf8B_Elem::ONE];
+    let linear = vec![points[0].neg(), Gf8BElem::ONE];
     let _dividend = noise::<Gf8B>(5, 0x5EED_0004);
 
     assert_eq!(
@@ -370,7 +374,7 @@ fn empty_modulus_list_and_constant_moduli() {
         .expect("empty request");
     assert!(output.is_empty());
 
-    let constant = poly::<Gf8B>(&[Gf8B_Elem::from_raw(9)]);
+    let constant = poly::<Gf8B>(&[Gf8BElem::from_raw(9)]);
     let tree = RemainderTree::new(&[constant], 16).expect("constant tree");
     assert_eq!(tree.leaf_offsets(), &[0, 0]);
     let mut scratch = tree.scratch(1).expect("scratch");
@@ -386,7 +390,7 @@ fn modulus_degree_above_the_capacity_yields_zero_padded_remainder() {
     // A single heavy leaf whose degree exceeds `max_coefficients`: the
     // terminal slot must hold the modulus degree, and a shorter dividend
     // copies through zero-padded instead of slicing past the slot.
-    let x2 = poly::<Gf8B>(&[Gf8B_Elem::ZERO, Gf8B_Elem::ZERO, Gf8B_Elem::ONE]);
+    let x2 = poly::<Gf8B>(&[Gf8BElem::ZERO, Gf8BElem::ZERO, Gf8BElem::ONE]);
     let tree = RemainderTree::new(&[x2], 1).expect("tree");
     let mut scratch = tree.scratch(1).expect("scratch");
     let mut output = vec![0xAB_u8; 2 * Gf8B::BYTES];
@@ -394,7 +398,7 @@ fn modulus_degree_above_the_capacity_yields_zero_padded_remainder() {
         .expect("short dividend");
     let first = Gf8B::decode(&output[..Gf8B::BYTES]);
     let second = Gf8B::decode(&output[Gf8B::BYTES..2 * Gf8B::BYTES]);
-    assert_eq!((first, second), (Gf8B_Elem::from_raw(1), Gf8B_Elem::ZERO));
+    assert_eq!((first, second), (Gf8BElem::from_raw(1), Gf8BElem::ZERO));
 }
 
 #[test]
@@ -403,7 +407,7 @@ fn incompatible_scratch_is_rejected_before_any_mutation() {
     // across trees: the descent indexes per-depth slots and shared buffers
     // sized to the owning tree's bounds.
     let empty = RemainderTree::<Gf8B>::new(&[], 4).expect("empty tree");
-    let linear = poly::<Gf8B>(&[Gf8B_Elem::ZERO, Gf8B_Elem::ONE]);
+    let linear = poly::<Gf8B>(&[Gf8BElem::ZERO, Gf8BElem::ONE]);
     let tree = RemainderTree::new(&[linear], 4).expect("tree");
     let mut scratch = empty.scratch(1).expect("foreign scratch");
     let mut output = vec![0xAB_u8; Gf8B::BYTES];
@@ -463,18 +467,18 @@ where
 
 #[test]
 fn prepared_remainders_are_steady_state_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField>() {
+    fn run<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let points = small_points::<F>(4);
         let moduli: Vec<Polynomial<F>> = vec![
-            Polynomial::from_coefficients(&[points[0].neg(), F::Elem::ONE]).unwrap(),
+            Polynomial::from_coefficients(&[points[0].neg(), Elem::<F>::ONE]).unwrap(),
             Polynomial::from_coefficients(&[
                 points[1].neg(),
-                F::Elem::ONE,
-                F::Elem::ZERO,
-                F::Elem::ONE,
+                Elem::<F>::ONE,
+                Elem::<F>::ZERO,
+                Elem::<F>::ONE,
             ])
             .unwrap(),
-            Polynomial::from_coefficients(&[points[2].neg(), F::Elem::ONE]).unwrap(),
+            Polynomial::from_coefficients(&[points[2].neg(), Elem::<F>::ONE]).unwrap(),
         ];
         let batch = 4_usize;
         let max_count = 200_usize;
@@ -484,7 +488,7 @@ fn prepared_remainders_are_steady_state_zero_alloc() {
         let mut packed = vec![0_u8; max_count * row_bytes];
         let mut output = vec![0_u8; tree.leaf_offsets().last().copied().unwrap_or(0) * row_bytes];
 
-        let fill = |packed: &mut [u8], coefficients: &[F::Elem]| {
+        let fill = |packed: &mut [u8], coefficients: &[Elem<F>]| {
             for (degree, value) in coefficients.iter().enumerate() {
                 for lane in 0..batch {
                     let offset = (degree * batch + lane) * F::BYTES;
@@ -527,13 +531,13 @@ fn prepared_remainders_are_steady_state_zero_alloc() {
 // Forced transform routes: exact products through every field's transform
 // path (AFFT, NTT, embedded), against the schoolbook oracle.
 
-#[cfg(feature = "internals")]
+#[cfg(all(feature = "fft", feature = "internals"))]
 #[test]
 fn forced_transform_products_match_schoolbook() {
     use poly_ring::ConvolutionScratch;
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
 
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         for (left_count, right_count) in [(1_usize, 1), (5, 9), (33, 64), (100, 7)] {
             let full = left_count + right_count - 1;
             let left: Vec<u8> = (0..left_count)
@@ -559,8 +563,8 @@ fn forced_transform_products_match_schoolbook() {
             .expect("forced transform product");
 
             // Independent schoolbook oracle over scalar elements.
-            let expected: Vec<F::Elem> = {
-                let mut product = vec![F::Elem::ZERO; full];
+            let expected: Vec<Elem<F>> = {
+                let mut product = vec![Elem::<F>::ZERO; full];
                 for (i, a) in left.chunks(F::BYTES).map(F::decode).enumerate() {
                     for (j, b) in right.chunks(F::BYTES).map(F::decode).enumerate() {
                         product[i + j] = product[i + j].add(a.mul(b));
@@ -586,16 +590,16 @@ fn forced_transform_products_match_schoolbook() {
 }
 
 /// Encode an integer as a canonical field element's bytes.
-#[cfg(feature = "internals")]
+#[cfg(all(feature = "fft", feature = "internals"))]
 trait WriteValue {
     fn write_value(n: u64) -> Vec<u8>;
 }
 
-#[cfg(feature = "internals")]
+#[cfg(all(feature = "fft", feature = "internals"))]
 impl<F: poly_ring::PolynomialField> WriteValue for F {
     fn write_value(n: u64) -> Vec<u8> {
-        let mut value = F::Elem::ONE;
-        let mut total = F::Elem::ZERO;
+        let mut value = Elem::<F>::ONE;
+        let mut total = Elem::<F>::ZERO;
         let mut remaining = n;
         while remaining != 0 {
             if remaining & 1 != 0 {

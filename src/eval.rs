@@ -28,10 +28,10 @@ pub use transform::{
     interpolate_subspace, interpolate_subspace_into,
 };
 
-use fgf::kernel::FieldKernels;
+use fgf::{Elem, FieldBuffer};
 
 /// Find the first pair of equal points, if any.
-pub(crate) fn find_duplicate<F: FieldKernels>(points: &[F::Elem]) -> Option<(usize, usize)> {
+pub(crate) fn find_duplicate<F: FieldBuffer>(points: &[Elem<F>]) -> Option<(usize, usize)> {
     for second in 1..points.len() {
         if let Some(first) = points[..second]
             .iter()

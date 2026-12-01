@@ -1,6 +1,6 @@
 [package]
 name = "poly-ring"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.93"
 license = "MIT"
@@ -44,16 +44,16 @@ internals = []
 # at an exact release: a floating dependency is a format-break risk when the
 # dependency feeds wire bytes. Every consumer resolves this same release so
 # one `fgf` compiles.
-fgf = { version = "=1.2.1", default-features = false }
+fgf = { version = "=4.1.0", default-features = false }
 # Additive-FFT transforms for subspace/coset domains, composed (never
 # re-implemented) under the default-on `fft` feature.
-butterfly-fft = { version = "=1.0.2", optional = true, default-features = false }
+butterfly-fft = { version = "=2.0.0", optional = true, default-features = false }
 
 [dev-dependencies]
 # Tests and benches exercise the unstable internals facade directly; a
 # self dev-dependency turns that feature on for every consumer of the lib
 # without leaking it into the published dependency graph.
-poly-ring = { path = ".", features = ["internals"] }
+poly-ring = { path = ".", default-features = false, features = ["internals"] }
 ark-ff = "0.6"
 ark-poly = "0.6"
 # Default features pull in plotters + rayon, which this harness does not use.

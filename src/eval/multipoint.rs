@@ -11,8 +11,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 use super::lane::{LaneScratch, evaluate_lane_into};
 use super::tree::{ProductNode, TreePool};
@@ -35,14 +35,14 @@ pub const MULTIPOINT_LANE_STEP_CROSSOVER: usize = 67_108_864;
 /// recycled, so a warmed evaluation over a changed polynomial or point set
 /// of the same size performs no heap allocation.
 #[derive(Debug)]
-pub struct MultipointScratch<F: FieldKernels> {
+pub struct MultipointScratch<F: FieldBuffer> {
     tree: TreePool<F>,
     remainders: Vec<Polynomial<F>>,
     quotient: Polynomial<F>,
     lane: LaneScratch<F>,
 }
 
-impl<F: FieldKernels> MultipointScratch<F> {
+impl<F: FieldBuffer> MultipointScratch<F> {
     /// Construct empty reusable multipoint scratch.
     #[must_use]
     pub const fn new() -> Self {
@@ -55,7 +55,7 @@ impl<F: FieldKernels> MultipointScratch<F> {
     }
 }
 
-impl<F: FieldKernels> Default for MultipointScratch<F> {
+impl<F: FieldBuffer> Default for MultipointScratch<F> {
     fn default() -> Self {
         Self::new()
     }
@@ -72,10 +72,10 @@ impl<F: FieldKernels> Default for MultipointScratch<F> {
 ///
 /// Returns [`PolynomialError`] when a lane, tree, or remainder buffer
 /// cannot be reserved.
-pub fn evaluate_multipoint<F: FieldKernels>(
+pub fn evaluate_multipoint<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
-    points: &[F::Elem],
-) -> Result<Vec<F::Elem>, PolynomialError> {
+    points: &[Elem<F>],
+) -> Result<Vec<Elem<F>>, PolynomialError> {
     let mut scratch = MultipointScratch::new();
     let mut values = Vec::new();
     evaluate_multipoint_into(&mut values, polynomial, points, &mut scratch)?;
@@ -98,10 +98,10 @@ pub fn evaluate_multipoint<F: FieldKernels>(
 ///
 /// The tree-root expectation holds for any point set the tree was just
 /// built over.
-pub fn evaluate_multipoint_into<F: FieldKernels>(
-    values: &mut Vec<F::Elem>,
+pub fn evaluate_multipoint_into<F: FieldBuffer>(
+    values: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
-    points: &[F::Elem],
+    points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
 ) -> Result<(), PolynomialError> {
     values.clear();
@@ -117,7 +117,7 @@ pub fn evaluate_multipoint_into<F: FieldKernels>(
     let steps = points.len().saturating_mul(polynomial.coefficient_count());
     if steps <= MULTIPOINT_LANE_STEP_CROSSOVER {
         reserve_values(values, points.len(), "multipoint values")?;
-        values.resize(points.len(), F::Elem::ZERO);
+        values.resize(points.len(), Elem::<F>::ZERO);
         evaluate_lane_into(
             values,
             polynomial.as_packed(),
@@ -129,7 +129,7 @@ pub fn evaluate_multipoint_into<F: FieldKernels>(
     }
     build_subproduct_tree(points, scratch)?;
     reserve_values(values, points.len(), "multipoint values")?;
-    values.resize(points.len(), F::Elem::ZERO);
+    values.resize(points.len(), Elem::<F>::ZERO);
     let root_id = scratch
         .tree
         .nodes()
@@ -163,9 +163,9 @@ pub fn evaluate_multipoint_into<F: FieldKernels>(
 ///
 /// The tree-root expectation holds for any point set the tree was just
 /// built over.
-pub fn interpolate_lagrange<F: FieldKernels>(
-    points: &[F::Elem],
-    values: &[F::Elem],
+pub fn interpolate_lagrange<F: FieldBuffer>(
+    points: &[Elem<F>],
+    values: &[Elem<F>],
 ) -> Result<Polynomial<F>, EvalError> {
     if points.len() != values.len() {
         return Err(EvalError::Domain(DomainError::LengthMismatch {
@@ -190,7 +190,7 @@ pub fn interpolate_lagrange<F: FieldKernels>(
     let master_derivative = scratch.tree.nodes()[root_id]
         .polynomial
         .formal_derivative()?;
-    let mut denominators: Vec<F::Elem> = Vec::new();
+    let mut denominators: Vec<Elem<F>> = Vec::new();
     reserve_values(&mut denominators, points.len(), "Lagrange denominators")?;
     let mut evaluate_scratch = MultipointScratch::new();
     evaluate_multipoint_into(
@@ -202,7 +202,7 @@ pub fn interpolate_lagrange<F: FieldKernels>(
 
     // Scaled values c_i = v_i / M'(α_i); `inv(0) == 0` inherits from fgf,
     // and duplicates were rejected above so every denominator is nonzero.
-    let mut scaled: Vec<F::Elem> = Vec::with_capacity(values.len());
+    let mut scaled: Vec<Elem<F>> = Vec::with_capacity(values.len());
     for (value, denominator) in values.iter().zip(&denominators) {
         scaled.push(value.mul(denominator.inv()));
     }
@@ -222,14 +222,14 @@ pub fn interpolate_lagrange<F: FieldKernels>(
 /// The leaves are unit degree, so the shared degree-balanced split carves
 /// exactly the per-count middle split this descent has always used, and a
 /// point set of `n` points occupies exactly `2n − 1` pooled nodes.
-fn build_subproduct_tree<F: FieldKernels>(
-    points: &[F::Elem],
+fn build_subproduct_tree<F: FieldBuffer>(
+    points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
 ) -> Result<(), PolynomialError> {
     scratch
         .tree
         .build(points.len(), &|index| index, &mut |index, destination| {
-            destination.assign_coefficients(&[points[index].neg(), F::Elem::ONE])
+            destination.assign_coefficients(&[points[index].neg(), Elem::<F>::ONE])
         })
 }
 
@@ -238,14 +238,14 @@ fn build_subproduct_tree<F: FieldKernels>(
 /// Every recursion depth owns two fixed remainder slots, swapped out for
 /// the recursive calls and returned intact, so a warmed descent over the
 /// same geometry reuses each slot's buffer exactly.
-fn descend_evaluate<F: FieldKernels>(
+fn descend_evaluate<F: FieldBuffer>(
     node: usize,
     low: usize,
     high: usize,
     value: &Polynomial<F>,
     depth: usize,
     scratch: &mut MultipointScratch<F>,
-    values: &mut [F::Elem],
+    values: &mut [Elem<F>],
 ) -> Result<(), PolynomialError> {
     if high - low == 1 {
         values[low] = value.coefficient(0);
@@ -285,7 +285,7 @@ fn descend_evaluate<F: FieldKernels>(
 }
 
 /// Ensure the fixed remainder-slot vector covers `count` slots.
-fn ensure_remainder_slots<F: FieldKernels>(
+fn ensure_remainder_slots<F: FieldBuffer>(
     scratch: &mut MultipointScratch<F>,
     count: usize,
 ) -> Result<(), PolynomialError> {
@@ -306,11 +306,11 @@ fn ensure_remainder_slots<F: FieldKernels>(
 }
 
 /// Divide-and-conquer combination of `Σ c_i · M / (X + α_i)`.
-fn combine_interpolant<F: FieldKernels>(
+fn combine_interpolant<F: FieldBuffer>(
     node: usize,
     low: usize,
     high: usize,
-    scaled: &[F::Elem],
+    scaled: &[Elem<F>],
     tree: &[ProductNode<F>],
 ) -> Result<Polynomial<F>, PolynomialError> {
     if high - low == 1 {

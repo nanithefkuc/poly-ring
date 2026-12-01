@@ -1,8 +1,8 @@
 //! Prepared evaluation behavior and error boundaries.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::{
     ConfigError, DomainError, EvalError, EvaluationDomain, HasseError, HermiteError, HermitePlan,
     MultiplicityPlan, NewtonBasis, Polynomial,
@@ -11,15 +11,15 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{noise, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn distinct_points<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -106,7 +106,7 @@ fn interpolation_rejects_duplicate_supports() {
 fn large_multipoint_matches_horner() {
     use poly_ring::{MultipointScratch, evaluate_multipoint, evaluate_multipoint_into};
 
-    fn check<F: FieldKernels>() {
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
         let polynomial = noise_poly::<F>(23, 0xC208);
         let points = distinct_points::<F>(40, 0xC209);
         let values = evaluate_multipoint(&polynomial, &points).expect("multipoint");
@@ -315,7 +315,7 @@ fn hermite_round_trip_recovers_the_polynomial() {
                     value = value.add(
                         coefficient
                             .mul(poly_ring::binomial::<Mersenne31>(degree, order))
-                            .mul(point.pow((degree - order) as u64)),
+                            .mul(point.pow((degree - order) as u128)),
                     );
                 }
             }
@@ -337,7 +337,7 @@ fn jet_accessors_and_degenerate_translations() {
     assert_eq!(plan.max_coefficients(), 8);
     // Multiplicity zero writes nothing and succeeds on empty scratch.
     let mut scratch = plan.scratch(1).expect("scratch");
-    let mut output: [gf8b::Elem; 0] = [];
+    let mut output: [Elem<Gf8B>; 0] = [];
     plan.evaluate_into(&[b(1), b(2)], &mut scratch, &mut output)
         .expect("empty jet");
 
@@ -457,12 +457,12 @@ fn multiplicity_accessors_and_scalar_errors() {
 fn weighted_evaluation_matches_oracle_on_prime_fields() {
     use poly_ring::PolynomialField;
 
-    fn horner_jet<F: FieldKernels>(
-        coefficients: &[F::Elem],
-        point: F::Elem,
+    fn horner_jet<F: FieldBuffer + fgf::HasGenerator>(
+        coefficients: &[Elem<F>],
+        point: Elem<F>,
         multiplicity: usize,
-    ) -> Vec<F::Elem> {
-        let mut jet = vec![F::Elem::ZERO; multiplicity];
+    ) -> Vec<Elem<F>> {
+        let mut jet = vec![Elem::<F>::ZERO; multiplicity];
         if multiplicity == 0 {
             return jet;
         }
@@ -475,13 +475,13 @@ fn weighted_evaluation_matches_oracle_on_prime_fields() {
         jet
     }
 
-    fn check<F: PolynomialField>() {
+    fn check<F: PolynomialField + fgf::HasGenerator>() {
         let coefficients = noise::<F>(9, 0xC220);
         let points = noise::<F>(3, 0xC221);
         let weights = [1_usize, 3, 2];
         let plan = MultiplicityPlan::<F>::new(&points, &weights, 12).expect("plan");
         let mut scratch = plan.scratch(1).expect("scratch");
-        let mut output = vec![F::Elem::ZERO; 6];
+        let mut output = vec![Elem::<F>::ZERO; 6];
         plan.evaluate_into(&coefficients, &mut scratch, &mut output)
             .expect("evaluate");
         let mut expected = Vec::new();
@@ -503,7 +503,7 @@ fn long_subspace_evaluation_reduces_first() {
     use butterfly_fft::transform::TransformPlan;
     use poly_ring::{TransformScratch, evaluate_subspace, evaluate_subspace_into};
 
-    let plan = TransformPlan::<Gf16>::new(16).expect("plan");
+    let plan = TransformPlan::<Gf16>::new(16);
     let mut scratch = TransformScratch::new();
     let polynomial = noise_poly::<Gf16>(41, 0xC230);
     let values = evaluate_subspace(&polynomial, &plan, &mut scratch).expect("evaluate");
@@ -539,8 +539,8 @@ fn odd_characteristic_batch_jets_match_scalar() {
     let lane1 = [m31(5), m31(4), m31(3), m31(2), m31(1)];
     let mut packed = vec![0_u8; 5 * 2 * 4];
     for (degree, (a, b)) in lane0.iter().zip(&lane1).enumerate() {
-        <Mersenne31 as Field>::encode(&mut packed[(degree * 2) * 4..][..4], *a);
-        <Mersenne31 as Field>::encode(&mut packed[(degree * 2 + 1) * 4..][..4], *b);
+        <Mersenne31 as fgf::FieldBuffer>::encode(&mut packed[(degree * 2) * 4..][..4], *a);
+        <Mersenne31 as fgf::FieldBuffer>::encode(&mut packed[(degree * 2 + 1) * 4..][..4], *b);
     }
     let mut output = vec![0_u8; 4 * 2 * 4];
     plan.evaluate_batch_into(&packed, 5, 2, &mut scratch, &mut output)
@@ -554,7 +554,7 @@ fn odd_characteristic_batch_jets_match_scalar() {
         for (order, want) in expected.iter().enumerate() {
             let offset = (order * 2 + lane) * 4;
             assert_eq!(
-                <Mersenne31 as Field>::decode(&output[offset..offset + 4]),
+                <Mersenne31 as fgf::FieldBuffer>::decode(&output[offset..offset + 4]),
                 *want,
                 "lane {lane} order {order} diverged"
             );

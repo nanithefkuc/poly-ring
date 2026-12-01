@@ -19,11 +19,11 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 #[cfg(feature = "fft")]
-use butterfly_fft::kernel::ButterflyKernels;
+use fgf::binary::BinaryField;
 
 #[cfg(feature = "fft")]
 use crate::error::ProductError;
@@ -35,7 +35,9 @@ use crate::poly::binomial_odd;
 #[cfg(feature = "fft")]
 use crate::poly::substitute_y_affine_rows_truncated_into;
 
-use super::equal_degree::{BinaryRootScratch, binary_field_roots_into, element_key};
+use super::equal_degree::{
+    BinaryRootScratch, binary_field_roots_into, element_key, validate_binary_field,
+};
 
 /// Caller-provided limits for Roth–Ruckenstein prefix lifting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,15 +75,15 @@ impl RothRuckensteinLimits {
 /// candidate polynomials are all recycled through internal pools, so a
 /// warmed extraction over a changed input performs no heap allocation.
 #[derive(Debug)]
-pub struct RothRuckensteinScratch<F: FieldKernels> {
+pub struct RothRuckensteinScratch<F: FieldBuffer> {
     field_roots: BinaryRootScratch<F>,
-    prefix: Vec<F::Elem>,
+    prefix: Vec<Elem<F>>,
     frames: Vec<Frame<F>>,
     frame_pool: Vec<Frame<F>>,
     row_pool: Vec<Polynomial<F>>,
-    sub_powers: Vec<F::Elem>,
+    sub_powers: Vec<Elem<F>>,
     shifted: Vec<Polynomial<F>>,
-    constant_coeffs: Vec<F::Elem>,
+    constant_coeffs: Vec<Elem<F>>,
     constant_y: Polynomial<F>,
     compose_acc: Polynomial<F>,
     compose_product: Polynomial<F>,
@@ -89,7 +91,7 @@ pub struct RothRuckensteinScratch<F: FieldKernels> {
     candidate_pool: Vec<Polynomial<F>>,
 }
 
-impl<F: FieldKernels> RothRuckensteinScratch<F> {
+impl<F: FieldBuffer> RothRuckensteinScratch<F> {
     /// Construct empty reusable lifting scratch.
     #[must_use]
     pub const fn new() -> Self {
@@ -129,21 +131,21 @@ impl<F: FieldKernels> RothRuckensteinScratch<F> {
     }
 }
 
-impl<F: FieldKernels> Default for RothRuckensteinScratch<F> {
+impl<F: FieldBuffer> Default for RothRuckensteinScratch<F> {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[derive(Debug)]
-struct Frame<F: FieldKernels> {
+struct Frame<F: FieldBuffer> {
     transformed: Vec<Polynomial<F>>,
-    roots: Vec<F::Elem>,
+    roots: Vec<Elem<F>>,
     next_root: usize,
     depth: usize,
 }
 
-impl<F: FieldKernels> Frame<F> {
+impl<F: FieldBuffer> Frame<F> {
     const fn empty() -> Self {
         Self {
             transformed: Vec::new(),
@@ -153,7 +155,7 @@ impl<F: FieldKernels> Frame<F> {
         }
     }
 
-    fn next_root(&mut self) -> Option<F::Elem> {
+    fn next_root(&mut self) -> Option<Elem<F>> {
         let root = self.roots.get(self.next_root).copied()?;
         self.next_root += 1;
         Some(root)
@@ -172,7 +174,7 @@ impl<F: FieldKernels> Frame<F> {
 /// Returns [`RootError`] when supporting arithmetic fails, the rows are
 /// empty, a caller-provided limit is reached, or the field is not a binary
 /// extension field ([`RootError::UnsupportedField`]).
-pub fn roth_ruckenstein_roots<F: FieldKernels>(
+pub fn roth_ruckenstein_roots<F: FieldBuffer + fgf::HasGenerator>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: RothRuckensteinLimits,
@@ -202,13 +204,14 @@ pub fn roth_ruckenstein_roots<F: FieldKernels>(
 // A faithful lift of gs-engine's iterative prefix lifting; the explicit
 // frame loop reads as one traversal.
 #[allow(clippy::too_many_lines)]
-pub fn roth_ruckenstein_roots_into<F: FieldKernels>(
+pub fn roth_ruckenstein_roots_into<F: FieldBuffer + fgf::HasGenerator>(
     output: &mut Vec<Polynomial<F>>,
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: RothRuckensteinLimits,
     scratch: &mut RothRuckensteinScratch<F>,
 ) -> Result<(), RootError> {
+    validate_binary_field::<F>()?;
     scratch.recycle_frames();
     while let Some(mut candidate) = output.pop() {
         candidate.set_zero();
@@ -238,11 +241,11 @@ pub fn roth_ruckenstein_roots_into<F: FieldKernels>(
             .map_err(|_| ConfigError::AllocationFailed {
                 context: "Roth–Ruckenstein coefficient prefix",
                 elements: coefficient_count,
-                element_size: core::mem::size_of::<F::Elem>(),
+                element_size: core::mem::size_of::<Elem<F>>(),
             })?;
-        scratch.prefix.resize(coefficient_count, F::Elem::ZERO);
+        scratch.prefix.resize(coefficient_count, Elem::<F>::ZERO);
     }
-    scratch.prefix[..coefficient_count].fill(F::Elem::ZERO);
+    scratch.prefix[..coefficient_count].fill(Elem::<F>::ZERO);
     let initial_valuation = rows_x_valuation(rows).ok_or(RootError::ZeroBivariatePolynomial)?;
     let mut initial = scratch.frame_pool.pop().unwrap_or_else(Frame::empty);
     rows_divide_by_x_power_into(
@@ -378,12 +381,12 @@ pub fn roth_ruckenstein_roots_into<F: FieldKernels>(
     Ok(())
 }
 
-fn fill_frame_roots<F: FieldKernels>(
+fn fill_frame_roots<F: FieldBuffer + fgf::HasGenerator>(
     transformed: &[Polynomial<F>],
-    coeffs: &mut Vec<F::Elem>,
+    coeffs: &mut Vec<Elem<F>>,
     constant_y: &mut Polynomial<F>,
     field_roots: &mut BinaryRootScratch<F>,
-    roots: &mut Vec<F::Elem>,
+    roots: &mut Vec<Elem<F>>,
 ) -> Result<(), RootError> {
     constant_y_polynomial_into(transformed, coeffs, constant_y)?;
     let all_roots = binary_field_roots_into(roots, constant_y, field_roots)?;
@@ -392,9 +395,9 @@ fn fill_frame_roots<F: FieldKernels>(
 }
 
 /// Extract the constant-`X` coefficient of each `Y` row into `out`.
-fn constant_y_polynomial_into<F: FieldKernels>(
+fn constant_y_polynomial_into<F: FieldBuffer>(
     rows: &[Polynomial<F>],
-    coeffs: &mut Vec<F::Elem>,
+    coeffs: &mut Vec<Elem<F>>,
     out: &mut Polynomial<F>,
 ) -> Result<(), RootError> {
     coeffs.clear();
@@ -404,7 +407,7 @@ fn constant_y_polynomial_into<F: FieldKernels>(
             ConfigError::AllocationFailed {
                 context: "Roth–Ruckenstein constant-X polynomial",
                 elements: count,
-                element_size: core::mem::size_of::<F::Elem>(),
+                element_size: core::mem::size_of::<Elem<F>>(),
             }
         })?;
     }
@@ -424,7 +427,7 @@ fn constant_y_polynomial_into<F: FieldKernels>(
 /// Order polynomial candidates deterministically: lexicographically by
 /// canonical little-endian element key from the low degree up over the
 /// shared prefix, then by coefficient count.
-pub(super) fn compare_polynomials<F: FieldKernels>(
+pub(super) fn compare_polynomials<F: FieldBuffer>(
     left: &Polynomial<F>,
     right: &Polynomial<F>,
 ) -> Ordering {
@@ -456,7 +459,7 @@ pub(super) fn enforce_limit(
 }
 
 /// Recycle every row of `rows` into `pool`, leaving it empty.
-pub(super) fn recycle_rows<F: FieldKernels>(
+pub(super) fn recycle_rows<F: FieldBuffer>(
     rows: &mut Vec<Polynomial<F>>,
     pool: &mut Vec<Polynomial<F>>,
 ) {
@@ -467,7 +470,7 @@ pub(super) fn recycle_rows<F: FieldKernels>(
 }
 
 /// Drop trailing zero rows into `pool` without freeing row buffers.
-fn normalize_rows<F: FieldKernels>(rows: &mut Vec<Polynomial<F>>, pool: &mut Vec<Polynomial<F>>) {
+fn normalize_rows<F: FieldBuffer>(rows: &mut Vec<Polynomial<F>>, pool: &mut Vec<Polynomial<F>>) {
     while rows.last().is_some_and(Polynomial::is_zero) {
         let mut row = rows.pop().expect("nonempty rows");
         row.set_zero();
@@ -477,7 +480,7 @@ fn normalize_rows<F: FieldKernels>(rows: &mut Vec<Polynomial<F>>, pool: &mut Vec
 
 /// Ensure `rows` holds exactly `count` zeroed rows, recycling spare rows
 /// through `pool` and drawing missing ones from it.
-fn prepare_rows<F: FieldKernels>(
+fn prepare_rows<F: FieldBuffer>(
     rows: &mut Vec<Polynomial<F>>,
     count: usize,
     pool: &mut Vec<Polynomial<F>>,
@@ -500,13 +503,13 @@ fn prepare_rows<F: FieldKernels>(
 }
 
 /// Minimum `X` valuation shared by all nonzero rows.
-fn rows_x_valuation<F: FieldKernels>(rows: &[Polynomial<F>]) -> Option<usize> {
+fn rows_x_valuation<F: FieldBuffer>(rows: &[Polynomial<F>]) -> Option<usize> {
     rows.iter().filter_map(Polynomial::x_valuation).min()
 }
 
 /// Maximum `(1, y_weight)` weighted degree across the rows.
 #[cfg(feature = "fft")]
-fn rows_weighted_degree<F: FieldKernels>(
+fn rows_weighted_degree<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     y_weight: usize,
 ) -> Result<Option<usize>, RootError> {
@@ -527,7 +530,7 @@ fn rows_weighted_degree<F: FieldKernels>(
 }
 
 /// Divide every row exactly by `X^power` into pool-backed output rows.
-fn rows_divide_by_x_power_into<F: FieldKernels>(
+fn rows_divide_by_x_power_into<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     power: usize,
     pool: &mut Vec<Polynomial<F>>,
@@ -542,10 +545,10 @@ fn rows_divide_by_x_power_into<F: FieldKernels>(
 }
 
 /// Substitute `Y = constant + X * Z` into the rows, writing pooled output.
-fn rows_substitute_y_linear_into<F: FieldKernels>(
+fn rows_substitute_y_linear_into<F: FieldBuffer>(
     rows: &[Polynomial<F>],
-    constant: F::Elem,
-    powers: &mut Vec<F::Elem>,
+    constant: Elem<F>,
+    powers: &mut Vec<Elem<F>>,
     pool: &mut Vec<Polynomial<F>>,
     out: &mut Vec<Polynomial<F>>,
 ) -> Result<(), RootError> {
@@ -564,11 +567,11 @@ fn rows_substitute_y_linear_into<F: FieldKernels>(
             .map_err(|_| ConfigError::AllocationFailed {
                 context: "bivariate substitution powers",
                 elements: count,
-                element_size: core::mem::size_of::<F::Elem>(),
+                element_size: core::mem::size_of::<Elem<F>>(),
             })?;
-        powers.resize(count, F::Elem::ZERO);
+        powers.resize(count, Elem::<F>::ZERO);
     }
-    powers[0] = F::Elem::ONE;
+    powers[0] = Elem::<F>::ONE;
     for exponent in 1..count {
         powers[exponent] = powers[exponent - 1].mul(constant);
     }
@@ -594,7 +597,7 @@ fn rows_substitute_y_linear_into<F: FieldKernels>(
 
 /// Evaluate `Q(X, candidate(X))` into reusable storage, returning whether
 /// the composition is zero.
-fn rows_has_root_with<F: FieldKernels>(
+fn rows_has_root_with<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     candidate: &Polynomial<F>,
     accumulator: &mut Polynomial<F>,
@@ -703,13 +706,13 @@ impl AlekhnovichLimits {
 /// An affine family `prefix(X) + X^tail_degree h(X)` of power-series roots.
 #[cfg(feature = "fft")]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AffineRootFamily<F: ButterflyKernels> {
+pub struct AffineRootFamily<F: BinaryField + FieldBuffer> {
     prefix: Polynomial<F>,
     tail_degree: usize,
 }
 
 #[cfg(feature = "fft")]
-impl<F: ButterflyKernels> AffineRootFamily<F> {
+impl<F: BinaryField + FieldBuffer> AffineRootFamily<F> {
     fn new(mut prefix: Polynomial<F>, tail_degree: usize) -> Self {
         prefix.truncate(tail_degree);
         Self {
@@ -734,7 +737,7 @@ impl<F: ButterflyKernels> AffineRootFamily<F> {
 /// Caller-owned reusable stack storage for Alekhnovich extraction.
 #[cfg(feature = "fft")]
 #[derive(Debug)]
-pub struct AlekhnovichScratch<F: ButterflyKernels> {
+pub struct AlekhnovichScratch<F: BinaryField + FieldBuffer> {
     frames: Vec<DncFrame<F>>,
     completed: Option<Vec<AffineRootFamily<F>>>,
     products: PolynomialProductScratch<F>,
@@ -743,12 +746,12 @@ pub struct AlekhnovichScratch<F: ButterflyKernels> {
     roth: RothRuckensteinScratch<F>,
     field_roots: BinaryRootScratch<F>,
     constant_y: Polynomial<F>,
-    constant_y_coeffs: Vec<F::Elem>,
-    base_roots: Vec<F::Elem>,
+    constant_y_coeffs: Vec<Elem<F>>,
+    base_roots: Vec<Elem<F>>,
 }
 
 #[cfg(feature = "fft")]
-impl<F: ButterflyKernels> AlekhnovichScratch<F> {
+impl<F: BinaryField + FieldBuffer> AlekhnovichScratch<F> {
     /// Construct empty reusable extraction scratch.
     #[must_use]
     pub const fn new() -> Self {
@@ -785,7 +788,7 @@ impl<F: ButterflyKernels> AlekhnovichScratch<F> {
 }
 
 #[cfg(feature = "fft")]
-impl<F: ButterflyKernels> Default for AlekhnovichScratch<F> {
+impl<F: BinaryField + FieldBuffer> Default for AlekhnovichScratch<F> {
     fn default() -> Self {
         Self::new()
     }
@@ -809,7 +812,7 @@ impl<F: ButterflyKernels> Default for AlekhnovichScratch<F> {
 /// Returns [`RootError`] when supporting arithmetic fails, the rows are
 /// empty, or a caller-provided limit is reached.
 #[cfg(feature = "fft")]
-pub fn alekhnovich_roots<F: ButterflyKernels>(
+pub fn alekhnovich_roots<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: AlekhnovichLimits,
@@ -834,7 +837,7 @@ pub fn alekhnovich_roots<F: ButterflyKernels>(
 /// Returns [`RootError`] when supporting arithmetic fails, the rows are
 /// empty, or a caller-provided limit is reached.
 #[cfg(feature = "fft")]
-pub fn alekhnovich_roots_into<F: ButterflyKernels>(
+pub fn alekhnovich_roots_into<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
     output: &mut Vec<Polynomial<F>>,
     rows: &[Polynomial<F>],
     max_degree: usize,
@@ -851,7 +854,7 @@ pub fn alekhnovich_roots_into<F: ButterflyKernels>(
 // A faithful lift of gs-engine's divide-and-conquer driver; the frame
 // state machine is one traversal over its work stack.
 #[allow(clippy::too_many_lines)]
-fn alekhnovich_roots_inner<F: ButterflyKernels>(
+fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: AlekhnovichLimits,
@@ -1133,14 +1136,14 @@ fn alekhnovich_roots_inner<F: ButterflyKernels>(
 
 #[cfg(feature = "fft")]
 #[derive(Debug)]
-struct DncFrame<F: ButterflyKernels> {
+struct DncFrame<F: BinaryField + FieldBuffer> {
     rows: Vec<Polynomial<F>>,
     precision: usize,
     state: FrameState<F>,
 }
 
 #[cfg(feature = "fft")]
-impl<F: ButterflyKernels> DncFrame<F> {
+impl<F: BinaryField + FieldBuffer> DncFrame<F> {
     fn new(rows: Vec<Polynomial<F>>, precision: usize) -> Self {
         Self {
             rows,
@@ -1152,7 +1155,7 @@ impl<F: ButterflyKernels> DncFrame<F> {
 
 #[cfg(feature = "fft")]
 #[derive(Debug)]
-enum FrameState<F: ButterflyKernels> {
+enum FrameState<F: BinaryField + FieldBuffer> {
     Enter,
     AwaitCoarse,
     Refine {
@@ -1170,7 +1173,7 @@ enum FrameState<F: ButterflyKernels> {
 
 /// Copy every row truncated to `X^coefficient_count` coefficients.
 #[cfg(feature = "fft")]
-fn rows_truncated_x<F: FieldKernels>(
+fn rows_truncated_x<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     coefficient_count: usize,
 ) -> Vec<Polynomial<F>> {
@@ -1185,7 +1188,7 @@ fn rows_truncated_x<F: FieldKernels>(
 
 /// Divide every row exactly by `X^power`, allocating the output.
 #[cfg(feature = "fft")]
-fn rows_divide_by_x_power<F: FieldKernels>(
+fn rows_divide_by_x_power<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     power: usize,
 ) -> Result<Vec<Polynomial<F>>, RootError> {
@@ -1222,7 +1225,7 @@ impl Budget {
         }
     }
 
-    fn charge_materialization<F: ButterflyKernels>(
+    fn charge_materialization<F: BinaryField + FieldBuffer>(
         &mut self,
         coefficients: usize,
         structural_bytes: usize,
@@ -1264,7 +1267,7 @@ impl Budget {
 }
 
 #[cfg(feature = "fft")]
-fn push_frame<F: ButterflyKernels>(
+fn push_frame<F: BinaryField + FieldBuffer>(
     scratch: &mut AlekhnovichScratch<F>,
     frame: DncFrame<F>,
     budget: &mut Budget,
@@ -1291,7 +1294,7 @@ fn push_frame<F: ButterflyKernels>(
 }
 
 #[cfg(feature = "fft")]
-fn finish_frame<F: ButterflyKernels>(
+fn finish_frame<F: BinaryField + FieldBuffer>(
     scratch: &mut AlekhnovichScratch<F>,
     mut families: Vec<AffineRootFamily<F>>,
 ) {
@@ -1300,7 +1303,7 @@ fn finish_frame<F: ButterflyKernels>(
 }
 
 #[cfg(feature = "fft")]
-fn take_completed<F: ButterflyKernels>(
+fn take_completed<F: BinaryField + FieldBuffer>(
     scratch: &mut AlekhnovichScratch<F>,
 ) -> Result<Vec<AffineRootFamily<F>>, RootError> {
     scratch
@@ -1312,7 +1315,7 @@ fn take_completed<F: ButterflyKernels>(
 }
 
 #[cfg(feature = "fft")]
-fn insert_family<F: ButterflyKernels>(
+fn insert_family<F: BinaryField + FieldBuffer>(
     families: &mut Vec<AffineRootFamily<F>>,
     family: AffineRootFamily<F>,
     budget: &mut Budget,
@@ -1349,7 +1352,7 @@ fn insert_family<F: ButterflyKernels>(
 }
 
 #[cfg(feature = "fft")]
-fn family_contains<F: ButterflyKernels>(
+fn family_contains<F: BinaryField + FieldBuffer>(
     outer: &AffineRootFamily<F>,
     inner: &AffineRootFamily<F>,
 ) -> bool {
@@ -1359,7 +1362,7 @@ fn family_contains<F: ButterflyKernels>(
 }
 
 #[cfg(feature = "fft")]
-fn compare_families<F: ButterflyKernels>(
+fn compare_families<F: BinaryField + FieldBuffer>(
     left: &AffineRootFamily<F>,
     right: &AffineRootFamily<F>,
 ) -> Ordering {
@@ -1369,7 +1372,7 @@ fn compare_families<F: ButterflyKernels>(
 }
 
 #[cfg(feature = "fft")]
-fn materialize_candidates<F: ButterflyKernels>(
+fn materialize_candidates<F: BinaryField + FieldBuffer>(
     max_degree: usize,
     y_degree: usize,
     families: Vec<AffineRootFamily<F>>,
@@ -1432,7 +1435,7 @@ fn materialize_candidates<F: ButterflyKernels>(
 
 /// Clone one completed affine family into `branch`.
 #[cfg(feature = "fft")]
-fn materialize_family<F: ButterflyKernels>(
+fn materialize_family<F: BinaryField + FieldBuffer>(
     family: &AffineRootFamily<F>,
     branch: &mut Vec<Polynomial<F>>,
 ) -> Result<(), RootError> {

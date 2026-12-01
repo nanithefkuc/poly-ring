@@ -1,14 +1,37 @@
 //! Transform limits behavior and error boundaries.
 
 #[cfg(feature = "fft")]
-use fgf::{Gf16, Gf32};
+use crate::fields::{Gf16, Gf32, Goldilocks};
 #[cfg(feature = "fft")]
-use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+use poly_ring::{
+    ConfigError, ConvolutionScratch, DomainError, Polynomial, PolynomialProductScratch,
+    ProductError, ProductStrategy, multiply_batch_truncated_into, multiply_rows_into,
+};
 
 #[cfg(feature = "fft")]
 use crate::oracles;
 #[cfg(feature = "fft")]
 use oracles::noise_poly;
+
+/// Pack one polynomial as coefficient-major rows of `batch` lanes.
+#[cfg(feature = "fft")]
+fn rows<F: fgf::FieldBuffer + fgf::HasGenerator>(
+    polynomial: &Polynomial<F>,
+    count: usize,
+    batch: usize,
+) -> Vec<u8> {
+    let packed = polynomial.as_packed();
+    let mut out = vec![0_u8; count * batch * F::BYTES];
+    for degree in 0..count {
+        for lane in 0..batch {
+            let source = degree * F::BYTES;
+            let destination = (degree * batch + lane) * F::BYTES;
+            out[destination..destination + F::BYTES]
+                .copy_from_slice(&packed[source..source + F::BYTES]);
+        }
+    }
+    out
+}
 
 /// Auto falls back to schoolbook when the plan cannot be built: a 2^21-row
 /// transform exceeds Gf32's domain cap, so the batch runs the scalar path
@@ -63,7 +86,7 @@ fn forced_afft_surfaces_the_plan_error() {
     let pairs = [(&left, &right)];
     let mut scratch = PolynomialProductScratch::<Gf16>::new();
     let mut output = Vec::new();
-    assert!(
+    assert_eq!(
         multiply_batch_truncated_into(
             &mut output,
             &pairs,
@@ -71,7 +94,110 @@ fn forced_afft_surfaces_the_plan_error() {
             ProductStrategy::Afft,
             &mut scratch
         )
-        .is_err()
+        .map(|_| ()),
+        Err(ProductError::Plan {
+            size: 1 << 17,
+            cap: 1 << 16,
+        })
+    );
+}
+
+/// A prepared scratch whose NTT scratch cannot be allocated builds
+/// successfully and stays exact: the optional transform route is absent, so
+/// the product runs on the fallback path. A forced transform reports the
+/// missing plan instead of falling back.
+#[cfg(feature = "fft")]
+#[test]
+fn unrepresentable_transform_geometry_falls_back_to_schoolbook() {
+    use fgf::FieldBuffer;
+    use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
+
+    // `batch * F::BYTES` exceeds `isize::MAX`, so no NTT scratch can exist
+    // for this lane capacity and the constructor caches no plan. 256
+    // coefficients per operand is at the prepared NTT crossover, so `Auto`
+    // does select the transform before falling back.
+    let batch_capacity = (isize::MAX as usize / Goldilocks::BYTES) + 1;
+    let mut scratch = ConvolutionScratch::<Goldilocks>::new(256, 256, batch_capacity)
+        .expect("an unavailable transform route is not an error");
+    let left = noise_poly::<Goldilocks>(256, 0xE805);
+    let right = noise_poly::<Goldilocks>(256, 0xE806);
+    let full = left.coefficient_count() + right.coefficient_count() - 1;
+    let left_rows = rows(&left, left.coefficient_count(), 1);
+    let right_rows = rows(&right, right.coefficient_count(), 1);
+    let mut output = vec![0_u8; full * Goldilocks::BYTES];
+    multiply_rows_into(
+        &mut output,
+        &left_rows,
+        left.coefficient_count(),
+        &right_rows,
+        right.coefficient_count(),
+        1,
+        full,
+        &mut scratch,
+    )
+    .expect("schoolbook fallback");
+
+    let mut reference = ConvolutionScratch::<Goldilocks>::new(256, 256, 1).expect("scratch");
+    let mut expected = vec![0_u8; full * Goldilocks::BYTES];
+    multiply_rows_route_into(
+        &mut expected,
+        &left_rows,
+        left.coefficient_count(),
+        &right_rows,
+        right.coefficient_count(),
+        1,
+        full,
+        ProductRoute::Schoolbook,
+        &mut reference,
+    )
+    .expect("schoolbook");
+    assert_eq!(output, expected);
+
+    let mut untouched = vec![0xA5_u8; full * Goldilocks::BYTES];
+    let original = untouched.clone();
+    assert_eq!(
+        multiply_rows_route_into(
+            &mut untouched,
+            &left_rows,
+            left.coefficient_count(),
+            &right_rows,
+            right.coefficient_count(),
+            1,
+            full,
+            ProductRoute::Transform,
+            &mut scratch,
+        )
+        .map(|_| ()),
+        Err(ProductError::Config(ConfigError::ScratchTooSmall {
+            context: "prepared transform plan",
+            required: full,
+            available: 0,
+        }))
+    );
+    assert_eq!(untouched, original);
+}
+
+/// Both explicit-basis constructors reject a non-power-of-two size before
+/// any plan exists, with the field's element count as the reported limit.
+#[cfg(feature = "fft")]
+#[test]
+fn explicit_basis_constructors_reject_non_power_of_two_sizes() {
+    use fgf::Elem;
+
+    assert_eq!(
+        poly_ring::EvaluationDomain::<Gf16>::additive_subspace_with_basis(3, &[]).map(|_| ()),
+        Err(DomainError::NotSubspace {
+            size: 3,
+            limit: 65_536,
+        })
+    );
+    assert_eq!(
+        poly_ring::EvaluationDomain::<Gf16>::affine_coset_with_basis(3, &[], Elem::<Gf16>::ZERO)
+            .map(|_| ()),
+        Err(DomainError::NotSubspace {
+            size: 3,
+            limit: 65_536,
+        })
     );
 }
 
@@ -81,9 +207,11 @@ fn forced_afft_surfaces_the_plan_error() {
 #[cfg(feature = "fft")]
 #[test]
 fn oversized_gf32_domain_reports_the_plan_failure() {
-    assert!(
-        poly_ring::EvaluationDomain::<Gf32>::additive_subspace(1 << 21)
-            .map(|_| ())
-            .is_err()
+    assert_eq!(
+        poly_ring::EvaluationDomain::<Gf32>::additive_subspace(1 << 21).map(|_| ()),
+        Err(DomainError::TransformPlan {
+            size: 1 << 21,
+            cap: 1 << 20,
+        })
     );
 }

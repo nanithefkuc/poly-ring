@@ -8,13 +8,15 @@
 //! error payloads.
 
 #[cfg(feature = "fft")]
-use fgf::{Gf8B, gf8b};
+use crate::fields::Gf8B;
+#[cfg(feature = "fft")]
+use fgf::Elem;
 #[cfg(feature = "fft")]
 use poly_ring::{AlekhnovichLimits, AlekhnovichScratch, Polynomial, RootError, alekhnovich_roots};
 
 #[cfg(feature = "fft")]
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// Build `Q(X,Y) = Y + f(X)` in row form for one planted root.

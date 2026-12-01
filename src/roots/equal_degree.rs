@@ -9,8 +9,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
@@ -23,7 +23,7 @@ use super::BaseFieldRoots;
 /// trace splitting, and the factor stack is drawn from these buffers, so a
 /// warmed extraction over a changed input performs no heap allocation.
 #[derive(Debug)]
-pub struct BinaryRootScratch<F: FieldKernels> {
+pub struct BinaryRootScratch<F: FieldBuffer> {
     x: Polynomial<F>,
     pow_result: Polynomial<F>,
     pow_result_next: Polynomial<F>,
@@ -46,7 +46,7 @@ pub struct BinaryRootScratch<F: FieldKernels> {
     pool: Vec<Polynomial<F>>,
 }
 
-impl<F: FieldKernels> BinaryRootScratch<F> {
+impl<F: FieldBuffer> BinaryRootScratch<F> {
     /// Construct empty reusable root-factorization scratch.
     #[must_use]
     pub const fn new() -> Self {
@@ -88,7 +88,7 @@ impl<F: FieldKernels> BinaryRootScratch<F> {
     }
 }
 
-impl<F: FieldKernels> Default for BinaryRootScratch<F> {
+impl<F: FieldBuffer> Default for BinaryRootScratch<F> {
     fn default() -> Self {
         Self::new()
     }
@@ -104,9 +104,9 @@ impl<F: FieldKernels> Default for BinaryRootScratch<F> {
 /// # Errors
 ///
 /// Returns [`RootError`] when supporting arithmetic or factorization fails.
-pub fn base_field_roots<F: FieldKernels>(
+pub fn base_field_roots<F: FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
-) -> Result<BaseFieldRoots<F::Elem>, RootError> {
+) -> Result<BaseFieldRoots<Elem<F>>, RootError> {
     if F::ORDER.is_power_of_two() {
         let mut scratch = BinaryRootScratch::new();
         let mut roots = Vec::new();
@@ -149,8 +149,8 @@ pub fn base_field_roots<F: FieldKernels>(
 ///
 /// Returns [`RootError`] when supporting arithmetic fails, the field is not a
 /// supported binary extension field, or a factorization invariant breaks.
-pub fn binary_field_roots_into<F: FieldKernels>(
-    roots: &mut Vec<F::Elem>,
+pub fn binary_field_roots_into<F: FieldBuffer + fgf::HasGenerator>(
+    roots: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     scratch: &mut BinaryRootScratch<F>,
 ) -> Result<bool, RootError> {
@@ -166,7 +166,7 @@ pub fn binary_field_roots_into<F: FieldKernels>(
 
     scratch
         .x
-        .assign_coefficients(&[F::Elem::ZERO, F::Elem::ONE])?;
+        .assign_coefficients(&[Elem::<F>::ZERO, Elem::<F>::ONE])?;
     pow_x_field_order_mod(scratch, polynomial)?;
     scratch.vanishing.assign_from(&scratch.pow_result);
     scratch.vanishing.add_assign(&scratch.x)?;
@@ -212,11 +212,11 @@ pub fn binary_field_roots_into<F: FieldKernels>(
     Ok(false)
 }
 
-fn process_factor<F: FieldKernels>(
+fn process_factor<F: FieldBuffer + fgf::HasGenerator>(
     factor: &Polynomial<F>,
     extension_degree: usize,
     scratch: &mut BinaryRootScratch<F>,
-    roots: &mut Vec<F::Elem>,
+    roots: &mut Vec<Elem<F>>,
 ) -> Result<(), RootError> {
     let factor_degree = factor
         .degree()
@@ -241,11 +241,11 @@ fn process_factor<F: FieldKernels>(
 
 /// Compute `X^|F| mod polynomial` into `scratch.pow_result` by
 /// square-and-multiply over reusable ping-pong buffers.
-fn pow_x_field_order_mod<F: FieldKernels>(
+fn pow_x_field_order_mod<F: FieldBuffer>(
     scratch: &mut BinaryRootScratch<F>,
     modulus: &Polynomial<F>,
 ) -> Result<(), RootError> {
-    scratch.pow_result.assign_coefficients(&[F::Elem::ONE])?;
+    scratch.pow_result.assign_coefficients(&[Elem::<F>::ONE])?;
     scratch
         .x
         .div_rem_into(modulus, &mut scratch.quot, &mut scratch.pow_base)?;
@@ -285,13 +285,13 @@ fn pow_x_field_order_mod<F: FieldKernels>(
 /// pairing guarantees that one basis seed separates them. Thus at most `m`
 /// deterministic trace attempts are required; field-element enumeration is
 /// never needed.
-fn split_factor_into<F: FieldKernels>(
+fn split_factor_into<F: FieldBuffer + fgf::HasGenerator>(
     factor: &Polynomial<F>,
     factor_degree: usize,
     extension_degree: usize,
     scratch: &mut BinaryRootScratch<F>,
 ) -> Result<(), RootError> {
-    let mut seed = F::Elem::ONE;
+    let mut seed = Elem::<F>::ONE;
     for _ in 0..extension_degree {
         trace_polynomial_into(factor, seed, extension_degree, scratch)?;
         gcd_into(
@@ -313,22 +313,22 @@ fn split_factor_into<F: FieldKernels>(
             debug_assert!(scratch.gcd_rem.is_zero());
             return Ok(());
         }
-        seed = seed.mul(F::GENERATOR);
+        seed = seed.mul(Elem::<F>::GENERATOR);
     }
     unreachable!("the trace basis separates distinct roots")
 }
 
 /// Compute the trace polynomial `sum_{i<m} (seed*X)^(2^i) mod modulus` into
 /// `scratch.trace_poly`.
-fn trace_polynomial_into<F: FieldKernels>(
+fn trace_polynomial_into<F: FieldBuffer>(
     modulus: &Polynomial<F>,
-    seed: F::Elem,
+    seed: Elem<F>,
     extension_degree: usize,
     scratch: &mut BinaryRootScratch<F>,
 ) -> Result<(), RootError> {
     scratch
         .trace_poly
-        .assign_coefficients(&[F::Elem::ZERO, seed])?;
+        .assign_coefficients(&[Elem::<F>::ZERO, seed])?;
     scratch
         .trace_poly
         .div_rem_into(modulus, &mut scratch.quot, &mut scratch.trace_term)?;
@@ -350,7 +350,7 @@ fn trace_polynomial_into<F: FieldKernels>(
     Ok(())
 }
 
-fn mul_mod<F: FieldKernels>(
+fn mul_mod<F: FieldBuffer>(
     left: &Polynomial<F>,
     right: &Polynomial<F>,
     modulus: &Polynomial<F>,
@@ -364,7 +364,7 @@ fn mul_mod<F: FieldKernels>(
 }
 
 /// Reduce the characteristic-two square `value^2` modulo `modulus` into `out`.
-fn square_mod<F: FieldKernels>(
+fn square_mod<F: FieldBuffer>(
     value: &Polynomial<F>,
     modulus: &Polynomial<F>,
     out: &mut Polynomial<F>,
@@ -376,7 +376,7 @@ fn square_mod<F: FieldKernels>(
     Ok(())
 }
 
-fn gcd_into<F: FieldKernels>(
+fn gcd_into<F: FieldBuffer>(
     left_input: &Polynomial<F>,
     right_input: &Polynomial<F>,
     out: &mut Polynomial<F>,
@@ -399,7 +399,7 @@ fn gcd_into<F: FieldKernels>(
     Ok(())
 }
 
-fn reserve_polynomials<F: FieldKernels>(
+fn reserve_polynomials<F: FieldBuffer>(
     values: &mut Vec<Polynomial<F>>,
     capacity: usize,
     context: &'static str,
@@ -433,7 +433,7 @@ fn reserve_elements<E>(
     Ok(())
 }
 
-fn validate_binary_field<F: FieldKernels>() -> Result<(), RootError> {
+pub(super) fn validate_binary_field<F: FieldBuffer>() -> Result<(), RootError> {
     if !F::ORDER.is_power_of_two() || F::BYTES == 0 || F::BYTES > 16 {
         Err(RootError::UnsupportedField {
             field_order: F::ORDER,
@@ -450,7 +450,7 @@ fn validate_binary_field<F: FieldKernels>() -> Result<(), RootError> {
 /// so the Chien scan, the equal-degree split, and the linearized solver
 /// produce identical ordered sets.
 #[must_use]
-pub fn element_key<F: FieldKernels>(element: F::Elem) -> u128 {
+pub fn element_key<F: FieldBuffer>(element: Elem<F>) -> u128 {
     debug_assert!(F::BYTES <= 16);
     let mut bytes = [0_u8; 16];
     F::encode(&mut bytes[..F::BYTES], element);

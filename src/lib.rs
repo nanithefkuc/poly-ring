@@ -20,7 +20,7 @@
 //!
 //! Field arithmetic is composed, never re-hosted: coefficient vectors run
 //! through [`fgf::ops`] packed kernels above the measured lane-bytes
-//! crossover and through scalar [`fgf::field::Elem`] arithmetic below it.
+//! crossover and through scalar [`fgf::FieldElem`] arithmetic below it.
 //! Structured-domain (additive subspace / affine coset) evaluation and
 //! interpolation compose `butterfly-fft` transforms under the default-on
 //! `fft` feature; the arbitrary-point Horner and subproduct-tree paths are
@@ -57,15 +57,19 @@
 //! | `internals` | unstable benchmarking surface, no compatibility promise |
 
 //! ```
-//! use fgf::{Gf16, gf16};
+//! use fgf::binary::Rijndael16;
+//! use fgf::extension::Extension;
+//! use fgf::{Elem, FiniteField};
 //! use poly_ring::Polynomial;
 //!
+//! type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
+//!
 //! let a = Polynomial::<Gf16>::from_coefficients(&[
-//!     gf16::Elem::from_raw(1),
-//!     gf16::Elem::from_raw(2),
+//!     Elem::<Gf16>::from_raw(1),
+//!     Elem::<Gf16>::from_raw(2),
 //! ])
 //! .unwrap();
-//! let b = Polynomial::<Gf16>::from_coefficients(&[gf16::Elem::from_raw(5)]).unwrap();
+//! let b = Polynomial::<Gf16>::from_coefficients(&[Elem::<Gf16>::from_raw(5)]).unwrap();
 //!
 //! let product = a.multiply(&b).unwrap();
 //! let (quotient, remainder) = product.div_rem(&b).unwrap();
@@ -119,6 +123,7 @@ pub mod jet;
 pub mod poly;
 pub mod roots;
 
+mod fields;
 mod geometry;
 
 #[cfg(feature = "fft")]

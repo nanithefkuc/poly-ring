@@ -1,6 +1,7 @@
 //! Diagnostic formatting propagates destination failures without changing prepared state.
 
-use fgf::{Gf8B, gf8b};
+use crate::fields::Gf8B;
+use fgf::Elem;
 use poly_ring::*;
 use std::fmt::{self, Debug, Write};
 
@@ -26,7 +27,7 @@ fn rejects(value: &impl Debug) {
 
 #[test]
 fn prepared_diagnostics_propagate_writer_errors() {
-    let points = [gf8b::Elem::from_raw(1), gf8b::Elem::from_raw(2)];
+    let points = [Elem::<Gf8B>::from_raw(1), Elem::<Gf8B>::from_raw(2)];
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&points).unwrap();
     rejects(&polynomial);
     let derivative = DerivativePlan::<Gf8B>::new(1, 2).unwrap();

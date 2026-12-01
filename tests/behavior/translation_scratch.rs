@@ -1,17 +1,18 @@
 //! Translation scratch behavior and error boundaries.
 
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
 use poly_ring::{HasseError, JetPlan};
 
 use crate::oracles;
 use oracles::noise;
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 /// Deep translations (past the Horner base) match the Horner-jet oracle on
@@ -19,12 +20,12 @@ fn m31(value: u32) -> mersenne31::Elem {
 #[test]
 fn deep_translations_match_the_horner_oracle() {
     fn horner_jet<F: poly_ring::PolynomialField>(
-        coefficients: &[F::Elem],
-        point: F::Elem,
+        coefficients: &[Elem<F>],
+        point: Elem<F>,
         multiplicity: usize,
-    ) -> Vec<F::Elem> {
-        use fgf::field::Elem;
-        let mut jet = vec![F::Elem::ZERO; multiplicity];
+    ) -> Vec<Elem<F>> {
+        use fgf::{Elem, FieldElem};
+        let mut jet = vec![Elem::<F>::ZERO; multiplicity];
         if multiplicity == 0 {
             return jet;
         }
@@ -129,7 +130,7 @@ fn scratch_construction_validates_geometry() {
     assert!(plan.scratch(1 << 60).is_err());
     let empty = JetPlan::<Gf8B>::new(b(1), 0, 8).expect("plan");
     let mut scratch = empty.scratch(1).expect("scratch");
-    let mut output: [gf8b::Elem; 0] = [];
+    let mut output: [Elem<Gf8B>; 0] = [];
     empty
         .evaluate_into(&[b(1), b(2)], &mut scratch, &mut output)
         .expect("empty");

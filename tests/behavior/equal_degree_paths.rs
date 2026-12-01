@@ -2,15 +2,15 @@
 //! its boundary and abnormal-factor checks, recycles the factor stack and
 //! pool, and verifies that every returned root vanishes in the input.
 
-use fgf::field::Elem;
-use fgf::{Gf8B, Gf16, gf8b};
+use crate::fields::{Gf8B, Gf16};
+use fgf::Elem;
 use poly_ring::{BinaryRootScratch, Polynomial, base_field_roots, binary_field_roots_into};
 
 use crate::oracles;
 use oracles::naive_evaluate;
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// A scratch reused after a successful run recycles its empty factor
@@ -144,11 +144,9 @@ fn degree_4_square_free_factor_splits_exhaustively() {
 /// non-linear factors. Every root verifies against the Chien oracle.
 #[test]
 fn g16_three_roots_split_and_verify_against_chien() {
-    use fgf::gf16;
-
-    let a = gf16::Elem::from_raw(0x03);
-    let bb = gf16::Elem::from_raw(0x101);
-    let c = gf16::Elem::from_raw(0x202);
+    let a = Elem::<Gf16>::from_raw(0x03);
+    let bb = Elem::<Gf16>::from_raw(0x101);
+    let c = Elem::<Gf16>::from_raw(0x202);
     let mut poly = Polynomial::<Gf16>::one().expect("one");
     poly = poly.multiply_x_plus(a).expect("X+a");
     poly = poly.multiply_x_plus(bb).expect("X+b");

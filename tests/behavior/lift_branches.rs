@@ -6,9 +6,9 @@
 //! term, the common-`X` valuation, and scratch/output recycling — each
 //! against exact root sets or error payloads.
 
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, gf8b};
+use crate::fields::{Gf8B, Gf16};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{
     Polynomial, RootError, RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots,
     roth_ruckenstein_roots_into,
@@ -17,12 +17,14 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{noise, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// Build `Q(X,Y) = prod_k (Y + f_k(X))` in row form for planted roots.
-fn bivariate_with_roots<F: FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial<F>> {
+fn bivariate_with_roots<F: FieldBuffer + fgf::HasGenerator>(
+    roots: &[&[Elem<F>]],
+) -> Vec<Polynomial<F>> {
     let width = roots.len() + 1;
     let mut rows = vec![Polynomial::one().expect("one")];
     rows.resize_with(width, Polynomial::zero);
@@ -40,7 +42,10 @@ fn bivariate_with_roots<F: FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial
     rows
 }
 
-fn check_composition<F: FieldKernels>(rows: &[Polynomial<F>], candidate: &Polynomial<F>) -> bool {
+fn check_composition<F: FieldBuffer + fgf::HasGenerator>(
+    rows: &[Polynomial<F>],
+    candidate: &Polynomial<F>,
+) -> bool {
     let mut composition = Polynomial::<F>::zero();
     for row in rows.iter().rev() {
         composition = composition.multiply(candidate).expect("multiply");
@@ -257,7 +262,7 @@ fn scratch_reuse_after_limit_error_recycles_frames() {
 /// surfaces that error instead of inventing roots.
 #[test]
 fn prime_field_lift_reports_unsupported_base_factorization() {
-    use fgf::Mersenne31;
+    use crate::fields::Mersenne31;
 
     let coefficients = oracles::noise::<Mersenne31>(2, 0xE510);
     let f = Polynomial::<Mersenne31>::from_coefficients(&coefficients).expect("f");
@@ -266,7 +271,7 @@ fn prime_field_lift_reports_unsupported_base_factorization() {
     assert_eq!(
         roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(10_000, 64)).map(|_| ()),
         Err(RootError::UnsupportedField {
-            field_order: <Mersenne31 as fgf::field::Field>::ORDER,
+            field_order: <Mersenne31 as fgf::Field>::ORDER,
             element_bytes: Mersenne31::BYTES,
         })
     );
@@ -277,12 +282,10 @@ fn prime_field_lift_reports_unsupported_base_factorization() {
 /// count-then-compare tail of the candidate ordering.
 #[test]
 fn shared_prefix_candidates_sort_by_length() {
-    use fgf::gf8b;
-
     // Q(X,Y) = (Y + a)(Y + a + b·X) with nonzero a, b: roots [a] and
     // [a, b] share the degree-zero coefficient.
-    let a = gf8b::Elem::from_raw(0x29);
-    let b_coef = gf8b::Elem::from_raw(0x53);
+    let a = Elem::<Gf8B>::from_raw(0x29);
+    let b_coef = Elem::<Gf8B>::from_raw(0x53);
     let f1 = Polynomial::<Gf8B>::from_coefficients(&[a]).expect("f1");
     let f2 = Polynomial::<Gf8B>::from_coefficients(&[a, b_coef]).expect("f2");
     let rows = bivariate_with_roots::<Gf8B>(&[&[a], &[a, b_coef]]);

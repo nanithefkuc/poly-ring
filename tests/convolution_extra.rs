@@ -9,16 +9,19 @@
 //! scalar oracle, or error variants with payloads — on branches the
 //! agreement suites never take.
 
-use fgf::Gf8B;
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
+mod fields;
 #[cfg(feature = "fft")]
-use fgf::{Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::Field;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
+use fields::Gf8B;
+#[cfg(feature = "fft")]
+use fields::{Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::{ConfigError, ConvolutionScratch, ProductError, multiply_rows_into};
 
 mod oracles;
 
-fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
+fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
     for (slot, value) in packed.chunks_exact_mut(F::BYTES).zip(coefficients) {
         F::encode(slot, *value);
@@ -26,8 +29,11 @@ fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
     packed
 }
 
-fn naive_product<F: FieldKernels>(left: &[F::Elem], right: &[F::Elem]) -> Vec<F::Elem> {
-    let mut product = vec![F::Elem::ZERO; left.len() + right.len() - 1];
+fn naive_product<F: FieldBuffer + fgf::HasGenerator>(
+    left: &[Elem<F>],
+    right: &[Elem<F>],
+) -> Vec<Elem<F>> {
+    let mut product = vec![Elem::<F>::ZERO; left.len() + right.len() - 1];
     for (i, a) in left.iter().enumerate() {
         for (j, b) in right.iter().enumerate() {
             product[i + j] = product[i + j].add(a.mul(*b));
@@ -36,7 +42,7 @@ fn naive_product<F: FieldKernels>(left: &[F::Elem], right: &[F::Elem]) -> Vec<F:
     product
 }
 
-fn check_decode<F: FieldKernels>(output: &[u8], expected: &[F::Elem]) {
+fn check_decode<F: FieldBuffer + fgf::HasGenerator>(output: &[u8], expected: &[Elem<F>]) {
     assert_eq!(output.len(), expected.len() * F::BYTES);
     for (degree, want) in expected.iter().enumerate() {
         assert_eq!(

@@ -13,9 +13,8 @@ use alloc::vec::Vec;
 use butterfly_fft::basis::{
     conversion_scratch_elements, interpolate_bytes_scratch, monomial_to_novel_bytes_scratch,
 };
-use butterfly_fft::error::TransformError;
-use butterfly_fft::kernel::ButterflyKernels;
 use butterfly_fft::transform::TransformPlan;
+use fgf::{Elem, FieldBuffer, binary::BinaryField};
 
 use crate::error::{ConfigError, PolynomialError};
 use crate::poly::Polynomial;
@@ -48,13 +47,12 @@ impl Default for TransformScratch {
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] when a row buffer cannot be reserved or the
-/// transform reports a length mismatch.
-pub fn evaluate_subspace<F: ButterflyKernels>(
+/// Returns [`PolynomialError`] when a row buffer cannot be reserved.
+pub fn evaluate_subspace<F: BinaryField + FieldBuffer>(
     polynomial: &Polynomial<F>,
     plan: &TransformPlan<F>,
     scratch: &mut TransformScratch,
-) -> Result<Vec<F::Elem>, PolynomialError> {
+) -> Result<Vec<Elem<F>>, PolynomialError> {
     let mut values = Vec::new();
     evaluate_subspace_into(&mut values, polynomial, plan, scratch)?;
     Ok(values)
@@ -64,10 +62,9 @@ pub fn evaluate_subspace<F: ButterflyKernels>(
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] when a row buffer cannot be reserved or the
-/// transform reports a length mismatch.
-pub fn evaluate_subspace_into<F: ButterflyKernels>(
-    values: &mut Vec<F::Elem>,
+/// Returns [`PolynomialError`] when a row buffer cannot be reserved.
+pub fn evaluate_subspace_into<F: BinaryField + FieldBuffer>(
+    values: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     plan: &TransformPlan<F>,
     scratch: &mut TransformScratch,
@@ -79,7 +76,7 @@ pub fn evaluate_subspace_into<F: ButterflyKernels>(
         .map_err(|_| ConfigError::AllocationFailed {
             context: "subspace evaluations",
             elements: size,
-            element_size: core::mem::size_of::<F::Elem>(),
+            element_size: core::mem::size_of::<Elem<F>>(),
         })?;
 
     let mut reduced;
@@ -108,10 +105,8 @@ pub fn evaluate_subspace_into<F: ButterflyKernels>(
         F::BYTES,
         plan,
         &mut scratch.conversion,
-    )
-    .map_err(transform_error)?;
-    plan.forward_bytes(&mut scratch.rows[..row_bytes], F::BYTES)
-        .map_err(transform_error)?;
+    );
+    plan.forward_bytes(&mut scratch.rows[..row_bytes], F::BYTES);
     values.extend(
         (0..row_bytes)
             .step_by(F::BYTES)
@@ -125,10 +120,9 @@ pub fn evaluate_subspace_into<F: ButterflyKernels>(
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] when a row buffer cannot be reserved or the
-/// transform reports a length mismatch.
-pub fn evaluate_coset_into<F: ButterflyKernels>(
-    values: &mut Vec<F::Elem>,
+/// Returns [`PolynomialError`] when a row buffer cannot be reserved.
+pub fn evaluate_coset_into<F: BinaryField + FieldBuffer>(
+    values: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     plan: &TransformPlan<F>,
     scratch: &mut TransformScratch,
@@ -140,7 +134,7 @@ pub fn evaluate_coset_into<F: ButterflyKernels>(
         .map_err(|_| ConfigError::AllocationFailed {
             context: "coset evaluations",
             elements: size,
-            element_size: core::mem::size_of::<F::Elem>(),
+            element_size: core::mem::size_of::<Elem<F>>(),
         })?;
 
     let mut reduced;
@@ -167,10 +161,8 @@ pub fn evaluate_coset_into<F: ButterflyKernels>(
         F::BYTES,
         plan,
         &mut scratch.conversion,
-    )
-    .map_err(transform_error)?;
-    plan.forward_bytes(&mut scratch.rows[..row_bytes], F::BYTES)
-        .map_err(transform_error)?;
+    );
+    plan.forward_bytes(&mut scratch.rows[..row_bytes], F::BYTES);
     values.extend(
         (0..row_bytes)
             .step_by(F::BYTES)
@@ -186,9 +178,9 @@ pub fn evaluate_coset_into<F: ButterflyKernels>(
 ///
 /// Returns [`PolynomialError`] on a length mismatch with the plan or when a
 /// buffer cannot be reserved.
-pub fn interpolate_subspace<F: ButterflyKernels>(
+pub fn interpolate_subspace<F: BinaryField + FieldBuffer>(
     plan: &TransformPlan<F>,
-    values: &[F::Elem],
+    values: &[Elem<F>],
     scratch: &mut TransformScratch,
 ) -> Result<Polynomial<F>, PolynomialError> {
     let mut output = Polynomial::zero();
@@ -203,10 +195,10 @@ pub fn interpolate_subspace<F: ButterflyKernels>(
 ///
 /// Returns [`PolynomialError`] on a length mismatch with the plan or when a
 /// buffer cannot be reserved.
-pub fn interpolate_subspace_into<F: ButterflyKernels>(
+pub fn interpolate_subspace_into<F: BinaryField + FieldBuffer>(
     output: &mut Polynomial<F>,
     plan: &TransformPlan<F>,
-    values: &[F::Elem],
+    values: &[Elem<F>],
     scratch: &mut TransformScratch,
 ) -> Result<(), PolynomialError> {
     let size = plan.size();
@@ -230,15 +222,8 @@ pub fn interpolate_subspace_into<F: ButterflyKernels>(
         F::BYTES,
         plan,
         &mut scratch.conversion,
-    )
-    .map_err(transform_error)?;
+    );
     output.assign_packed(&scratch.rows[..row_bytes])
-}
-
-fn transform_error(_: TransformError) -> PolynomialError {
-    PolynomialError::Config(ConfigError::GeometryOverflow {
-        context: "butterfly-fft transform geometry",
-    })
 }
 
 fn ensure_len(
@@ -257,19 +242,4 @@ fn ensure_len(
         values.resize(required, 0);
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn transform_failures_map_to_geometry_errors() {
-        assert_eq!(
-            transform_error(TransformError::GeometryOverflow),
-            PolynomialError::Config(ConfigError::GeometryOverflow {
-                context: "butterfly-fft transform geometry"
-            })
-        );
-    }
 }

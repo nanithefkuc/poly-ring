@@ -1,11 +1,12 @@
 //! Factorization edge inputs, prepared quotient-ring in-place routes, and
 //! the reservation failures the factorization stages report.
 
+mod fields;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use fgf::field::Elem;
-use fgf::{Gf8B, Gf16, Mersenne31, gf8b, mersenne31};
+use fgf::Elem;
+use fields::{Gf8B, Gf16, Mersenne31};
 use poly_ring::{
     ConfigError, DistinctDegreeFactor, FactorizationError, IrreducibleFactor, ModulusPlan,
     ModulusScratch, Polynomial, PolynomialError, SquareFreeFactor,
@@ -71,12 +72,12 @@ fn reject_matching<R>(size: usize, skip: usize, operation: impl FnOnce() -> R) -
     operation()
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 fn gf8_poly(coefficients: &[u8]) -> Polynomial<Gf8B> {
@@ -89,7 +90,10 @@ fn m31_poly(coefficients: &[u32]) -> Polynomial<Mersenne31> {
         .expect("prime-field polynomial")
 }
 
-fn power<F: fgf::kernel::FieldKernels>(factor: &Polynomial<F>, exponent: usize) -> Polynomial<F> {
+fn power<F: fgf::FieldBuffer + fgf::HasGenerator>(
+    factor: &Polynomial<F>,
+    exponent: usize,
+) -> Polynomial<F> {
     let mut result = Polynomial::one().expect("one");
     for _ in 0..exponent {
         result = result.multiply(factor).expect("power");
@@ -174,13 +178,13 @@ fn square_free_stage_maps_constants_to_no_factors() {
     assert!(factors.is_empty());
 }
 
-fn undefined_stage_inputs_reject_for<F: fgf::kernel::FieldKernels + PartialEq>() {
+fn undefined_stage_inputs_reject_for<F: fgf::FieldBuffer + fgf::HasGenerator + PartialEq>() {
     assert_eq!(
         Polynomial::<F>::zero().distinct_degree_factorization(),
         Err(FactorizationError::ZeroPolynomial)
     );
     assert!(
-        Polynomial::<F>::from_coefficients(&[F::Elem::ONE])
+        Polynomial::<F>::from_coefficients(&[Elem::<F>::ONE])
             .expect("unit")
             .distinct_degree_factorization()
             .expect("a unit has no irreducible factors")
@@ -198,7 +202,7 @@ fn undefined_stage_inputs_reject_for<F: fgf::kernel::FieldKernels + PartialEq>()
             .is_empty()
     );
     assert!(
-        Polynomial::<F>::from_coefficients(&[F::Elem::ONE])
+        Polynomial::<F>::from_coefficients(&[Elem::<F>::ONE])
             .expect("unit")
             .square_free_factorization()
             .expect("a unit has no square-free factors")

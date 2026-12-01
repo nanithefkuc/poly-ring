@@ -1,8 +1,8 @@
 //! Greatest common divisors, Bézout cofactors, and the truncated Euclidean
 //! algorithm.
 
-use fgf::field::Elem as _;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem as _};
 
 use crate::error::PolynomialError;
 
@@ -16,7 +16,7 @@ use super::dense::Polynomial;
 /// `deg(b_cofactor) <= deg(a) - deg(gcd)`; a zero cofactor appears only when
 /// its polynomial divides the other exactly.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BezoutRelation<F: FieldKernels> {
+pub struct BezoutRelation<F: FieldBuffer> {
     /// The monic greatest common divisor.
     pub gcd: Polynomial<F>,
     /// The cofactor of the first operand.
@@ -34,7 +34,7 @@ pub struct BezoutRelation<F: FieldKernels> {
 /// polynomial and the `remainder` the discrepancy (equivalent to
 /// Berlekamp–Massey on the same sequence).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TruncatedEea<F: FieldKernels> {
+pub struct TruncatedEea<F: FieldBuffer> {
     /// The remainder at the stop, degree below `stop_degree`.
     pub remainder: Polynomial<F>,
     /// The cofactor of the first operand at the stop.
@@ -44,7 +44,7 @@ pub struct TruncatedEea<F: FieldKernels> {
     pub b_cofactor: Polynomial<F>,
 }
 
-impl<F: FieldKernels> Polynomial<F> {
+impl<F: FieldBuffer> Polynomial<F> {
     /// Return the monic greatest common divisor.
     ///
     /// # Errors
@@ -91,7 +91,7 @@ impl<F: FieldKernels> Polynomial<F> {
             // t_next = t_old − q·t. Scaling by the negated unit subtracts;
             // in characteristic two that unit is ONE, so binary results are
             // unchanged.
-            let negative_one = F::Elem::ONE.neg();
+            let negative_one = Elem::<F>::ONE.neg();
             let s_next = s_old.add_scaled(negative_one, &quotient.multiply(&s)?)?;
             let t_next = t_old.add_scaled(negative_one, &quotient.multiply(&t)?)?;
             s_old = s;
@@ -135,7 +135,7 @@ impl<F: FieldKernels> Polynomial<F> {
 ///
 /// Returns [`PolynomialError::Config`] when an intermediate division or
 /// product buffer cannot be reserved.
-pub fn truncated_eea<F: FieldKernels>(
+pub fn truncated_eea<F: FieldBuffer>(
     dividend: &Polynomial<F>,
     divisor: &Polynomial<F>,
     stop_degree: usize,
@@ -151,7 +151,7 @@ pub fn truncated_eea<F: FieldKernels>(
         let (quotient, remainder) = r_old.div_rem(&r)?;
         r_old = r;
         r = remainder;
-        let negative_one = F::Elem::ONE.neg();
+        let negative_one = Elem::<F>::ONE.neg();
         let u_next = u_old.add_scaled(negative_one, &quotient.multiply(&u)?)?;
         let v_next = v_old.add_scaled(negative_one, &quotient.multiply(&v)?)?;
         u_old = u;

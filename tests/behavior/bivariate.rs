@@ -4,24 +4,24 @@
 //! substitution, the root sign — is exercised over both a binary field and
 //! a prime field, so a copied binary parity shortcut cannot survive here.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::{BivariatePolynomial, Polynomial, WeightedTerm, binomial};
 
 #[cfg(feature = "fft")]
 use poly_ring::PolynomialProductScratch;
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn gf8b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn gf8b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// Scalar rows for `Q(X,Y) = Σ rows[j](X)·Y^j`.
-fn rows<F: FieldKernels>(rows: &[&[F::Elem]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -31,14 +31,14 @@ fn rows<F: FieldKernels>(rows: &[&[F::Elem]]) -> BivariatePolynomial<F> {
 
 /// The direct bivariate Hasse value, as the defining binomial sum:
 /// `Σ C(k,r)·C(j,s)·q_{j,k}·x^{k−r}·y^{j−s}`.
-fn direct_hasse<F: FieldKernels>(
+fn direct_hasse<F: FieldBuffer + fgf::HasGenerator>(
     polynomial: &BivariatePolynomial<F>,
-    x: F::Elem,
-    y: F::Elem,
+    x: Elem<F>,
+    y: Elem<F>,
     x_order: usize,
     y_order: usize,
-) -> F::Elem {
-    let mut result = F::Elem::ZERO;
+) -> Elem<F> {
+    let mut result = Elem::<F>::ZERO;
     for (y_degree, row) in polynomial.y_coefficients().iter().enumerate() {
         if y_degree < y_order {
             continue;
@@ -51,8 +51,8 @@ fn direct_hasse<F: FieldKernels>(
                 coefficient
                     .mul(binomial::<F>(x_degree, x_order))
                     .mul(binomial::<F>(y_degree, y_order))
-                    .mul(x.pow((x_degree - x_order) as u64))
-                    .mul(y.pow((y_degree - y_order) as u64)),
+                    .mul(x.pow((x_degree - x_order) as u128))
+                    .mul(y.pow((y_degree - y_order) as u128)),
             );
         }
     }
@@ -97,11 +97,11 @@ fn linear_substitution_expands_over_every_characteristic() {
 /// the canonical zero.
 #[test]
 fn ring_arithmetic_matches_scalar_expansion() {
-    fn check<F: FieldKernels>() {
-        let left = rows::<F>(&[&[F::Elem::ONE, F::Elem::ONE], &[], &[F::Elem::ONE]]);
-        let right = rows::<F>(&[&[F::Elem::ONE], &[F::Elem::ONE]]);
-        let x = F::GENERATOR;
-        let y = F::GENERATOR.pow(3);
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+        let left = rows::<F>(&[&[Elem::<F>::ONE, Elem::<F>::ONE], &[], &[Elem::<F>::ONE]]);
+        let right = rows::<F>(&[&[Elem::<F>::ONE], &[Elem::<F>::ONE]]);
+        let x = Elem::<F>::GENERATOR;
+        let y = Elem::<F>::GENERATOR.pow(3);
 
         // Sums and differences through evaluation.
         let sum = left.add(&right).expect("add");
@@ -117,7 +117,7 @@ fn ring_arithmetic_matches_scalar_expansion() {
         // Over characteristic two the two coincide; the prime branch of
         // this test separates them through `sub`'s negation above.
 
-        let scale = F::GENERATOR.pow(5);
+        let scale = Elem::<F>::GENERATOR.pow(5);
         let scaled = left.scaled(scale).expect("scaled");
         assert_eq!(scaled.evaluate(x, y), left.evaluate(x, y).mul(scale));
 
@@ -191,7 +191,7 @@ fn weighted_order_and_geometry_hold() {
 #[test]
 fn root_predicate_respects_the_sign() {
     let f = Polynomial::<Mersenne31>::from_coefficients(&[m31(5), m31(1)]).expect("f");
-    let negative_one = mersenne31::Elem::ZERO.sub(mersenne31::Elem::ONE);
+    let negative_one = Elem::<Mersenne31>::ZERO.sub(Elem::<Mersenne31>::ONE);
     let minus_f = f.scaled(negative_one);
     // Y − f(X): the Y row is one, the constant row is −f.
     let minus = BivariatePolynomial::from_y_coefficients(vec![minus_f, Polynomial::one().unwrap()]);
@@ -218,10 +218,10 @@ fn packed_row_ingress_holds_its_contract() {
     let mut small_row = vec![0_u8; 2 * element];
     // A lane at or beyond the prime folds to its field value: `p + 7`
     // arrives through the ingress and reads back as 7.
-    let noncanonical = <Mersenne31 as fgf::field::Field>::ORDER as u32 + 7;
-    <Mersenne31 as fgf::field::Field>::encode(
+    let noncanonical = <Mersenne31 as fgf::Field>::ORDER as u32 + 7;
+    <Mersenne31 as fgf::FieldBuffer>::encode(
         &mut small_row[..element],
-        mersenne31::Elem::from_raw(noncanonical),
+        Elem::<Mersenne31>::from_raw(noncanonical),
     );
     q.assign_y_coefficients_packed([&small_row[..], &small_row[..2 * element]].into_iter())
         .expect("assign");
@@ -254,24 +254,28 @@ fn packed_row_ingress_holds_its_contract() {
 #[cfg(feature = "fft")]
 #[test]
 fn affine_substitution_scalar_and_batched_agree_over_binary() {
-    use butterfly_fft::kernel::ButterflyKernels;
-    use fgf::Gf16;
+    use crate::fields::Gf16;
+    use fgf::binary::BinaryField;
 
     fn check<F>()
     where
-        F: FieldKernels + ButterflyKernels,
+        F: FieldBuffer + fgf::HasGenerator + BinaryField,
     {
         let prefix = Polynomial::<F>::from_coefficients(&[
-            F::GENERATOR,
-            F::GENERATOR.pow(2),
-            F::GENERATOR.pow(7),
+            Elem::<F>::GENERATOR,
+            Elem::<F>::GENERATOR.pow(2),
+            Elem::<F>::GENERATOR.pow(7),
         ])
         .expect("prefix");
         let q = rows::<F>(&[
-            &[F::GENERATOR, F::Elem::ONE, F::GENERATOR.pow(4)],
+            &[
+                Elem::<F>::GENERATOR,
+                Elem::<F>::ONE,
+                Elem::<F>::GENERATOR.pow(4),
+            ],
             &[],
-            &[F::GENERATOR.pow(9), F::Elem::ONE],
-            &[F::Elem::ONE],
+            &[Elem::<F>::GENERATOR.pow(9), Elem::<F>::ONE],
+            &[Elem::<F>::ONE],
         ]);
         let mut scratch = PolynomialProductScratch::<F>::new();
         for tail_degree in [1_usize, 2, 3] {

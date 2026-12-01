@@ -2,10 +2,11 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::{Elem, Field};
 use fgf::ops::Coeff;
+use fgf::{Elem, FieldBuffer, FieldElem};
 
 use crate::error::HasseError;
+use crate::fields::characteristic;
 use crate::poly::monomial::embed_integer;
 use crate::poly::{PolynomialField, binomial_odd};
 
@@ -17,10 +18,10 @@ fn checked_len(context: &'static str, count: usize, unit: usize) -> Result<usize
 }
 
 /// Replace one prime-field lane row's elements by canonical representatives.
-fn canonicalize_row<F: Field>(row: &mut [u8]) {
+fn canonicalize_row<F: FieldBuffer>(row: &mut [u8]) {
     for slot in row.chunks_exact_mut(F::BYTES) {
         let value = F::decode(slot);
-        F::encode(slot, value.add(F::Elem::ZERO));
+        F::encode(slot, value.add(Elem::<F>::ZERO));
     }
 }
 
@@ -116,8 +117,8 @@ impl<F: PolynomialField> DerivativePlan<F> {
     /// elements. `output` is untouched on error.
     pub fn apply_into(
         &self,
-        coefficients: &[F::Elem],
-        output: &mut [F::Elem],
+        coefficients: &[Elem<F>],
+        output: &mut [Elem<F>],
     ) -> Result<(), HasseError> {
         let count = coefficients.len();
         if count > self.max_coefficients {
@@ -134,13 +135,13 @@ impl<F: PolynomialField> DerivativePlan<F> {
                 actual: output.len(),
             });
         }
-        if F::CHARACTERISTIC == 2 {
+        if characteristic::<F>() == 2 {
             for (output_degree, destination) in output.iter_mut().enumerate() {
                 let source = output_degree + self.order;
                 *destination = if binomial_odd(source, self.order) {
                     coefficients[source]
                 } else {
-                    F::Elem::ZERO
+                    Elem::<F>::ZERO
                 };
             }
         } else {
@@ -204,7 +205,7 @@ impl<F: PolynomialField> DerivativePlan<F> {
                 &coefficients[source..source + row_bytes],
                 &mut output[destination..destination + row_bytes],
             );
-            if F::CHARACTERISTIC == 2 {
+            if characteristic::<F>() == 2 {
                 if binomial_odd(output_degree + self.order, self.order) {
                     output_row.copy_from_slice(source_row);
                 } else {
@@ -232,20 +233,20 @@ impl<F: PolynomialField> DerivativePlan<F> {
             .map_err(|_| HasseError::AllocationFailed {
                 context: "derivative factor table",
             })?;
-        if F::CHARACTERISTIC == 2 || count == 0 {
+        if characteristic::<F>() == 2 || count == 0 {
             // The parity mask carries no per-position factor in
             // characteristic two; nothing to prepare.
             return Ok(factors);
         }
-        let prime = F::CHARACTERISTIC;
+        let prime = characteristic::<F>();
         // C(r, r) = 1; C(j + r, r) = C(j − 1 + r, r) · (j + r) / j, with the
         // prime powers stripped from the fraction and their valuation
         // tracked: a positive total valuation is a zero factor, a zero
         // valuation leaves the accumulated unit parts to divide exactly.
-        let mut numerator_unit = F::Elem::ONE;
-        let mut denominator_unit = F::Elem::ONE;
+        let mut numerator_unit = Elem::<F>::ONE;
+        let mut denominator_unit = Elem::<F>::ONE;
         let mut valuation: i64 = 0;
-        factors.push(Coeff::<F>::new(F::Elem::ONE));
+        factors.push(Coeff::<F>::new(Elem::<F>::ONE));
         for j in 1..count {
             let (num_val, num_unit) = split_prime_power((j + order) as u64, prime);
             let (den_val, den_unit) = split_prime_power(j as u64, prime);
@@ -253,7 +254,7 @@ impl<F: PolynomialField> DerivativePlan<F> {
             numerator_unit = numerator_unit.mul(embed_integer::<F>(num_unit));
             denominator_unit = denominator_unit.mul(embed_integer::<F>(den_unit));
             let value = if valuation > 0 {
-                F::Elem::ZERO
+                Elem::<F>::ZERO
             } else {
                 numerator_unit.mul(denominator_unit.inv())
             };

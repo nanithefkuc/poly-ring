@@ -6,9 +6,9 @@
 //! scratch/geometry violations, empty and constant moduli, and the Hermite
 //! weight conflicts — each against exact values or error payloads.
 
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Mersenne31, gf8b};
+use crate::fields::{Gf8B, Gf16, Mersenne31};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{
     ConfigError, DomainError, EvalError, EvaluationDomain, HermiteError, HermitePlan,
     MultiplicityPlan, NewtonBasis, Polynomial,
@@ -17,11 +17,11 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn distinct_points<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -205,7 +205,7 @@ fn arbitrary_domains_validate_supports() {
 #[cfg(feature = "fft")]
 #[test]
 fn subspace_construction_validates_sizes_and_bases() {
-    use fgf::Gf16;
+    use crate::fields::Gf16;
 
     assert!(matches!(
         EvaluationDomain::<Gf16>::additive_subspace(7),
@@ -316,16 +316,14 @@ fn multiplicity_zero_weight_and_scratch_mismatch() {
 /// canonicalized copy and agrees with the scalar path.
 #[test]
 fn prime_multiplicity_batch_matches_scalar() {
-    use fgf::mersenne31;
-
     let points = [
-        mersenne31::Elem::from_raw(3),
-        mersenne31::Elem::from_raw(11),
+        Elem::<Mersenne31>::from_raw(3),
+        Elem::<Mersenne31>::from_raw(11),
     ];
     let plan = MultiplicityPlan::<Mersenne31>::new(&points, &[2, 1], 8).expect("plan");
     let coefficients = noise::<Mersenne31>(6, 0xC30E);
     let mut scratch = plan.scratch(1).expect("scratch");
-    let mut scalar = vec![mersenne31::Elem::from_raw(0); plan.total_weight()];
+    let mut scalar = vec![Elem::<Mersenne31>::from_raw(0); plan.total_weight()];
     plan.evaluate_into(&coefficients, &mut scratch, &mut scalar)
         .expect("scalar");
     // Batch form at batch one over the same coefficients.
@@ -396,9 +394,9 @@ fn hermite_round_trip_recovers_low_degree() {
     let plan = HermitePlan::<Gf8B>::new(&points, &multiplicities).expect("plan");
     let multi = MultiplicityPlan::<Gf8B>::new(&points, &multiplicities, 8).expect("multi");
     let polynomial = noise_poly::<Gf8B>(3, 0xC30F);
-    let coefficients: Vec<gf8b::Elem> = polynomial.coefficients().collect();
+    let coefficients: Vec<Elem<Gf8B>> = polynomial.coefficients().collect();
     let mut scratch = multi.scratch(1).expect("scratch");
-    let mut jets = vec![gf8b::Elem::from_raw(0); plan.total_weight()];
+    let mut jets = vec![Elem::<Gf8B>::from_raw(0); plan.total_weight()];
     multi
         .evaluate_into(&coefficients, &mut scratch, &mut jets)
         .expect("jets");
@@ -414,9 +412,12 @@ fn hermite_round_trip_recovers_low_degree() {
 /// construction and weight bookkeeping hold.
 #[test]
 fn goldilocks_multiplicity_bookkeeping_holds() {
-    use fgf::{Goldilocks, goldilocks};
+    use crate::fields::Goldilocks;
 
-    let points = [goldilocks::Elem::from_raw(7), goldilocks::Elem::from_raw(9)];
+    let points = [
+        Elem::<Goldilocks>::from_raw(7),
+        Elem::<Goldilocks>::from_raw(9),
+    ];
     let plan = MultiplicityPlan::<Goldilocks>::new(&points, &[1, 2], 6).expect("plan");
     assert_eq!(plan.total_weight(), 3);
     assert_eq!(plan.offsets(), &[0, 1, 3]);

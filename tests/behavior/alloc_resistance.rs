@@ -5,11 +5,13 @@
 //! deterministically. Each test asserts the observable error condition —
 //! variant plus payload — never an implementation detail.
 
+use fgf::Elem;
+use fgf::FieldBuffer;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use fgf::field::Field;
-use fgf::{Gf8B, Gf16, Mersenne31, gf8b};
+use crate::fields::{Gf8B, Gf8D, Gf16, Mersenne31};
+use fgf::Field;
 use poly_ring::{
     BivariatePolynomial, ConfigError, HermitePlan, MultiplicityPlan, NewtonBasis, Polynomial,
     PolynomialError, RothRuckensteinScratch,
@@ -81,8 +83,8 @@ fn with_threshold<R>(bytes: usize, operation: impl FnOnce() -> R) -> R {
     operation()
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 use crate::oracles;
@@ -102,7 +104,7 @@ fn evaluate_many_reports_allocation_failure() {
             Err(PolynomialError::Config(ConfigError::AllocationFailed {
                 context: "polynomial evaluations",
                 elements: points.len(),
-                element_size: core::mem::size_of::<gf8b::Elem>(),
+                element_size: core::mem::size_of::<Elem::<Gf8B>>(),
             }))
         );
     });
@@ -160,7 +162,7 @@ fn hermite_points_report_allocation_failure() {
             ConfigError::AllocationFailed {
                 context: "Hermite points",
                 elements: 2,
-                element_size: core::mem::size_of::<gf8b::Elem>(),
+                element_size: core::mem::size_of::<Elem::<Gf8B>>(),
             }
         ))
     );
@@ -211,7 +213,7 @@ fn chien_scan_reports_root_allocation_failure() {
         Err(poly_ring::RootError::from(ConfigError::AllocationFailed {
             context: "Chien roots",
             elements: 2,
-            element_size: core::mem::size_of::<gf8b::Elem>(),
+            element_size: core::mem::size_of::<Elem::<Gf8B>>(),
         }))
     );
     let roots = poly_ring::chien_roots(&polynomial).expect("restored");
@@ -246,7 +248,7 @@ fn linearized_agrees_with_chien_on_binary_line() {
     let linearized =
         Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("linearized");
     let solved =
-        poly_ring::linearized_roots(&linearized, gf8b::Elem::from_raw(0)).expect("linearized");
+        poly_ring::linearized_roots(&linearized, Elem::<Gf8B>::from_raw(0)).expect("linearized");
     assert_eq!(solved.len(), 2);
     let scanned = poly_ring::chien_roots(&linearized).expect("chien");
     assert_eq!(scanned.as_slice(), Some(solved.as_slice()));
@@ -443,18 +445,18 @@ fn hasse_derivative_reports_allocation_failure() {
 /// output-table reservation failure (no prior allocation on that path).
 #[test]
 fn linearized_zero_polynomial_reports_enumeration_failure() {
-    poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), gf8b::Elem::from_raw(0))
+    poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::from_raw(0))
         .expect("warm-up");
     with_threshold(0, || {
         assert!(matches!(
-            poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), gf8b::Elem::from_raw(0)),
+            poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::from_raw(0)),
             Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
                 ConfigError::AllocationFailed { .. }
             )))
         ));
     });
     assert_eq!(
-        poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), gf8b::Elem::from_raw(0))
+        poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::from_raw(0))
             .expect("restored")
             .len(),
         Gf8B::ORDER as usize
@@ -1080,7 +1082,7 @@ fn transform_reservations_recover_without_changing_values() {
         TransformScratch, evaluate_coset_into, evaluate_subspace_into, interpolate_subspace_into,
     };
 
-    let plan = TransformPlan::<Gf16>::new(16).unwrap();
+    let plan = TransformPlan::<Gf16>::new(16);
     let polynomial = noise_poly::<Gf16>(7, 0xA301);
     let expected: Vec<_> = (0..16)
         .map(|i| polynomial.evaluate(plan.point_element(i)))
@@ -1163,7 +1165,7 @@ fn hermite_retained_weights_and_crt_reservations_are_fallible() {
 #[test]
 fn linearized_root_output_reservation_is_fallible() {
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).unwrap();
-    let result = reject_matching(2 * size_of::<gf8b::Elem>(), 0, || {
+    let result = reject_matching(2 * size_of::<Elem<Gf8B>>(), 0, || {
         poly_ring::linearized_roots(&polynomial, b(0))
     });
     assert!(matches!(
@@ -1329,7 +1331,7 @@ fn hermite_crt_allocation_failure_recovers_interpolation() {
 #[test]
 fn wide_multipoint_output_failure_recovers_values() {
     let polynomial = noise_poly::<Gf16>(7, 0xA303);
-    let points: Vec<_> = (0..32).map(fgf::gf16::Elem::from_raw).collect();
+    let points: Vec<_> = (0..32).map(Elem::<Gf16>::from_raw).collect();
     let expected: Vec<_> = points
         .iter()
         .map(|&point| polynomial.evaluate(point))
@@ -1357,7 +1359,7 @@ fn derivative_factor_reservation_failure_is_recoverable() {
         Err(poly_ring::HasseError::AllocationFailed { .. })
     ));
     let plan = poly_ring::DerivativePlan::<Mersenne31>::new(1, 3).unwrap();
-    let m = fgf::mersenne31::Elem::from_raw;
+    let m = Elem::<Mersenne31>::from_raw;
     let mut output = [m(0); 2];
     plan.apply_into(&[m(2), m(3), m(4)], &mut output).unwrap();
     assert_eq!(output, [m(3), m(8)]);
@@ -1365,8 +1367,13 @@ fn derivative_factor_reservation_failure_is_recoverable() {
 
 #[test]
 fn remainder_descent_reservation_failure_recovers_reduction() {
-    let modulus = Polynomial::<Gf8B>::from_coefficients(&[b(1), b(1)]).unwrap();
-    let tree = poly_ring::RemainderTree::new(&[modulus], 4).unwrap();
+    // Gf8D has no transform route, so scratch construction caches no
+    // transform plan and the refused reservation is poly-ring's own
+    // descent-slot vector. `butterfly-fft` 2.0 builds plans with infallible
+    // allocations, so a refusal inside plan construction aborts.
+    let d = Elem::<Gf8D>::from_raw;
+    let modulus = Polynomial::<Gf8D>::from_coefficients(&[d(1), d(1)]).unwrap();
+    let tree = poly_ring::RemainderTree::<Gf8D>::new(&[modulus], 4).unwrap();
     let result = reject_matching(2 * size_of::<Vec<u8>>(), 0, || tree.scratch(1));
     assert!(matches!(
         result,

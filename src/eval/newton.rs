@@ -1,6 +1,6 @@
 //! Newton-basis interpolation over arbitrary point sets.
 //!
-//! The basis `N_i(X) = ∏_{j<i}(X + α_j)` with denominators `N_i(α_i)` is
+//! The basis `N_i(X) = ∏_{j<i}(X − α_j)` with denominators `N_i(α_i)` is
 //! built incrementally in `O(n²)`, and an interpolant is materialized by
 //! one discrepancy pass in the same cost. This is the small-`n` default
 //! (below [`NEWTON_INTERPOLATION_CROSSOVER`] points); the Lagrange
@@ -9,8 +9,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 use crate::error::{ConfigError, DomainError, EvalError, PolynomialError};
 use crate::poly::Polynomial;
@@ -24,14 +24,14 @@ pub const NEWTON_INTERPOLATION_CROSSOVER: usize = 8;
 /// All parts depend only on the point set, so the basis is built once and
 /// reused across every interpolation over the same support.
 #[derive(Clone, Debug)]
-pub struct NewtonBasis<F: FieldKernels> {
-    points: Vec<F::Elem>,
+pub struct NewtonBasis<F: FieldBuffer> {
+    points: Vec<Elem<F>>,
     partials: Vec<Polynomial<F>>,
-    denominators: Vec<F::Elem>,
+    denominators: Vec<Elem<F>>,
     vanishing: Polynomial<F>,
 }
 
-impl<F: FieldKernels> NewtonBasis<F> {
+impl<F: FieldBuffer> NewtonBasis<F> {
     /// Build the Newton basis for `points`.
     ///
     /// # Errors
@@ -39,7 +39,7 @@ impl<F: FieldKernels> NewtonBasis<F> {
     /// Returns [`EvalError::Domain`] for an empty support, a support larger
     /// than the field, or duplicate points, and [`EvalError::Polynomial`]
     /// when a basis buffer cannot be reserved.
-    pub fn new(points: &[F::Elem]) -> Result<Self, EvalError> {
+    pub fn new(points: &[Elem<F>]) -> Result<Self, EvalError> {
         if points.is_empty() {
             return Err(EvalError::Domain(DomainError::Config(
                 ConfigError::ZeroParameter {
@@ -84,7 +84,7 @@ impl<F: FieldKernels> NewtonBasis<F> {
             let mut partial = Polynomial::zero();
             partial.assign_packed(current.as_packed())?;
             partials.push(partial);
-            current = current.multiply_x_plus(point)?;
+            current = current.multiply_x_plus(point.neg())?;
         }
         Ok(Self {
             points: points.to_vec(),
@@ -96,11 +96,11 @@ impl<F: FieldKernels> NewtonBasis<F> {
 
     /// The support points in basis order.
     #[must_use]
-    pub fn points(&self) -> &[F::Elem] {
+    pub fn points(&self) -> &[Elem<F>] {
         &self.points
     }
 
-    /// The vanishing polynomial `∏(X + α_i)` over the support.
+    /// The vanishing polynomial `∏(X − α_i)` over the support.
     #[must_use]
     pub fn vanishing(&self) -> &Polynomial<F> {
         &self.vanishing
@@ -134,7 +134,7 @@ impl<F: FieldKernels> NewtonBasis<F> {
     /// buffer cannot be reserved.
     pub fn interpolate_into(
         &self,
-        values: &[F::Elem],
+        values: &[Elem<F>],
         output: &mut Polynomial<F>,
     ) -> Result<(), EvalError> {
         if values.len() != self.len() {
@@ -151,7 +151,7 @@ impl<F: FieldKernels> NewtonBasis<F> {
             .zip(&self.denominators)
             .zip(&self.partials)
         {
-            let discrepancy = value.add(output.evaluate(*point));
+            let discrepancy = value.sub(output.evaluate(*point));
             let coefficient = discrepancy.mul(*denominator);
             output.add_scaled_assign(coefficient, partial)?;
         }
@@ -167,9 +167,9 @@ impl<F: FieldKernels> NewtonBasis<F> {
 /// Returns [`EvalError::Domain`] for mismatched lengths, duplicate points,
 /// or an over-capacity support, and [`EvalError::Polynomial`] when an
 /// intermediate buffer cannot be reserved.
-pub fn interpolate_newton<F: FieldKernels>(
-    points: &[F::Elem],
-    values: &[F::Elem],
+pub fn interpolate_newton<F: FieldBuffer>(
+    points: &[Elem<F>],
+    values: &[Elem<F>],
 ) -> Result<Polynomial<F>, EvalError> {
     let mut output = Polynomial::zero();
     interpolate_newton_into(&mut output, points, values)?;
@@ -183,10 +183,10 @@ pub fn interpolate_newton<F: FieldKernels>(
 /// Returns [`EvalError::Domain`] for mismatched lengths, duplicate points,
 /// or an over-capacity support, and [`EvalError::Polynomial`] when an
 /// intermediate buffer cannot be reserved.
-pub fn interpolate_newton_into<F: FieldKernels>(
+pub fn interpolate_newton_into<F: FieldBuffer>(
     output: &mut Polynomial<F>,
-    points: &[F::Elem],
-    values: &[F::Elem],
+    points: &[Elem<F>],
+    values: &[Elem<F>],
 ) -> Result<(), EvalError> {
     let basis = NewtonBasis::new(points)?;
     basis.interpolate_into(values, output)

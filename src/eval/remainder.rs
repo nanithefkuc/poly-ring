@@ -251,7 +251,11 @@ impl<F: PolynomialField> RemainderTree<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError::Config`] when a workspace cannot be reserved.
+    /// Returns [`ProductError::Config`] when one of this crate's own
+    /// reservations overflows or cannot be reserved. An NTT scratch that
+    /// cannot be allocated leaves the transform route uncached. Transform-plan
+    /// construction panics (NTT routes) or aborts (additive-FFT routes) when
+    /// the transform crate cannot allocate a plan table.
     pub fn scratch(&self, batch_capacity: usize) -> Result<RemainderScratch<F>, ProductError> {
         let lanes = batch_capacity.max(1);
         let reserve = |rows: usize, context: &'static str| -> Result<Vec<u8>, ProductError> {

@@ -9,16 +9,16 @@
 //! the parity-mask path, the batched rows, and every capacity rejection
 //! live here, each against hand-expanded binomial values.
 
-use fgf::field::Field;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
 use poly_ring::{DerivativePlan, HasseError};
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn gf8b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn gf8b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// `D^[1](1 + X + X² + X³) = [1, 0, 1]` over Gf8B: `C(1,1) = C(3,1) = 1`
@@ -84,7 +84,7 @@ fn binary_batch_rows_match_the_scalar_parity_rule() {
     let mut packed = [0_u8; 8];
     for (degree, slot) in packed.chunks_exact_mut(2).enumerate() {
         for (lane, row) in lanes.iter().enumerate() {
-            <Gf8B as Field>::encode(&mut slot[lane..lane + 1], gf8b(row[degree]));
+            <Gf8B as fgf::FieldBuffer>::encode(&mut slot[lane..lane + 1], gf8b(row[degree]));
         }
     }
     let mut output = [0_u8; 6];
@@ -94,7 +94,7 @@ fn binary_batch_rows_match_the_scalar_parity_rule() {
     for (degree, slot) in output.as_chunks::<2>().0.iter().enumerate() {
         for (lane, row) in expected.iter().enumerate() {
             assert_eq!(
-                <Gf8B as Field>::decode(&slot[lane..lane + 1]),
+                <Gf8B as fgf::FieldBuffer>::decode(&slot[lane..lane + 1]),
                 gf8b(row[degree])
             );
         }

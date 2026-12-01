@@ -9,13 +9,14 @@
 // parameter, which Rust rejects in const argument position.
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
-#[cfg(all(feature = "fft", feature = "internals"))]
-use fgf::Gf8D;
+mod fields;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 #[cfg(feature = "fft")]
-use fgf::Gf16;
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Goldilocks, Mersenne31};
+use fields::Gf8D;
+#[cfg(feature = "fft")]
+use fields::Gf16;
+use fields::{Gf8B, Goldilocks, Mersenne31};
 use poly_ring::{
     ConfigError, ConvolutionScratch, Polynomial, PolynomialError, ProductError, multiply_rows_into,
     series_divide,
@@ -26,7 +27,7 @@ mod oracles;
 // ---------------------------------------------------------------------------
 // Local packing helpers: coefficient-major lane rows for the prepared engine.
 
-fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
+fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut rows = vec![0_u8; coefficients.len() * F::BYTES];
     for (degree, value) in coefficients.iter().enumerate() {
         F::encode(&mut rows[degree * F::BYTES..][..F::BYTES], *value);
@@ -35,7 +36,7 @@ fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
 }
 
 /// Pack `lanes` independent coefficient lists into coefficient-major rows.
-fn pack_batch<F: FieldKernels>(lanes: &[Vec<F::Elem>]) -> Vec<u8> {
+fn pack_batch<F: FieldBuffer + fgf::HasGenerator>(lanes: &[Vec<Elem<F>>]) -> Vec<u8> {
     let batch = lanes.len();
     let count = lanes[0].len();
     let mut rows = vec![0_u8; count * batch * F::BYTES];
@@ -51,18 +52,21 @@ fn pack_batch<F: FieldKernels>(lanes: &[Vec<F::Elem>]) -> Vec<u8> {
     rows
 }
 
-fn lane_coefficient<F: FieldKernels>(
+fn lane_coefficient<F: FieldBuffer + fgf::HasGenerator>(
     rows: &[u8],
     batch: usize,
     degree: usize,
     lane: usize,
-) -> F::Elem {
+) -> Elem<F> {
     F::decode(&rows[(degree * batch + lane) * F::BYTES..][..F::BYTES])
 }
 
 /// Naive per-coefficient convolution over scalar elements.
-fn naive_product<F: FieldKernels>(left: &[F::Elem], right: &[F::Elem]) -> Vec<F::Elem> {
-    let mut product = vec![F::Elem::ZERO; left.len() + right.len().saturating_sub(1)];
+fn naive_product<F: FieldBuffer + fgf::HasGenerator>(
+    left: &[Elem<F>],
+    right: &[Elem<F>],
+) -> Vec<Elem<F>> {
+    let mut product = vec![Elem::<F>::ZERO; left.len() + right.len().saturating_sub(1)];
     for (left_index, a) in left.iter().enumerate() {
         for (right_index, b) in right.iter().enumerate() {
             let accumulated = product[left_index + right_index].add(a.mul(*b));
@@ -74,11 +78,14 @@ fn naive_product<F: FieldKernels>(left: &[F::Elem], right: &[F::Elem]) -> Vec<F:
 
 /// Composition by its definition: Horner over the outer coefficients using
 /// only public polynomial operations and the shared naive product.
-fn naive_compose<F: FieldKernels>(outer: &Polynomial<F>, inner: &Polynomial<F>) -> Polynomial<F> {
+fn naive_compose<F: FieldBuffer + fgf::HasGenerator>(
+    outer: &Polynomial<F>,
+    inner: &Polynomial<F>,
+) -> Polynomial<F> {
     let mut result = Polynomial::zero();
     for coefficient in outer.coefficients().rev() {
         let scaled = oracles::naive_multiply(&result, inner);
-        let mut coefficients: Vec<F::Elem> = scaled.coefficients().collect();
+        let mut coefficients: Vec<Elem<F>> = scaled.coefficients().collect();
         match coefficients.first_mut() {
             Some(constant) => *constant = constant.add(coefficient),
             None => coefficients.push(coefficient),
@@ -513,7 +520,7 @@ fn auto_beyond_the_transform_cap_falls_back_exactly() {
     let left_len = 65_536_usize;
     let right_len = 2_usize;
     let full = left_len + right_len - 1;
-    let mut left = vec![<Gf16 as Field>::Elem::ZERO; left_len];
+    let mut left = vec![Elem::<Gf16>::ZERO; left_len];
     let endpoints = oracles::noise::<Gf16>(2, 0xC901);
     left[0] = endpoints[0];
     left[left_len - 1] = endpoints[1];
@@ -609,14 +616,14 @@ fn ring_identities_hold_over_both_characteristics() {
 fn division_by_x_power_drops_the_valuation() {
     // X^7 + X^5 has valuation five.
     let coefficients = oracles::noise::<Gf8B>(8, 0xCB01);
-    let mut sparse = vec![<Gf8B as Field>::Elem::ZERO; 8];
+    let mut sparse = vec![Elem::<Gf8B>::ZERO; 8];
     sparse[5] = coefficients[5];
     sparse[7] = coefficients[7];
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&sparse).expect("polynomial");
     let divided = polynomial.divide_by_x_power(5).expect("exact division");
     let expected = Polynomial::<Gf8B>::from_coefficients(&[
         coefficients[5],
-        <Gf8B as Field>::Elem::ZERO,
+        Elem::<Gf8B>::ZERO,
         coefficients[7],
     ])
     .expect("expected");
@@ -639,8 +646,8 @@ fn composition_matches_the_naive_definition() {
         let outer_coefficients = oracles::noise::<Gf8B>(9, seed);
         // Zero interior coefficients exercise the skip branch.
         let mut outer = outer_coefficients;
-        outer[1] = <Gf8B as Field>::Elem::ZERO;
-        outer[4] = <Gf8B as Field>::Elem::ZERO;
+        outer[1] = Elem::<Gf8B>::ZERO;
+        outer[4] = Elem::<Gf8B>::ZERO;
         let outer = Polynomial::from_coefficients(&outer).expect("outer");
         let affine_values = oracles::noise::<Gf8B>(2, seed + 1);
         let inner = oracles::noise_poly::<Gf8B>(3, seed + 2);
@@ -720,7 +727,7 @@ fn composition_reports_the_coefficient_reserve_failure() {
 /// the zero polynomial and a non-unit constant is refused.
 #[test]
 fn series_inversion_matches_the_linear_solver() {
-    fn check_at_precisions<F: FieldKernels>(unit: &Polynomial<F>, field: &str) {
+    fn check_at_precisions<F: FieldBuffer + fgf::HasGenerator>(unit: &Polynomial<F>, field: &str) {
         let len = unit.coefficient_count();
         for precision in [0_usize, 1, 2, 3, 5, 8, 16, 17, len, len + 4] {
             let newton = unit
@@ -741,7 +748,7 @@ fn series_inversion_matches_the_linear_solver() {
     // A zero constant coefficient is refused by both solvers, and by series
     // division through the divisor.
     let mut coefficients = oracles::noise::<Gf8B>(6, 0xCE05);
-    coefficients[0] = <Gf8B as Field>::Elem::ZERO;
+    coefficients[0] = Elem::<Gf8B>::ZERO;
     let zero_constant = Polynomial::from_coefficients(&coefficients).expect("series");
     assert_eq!(
         zero_constant.inverse_mod_x_power(4),

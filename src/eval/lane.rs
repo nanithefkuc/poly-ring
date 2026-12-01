@@ -19,9 +19,9 @@ use alloc::vec::Vec;
 
 use core::marker::PhantomData;
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
 use fgf::ops;
+use fgf::{Elem, FieldElem};
 
 use crate::error::{ConfigError, PolynomialError};
 
@@ -30,13 +30,13 @@ use crate::error::{ConfigError, PolynomialError};
 /// Holds the accumulator and the canonicalized packed points. A warmed call
 /// over the same point count reserves nothing.
 #[derive(Debug)]
-pub(crate) struct LaneScratch<F: FieldKernels> {
+pub(crate) struct LaneScratch<F: FieldBuffer> {
     accumulator: Vec<u8>,
     points: Vec<u8>,
     field: PhantomData<F>,
 }
 
-impl<F: FieldKernels> LaneScratch<F> {
+impl<F: FieldBuffer> LaneScratch<F> {
     /// Construct empty reusable lane scratch.
     #[must_use]
     pub const fn new() -> Self {
@@ -66,7 +66,7 @@ impl<F: FieldKernels> LaneScratch<F> {
         &mut self,
         coefficients: &[u8],
         coefficient_count: usize,
-        points: &[F::Elem],
+        points: &[Elem<F>],
     ) -> Result<(), PolynomialError> {
         if points.is_empty() {
             return Ok(());
@@ -90,7 +90,7 @@ impl<F: FieldKernels> LaneScratch<F> {
             .chunks_exact_mut(F::BYTES)
             .zip(points)
         {
-            F::encode(slot, point.add(F::Elem::ZERO));
+            F::encode(slot, point.add(Elem::<F>::ZERO));
         }
 
         // The accumulator starts at zero, so the first step deposits the
@@ -100,7 +100,8 @@ impl<F: FieldKernels> LaneScratch<F> {
         let accumulator = &mut self.accumulator[..lane_bytes];
         let packed_points = &self.points[..lane_bytes];
         for index in (0..coefficient_count).rev() {
-            let value = F::decode(&coefficients[index * F::BYTES..][..F::BYTES]).add(F::Elem::ZERO);
+            let value =
+                F::decode(&coefficients[index * F::BYTES..][..F::BYTES]).add(Elem::<F>::ZERO);
             ops::mul_elementwise_assign::<F>(accumulator, packed_points);
             ops::add_assign_scalar::<F>(accumulator, value);
         }
@@ -125,11 +126,11 @@ impl<F: FieldKernels> LaneScratch<F> {
 ///
 /// Returns [`ConfigError`] through [`PolynomialError`] when a buffer length
 /// disagrees with the geometry or a reservation fails.
-pub(crate) fn evaluate_lane_into<F: FieldKernels>(
-    values: &mut [F::Elem],
+pub(crate) fn evaluate_lane_into<F: FieldBuffer>(
+    values: &mut [Elem<F>],
     coefficients: &[u8],
     coefficient_count: usize,
-    points: &[F::Elem],
+    points: &[Elem<F>],
     scratch: &mut LaneScratch<F>,
 ) -> Result<(), PolynomialError> {
     if values.len() != points.len() {
@@ -158,11 +159,11 @@ pub(crate) fn evaluate_lane_into<F: FieldKernels>(
 ///
 /// Returns [`ConfigError`] through [`PolynomialError`] when a buffer length
 /// disagrees with the geometry or a reservation fails.
-pub(crate) fn evaluate_lane_packed_into<F: FieldKernels>(
+pub(crate) fn evaluate_lane_packed_into<F: FieldBuffer>(
     values: &mut [u8],
     coefficients: &[u8],
     coefficient_count: usize,
-    points: &[F::Elem],
+    points: &[Elem<F>],
     scratch: &mut LaneScratch<F>,
 ) -> Result<(), PolynomialError> {
     let lane_bytes = lane_bytes::<F>(points.len())?;
@@ -180,7 +181,7 @@ pub(crate) fn evaluate_lane_packed_into<F: FieldKernels>(
 }
 
 /// The packed byte length of `count` field lanes.
-fn lane_bytes<F: FieldKernels>(count: usize) -> Result<usize, PolynomialError> {
+fn lane_bytes<F: FieldBuffer>(count: usize) -> Result<usize, PolynomialError> {
     count
         .checked_mul(F::BYTES)
         .ok_or(ConfigError::GeometryOverflow {

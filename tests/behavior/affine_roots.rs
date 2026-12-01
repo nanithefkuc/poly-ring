@@ -1,14 +1,14 @@
 //! Affine roots behavior and error boundaries.
 
-use fgf::field::{Elem, Field};
-use fgf::{Gf8B, Gf16, gf8b};
+use crate::fields::{Gf8B, Gf16};
+use fgf::Elem;
 use poly_ring::{Polynomial, linearized_roots};
 
 use crate::oracles;
 use oracles::noise;
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// The zero map has the whole field as its kernel: 256 roots over Gf8B in
@@ -34,14 +34,14 @@ fn zero_map_kernel_is_the_whole_field() {
 fn rank_deficient_map_enumerates_its_kernel() {
     // L(X) = X^4 + X: coefficients at degrees 1 and 4.
     let linearized = Polynomial::<Gf16>::from_coefficients(&[
-        <Gf16 as Field>::Elem::ZERO,
-        <Gf16 as Field>::Elem::ONE,
-        <Gf16 as Field>::Elem::ZERO,
-        <Gf16 as Field>::Elem::ZERO,
-        <Gf16 as Field>::Elem::ONE,
+        Elem::<Gf16>::ZERO,
+        Elem::<Gf16>::ONE,
+        Elem::<Gf16>::ZERO,
+        Elem::<Gf16>::ZERO,
+        Elem::<Gf16>::ONE,
     ])
     .expect("linearized");
-    let roots = linearized_roots(&linearized, <Gf16 as Field>::Elem::ZERO).expect("roots");
+    let roots = linearized_roots(&linearized, Elem::<Gf16>::ZERO).expect("roots");
     assert_eq!(roots.len(), 4);
     let ordinary = linearized.clone();
     let chien = poly_ring::chien_roots(&ordinary)
@@ -97,8 +97,8 @@ fn full_rank_map_is_bijective() {
 /// Gf16 matches Chien at several shifts.
 #[test]
 fn higher_degree_monomials_match_chien() {
-    let one = <Gf16 as Field>::Elem::ONE;
-    let zero = <Gf16 as Field>::Elem::ZERO;
+    let one = Elem::<Gf16>::ONE;
+    let zero = Elem::<Gf16>::ZERO;
     let linearized =
         Polynomial::<Gf16>::from_coefficients(&[zero, one, zero, zero, one, zero, zero, zero, one])
             .expect("L");

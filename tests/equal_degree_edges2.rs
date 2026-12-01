@@ -5,12 +5,13 @@
 //! (scratch form), `base_field_roots` (allocating form), and the Chien scan
 //! as an independent backend sharing the frozen enumeration order.
 
+mod fields;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, gf8b, gf16};
+use fgf::Elem;
+use fgf::FieldBuffer;
+use fields::{Gf8B, Gf16};
 use poly_ring::{
     BaseFieldRoots, BinaryRootScratch, Polynomial, RootError, base_field_roots,
     binary_field_roots_into, chien_roots,
@@ -94,16 +95,16 @@ fn reject_matching<R>(size: usize, skip: usize, operation: impl FnOnce() -> R) -
     operation()
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn g16(value: u16) -> gf16::Elem {
-    gf16::Elem::from_raw(value)
+fn g16(value: u16) -> Elem<Gf16> {
+    Elem::<Gf16>::from_raw(value)
 }
 
 /// The product of `X + root` over every planted root.
-fn with_planted_roots<F: FieldKernels>(roots: &[F::Elem]) -> Polynomial<F> {
+fn with_planted_roots<F: FieldBuffer + fgf::HasGenerator>(roots: &[Elem<F>]) -> Polynomial<F> {
     let mut polynomial = Polynomial::one().expect("one");
     for root in roots {
         polynomial = polynomial.multiply_x_plus(*root).expect("X + root");
@@ -113,7 +114,7 @@ fn with_planted_roots<F: FieldKernels>(roots: &[F::Elem]) -> Polynomial<F> {
 
 /// The frozen-order root list of a small-field polynomial, taken from the
 /// independent Chien backend.
-fn chien_list<F: FieldKernels>(polynomial: &Polynomial<F>) -> Vec<F::Elem> {
+fn chien_list<F: FieldBuffer + fgf::HasGenerator>(polynomial: &Polynomial<F>) -> Vec<Elem<F>> {
     chien_roots(polynomial)
         .expect("chien")
         .into_finite()
@@ -122,7 +123,7 @@ fn chien_list<F: FieldKernels>(polynomial: &Polynomial<F>) -> Vec<F::Elem> {
 
 /// Every root of a polynomial whose roots all lie in the coefficient field:
 /// the planted set itself.
-fn planted_list<F: FieldKernels>(roots: &[F::Elem]) -> Vec<F::Elem> {
+fn planted_list<F: FieldBuffer + fgf::HasGenerator>(roots: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut list = roots.to_vec();
     list.sort_by_key(|root| poly_ring::internals::element_key::<F>(*root));
     list.dedup();
@@ -133,7 +134,7 @@ fn planted_list<F: FieldKernels>(roots: &[F::Elem]) -> Vec<F::Elem> {
 /// trace-split rounds, and the enumeration order agrees with the Chien scan.
 #[test]
 fn seven_planted_roots_split_in_frozen_order() {
-    let roots: Vec<gf16::Elem> = (1_u16..=7).map(g16).collect();
+    let roots: Vec<Elem<Gf16>> = (1_u16..=7).map(g16).collect();
     let polynomial = with_planted_roots::<Gf16>(&roots);
     let expected = planted_list::<Gf16>(&roots);
     assert_eq!(chien_list(&polynomial), expected);
@@ -157,9 +158,9 @@ fn seven_planted_roots_split_in_frozen_order() {
 #[test]
 fn full_field_polynomial_yields_every_element() {
     // X^16 + X over GF(2^4) vanishes on all sixteen elements.
-    let mut coefficients = vec![<Gf16 as Field>::Elem::ZERO; 17];
-    coefficients[1] = <Gf16 as Field>::Elem::ONE;
-    coefficients[16] = <Gf16 as Field>::Elem::ONE;
+    let mut coefficients = vec![Elem::<Gf16>::ZERO; 17];
+    coefficients[1] = Elem::<Gf16>::ONE;
+    coefficients[16] = Elem::<Gf16>::ONE;
     let polynomial = Polynomial::<Gf16>::from_coefficients(&coefficients).expect("X^16 + X");
     let expected = chien_list(&polynomial);
     assert_eq!(expected.len(), 16);
@@ -213,14 +214,14 @@ fn boundary_shapes_report_directly() {
 
     // An irreducible quadratic by field scan: some `X^2 + X + c` has no
     // root at all, and the split must agree with the Chien scan on it.
-    let one = <Gf8B as Field>::Elem::ONE;
+    let one = Elem::<Gf8B>::ONE;
     let mut chosen = None;
     for raw in 1_u16..256 {
         let quad =
-            Polynomial::<Gf8B>::from_coefficients(&[gf8b::Elem::from_raw(raw as u8), one, one])
+            Polynomial::<Gf8B>::from_coefficients(&[Elem::<Gf8B>::from_raw(raw as u8), one, one])
                 .expect("quad");
         let rooted =
-            (0_u16..256).any(|point| quad.evaluate(gf8b::Elem::from_raw(point as u8)).is_zero());
+            (0_u16..256).any(|point| quad.evaluate(Elem::<Gf8B>::from_raw(point as u8)).is_zero());
         if !rooted {
             chosen = Some(quad);
             break;
@@ -301,7 +302,7 @@ fn is_allocation_failure(error: &RootError) -> bool {
 /// next call must recycle rather than leak.
 #[test]
 fn allocation_refusal_reports_and_recovers() {
-    let roots: Vec<gf16::Elem> = (1_u16..=8).map(g16).collect();
+    let roots: Vec<Elem<Gf16>> = (1_u16..=8).map(g16).collect();
     let polynomial = with_planted_roots::<Gf16>(&roots);
     let expected = chien_list(&polynomial);
     assert_eq!(expected.len(), 8);
@@ -369,7 +370,7 @@ fn allocation_refusal_reports_and_recovers() {
     // reservations of the trace splitter are matched exactly: a failure
     // there leaves factors on the stack, and the recovery call must
     // recycle them rather than leak or double-run.
-    let roots8: Vec<gf8b::Elem> = (1_u8..=10).map(b).collect();
+    let roots8: Vec<Elem<Gf8B>> = (1_u8..=10).map(b).collect();
     let polynomial8 = with_planted_roots::<Gf8B>(&roots8);
     let expected8 = chien_list(&polynomial8);
     assert_eq!(expected8.len(), 10);

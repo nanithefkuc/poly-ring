@@ -1,8 +1,8 @@
 //! Sparse operations behavior and error boundaries.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, Field, FieldElem};
 use poly_ring::{
     BivariatePolynomial, ConfigError, MonomialOrder, MultiIndex, Polynomial, SparsePolynomial, Term,
 };
@@ -10,17 +10,17 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{noise, noise_poly};
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn term<F: FieldKernels, const N: usize>(
+fn term<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
     exponents: [usize; N],
-    coefficient: F::Elem,
+    coefficient: Elem<F>,
 ) -> Term<F, N> {
     Term {
         exponents: MultiIndex::new(exponents),
@@ -88,7 +88,7 @@ fn jet_output_validation_reports_byte_counts() {
     ]);
     let point = [m31(2), m31(3)];
     let orders = [MultiIndex::new([1, 0]), MultiIndex::new([0, 1])];
-    let unit = core::mem::size_of::<mersenne31::Elem>();
+    let unit = core::mem::size_of::<Elem<Mersenne31>>();
     // One slot short: expected 2 units, actual 1.
     let mut short = [m31(0); 1];
     assert_eq!(
@@ -109,7 +109,7 @@ fn jet_output_validation_reports_byte_counts() {
     // Hasse evaluation beyond a term's support contributes zero per term.
     assert_eq!(p.evaluate_hasse(&point, &MultiIndex::new([9, 9])), m31(0));
     // Empty requests succeed without touching anything.
-    let mut empty: [mersenne31::Elem; 0] = [];
+    let mut empty: [Elem<Mersenne31>; 0] = [];
     p.evaluate_jet_into(&point, &[], &mut empty).expect("empty");
 }
 

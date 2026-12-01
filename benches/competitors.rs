@@ -5,10 +5,11 @@
 //! - `ring_panel`: ring operations (multiply, divide, gcd/EEA, evaluate,
 //!   interpolate) against ark-poly and lambdaworks-math over 8-byte fields.
 //!   Neither competitor can instantiate GF(2^m) (prime-base fields only), so
-//!   both sides run element-size-matched fields: this crate over `fgf::Gf64`,
-//!   the competitors over the Goldilocks prime `2^64 - 2^32 + 1`. Numbers
-//!   are indicative of throughput at matched element width, not of identical
-//!   domains; `BENCHMARKS.md` records the caveats.
+//!   both sides run element-size-matched fields: this crate over the `Gf64`
+//!   binary tower, the competitors over the Goldilocks prime
+//!   `2^64 - 2^32 + 1`. Numbers are indicative of throughput at matched
+//!   element width, not of identical domains; `BENCHMARKS.md` records the
+//!   caveats.
 //! - `hasse_panel`: derivative/jet evaluation against ark-poly,
 //!   lambdaworks-math, and winter-math over the shared Goldilocks prime.
 //!   For multiplicity above one no direct competitor found — none of the
@@ -24,13 +25,17 @@
 //! All competitors are dev-only (ground rule 3 exception); copyleft NTL,
 //! FLINT, and gf2x stay out of the build and the measurement set.
 
+#[path = "../tests/fields/mod.rs"]
+mod fields;
+
 use criterion::{criterion_group, criterion_main};
 
 mod ring_panel {
+    use fgf::Elem;
 
+    use crate::fields::Gf64;
     use ark_poly::{DenseUVPolynomial, EvaluationDomain, Polynomial};
     use criterion::Criterion;
-    use fgf::Gf64;
     use lambdaworks_math::field::element::FieldElement;
     use lambdaworks_math::field::fields::montgomery_backed_prime_fields::{
         IsModulus, U64PrimeField,
@@ -38,7 +43,7 @@ mod ring_panel {
     use lambdaworks_math::polynomial::Polynomial as LwPolynomial;
     use lambdaworks_math::unsigned_integer::element::U64;
 
-    type Gf64Elem = <Gf64 as fgf::field::Field>::Elem;
+    type Gf64Elem = Elem<Gf64>;
     type ArkPoly = ark_poly::polynomial::univariate::DensePolynomial<ArkFp64>;
     type LwFe = FieldElement<Lw64>;
     type LwPoly = LwPolynomial<LwFe>;
@@ -78,7 +83,7 @@ mod ring_panel {
     fn noise_poly(len: usize, seed: u64) -> poly_ring::Polynomial<Gf64> {
         let coefficients: Vec<Gf64Elem> = noise_elems(len, seed)
             .iter()
-            .map(|bytes| <Gf64 as fgf::field::Field>::decode(bytes))
+            .map(|bytes| <Gf64 as fgf::FieldBuffer>::decode(bytes))
             .collect();
         poly_ring::Polynomial::from_coefficients(&coefficients).expect("bench polynomial")
     }
@@ -100,7 +105,7 @@ mod ring_panel {
     }
 
     fn gf_elem(bytes: &[u8; 8]) -> Gf64Elem {
-        <Gf64 as fgf::field::Field>::decode(bytes)
+        <Gf64 as fgf::FieldBuffer>::decode(bytes)
     }
 
     fn lw_elem(bytes: &[u8; 8]) -> LwFe {
@@ -253,10 +258,11 @@ mod ring_panel {
 }
 
 mod hasse_panel {
+    use crate::fields::Goldilocks;
     use ark_ff::PrimeField;
     use ark_poly::{DenseUVPolynomial, Polynomial};
     use criterion::{BenchmarkId, Criterion, Throughput};
-    use fgf::{Goldilocks, goldilocks};
+    use fgf::Elem;
     use lambdaworks_math::field::element::FieldElement;
     use lambdaworks_math::field::fields::montgomery_backed_prime_fields::{
         IsModulus, U64PrimeField,
@@ -318,8 +324,8 @@ mod hasse_panel {
         points
     }
 
-    fn fgf_elem(value: u128) -> goldilocks::Elem {
-        goldilocks::Elem::from_raw(value as u64)
+    fn fgf_elem(value: u128) -> Elem<Goldilocks> {
+        Elem::<Goldilocks>::from_raw(value as u64)
     }
 
     fn ark_elem(value: u128) -> ArkFp64 {
@@ -396,16 +402,16 @@ mod hasse_panel {
                 let point_values = distinct_points(point_count, 0xC0FF_0000 + point_count as u64);
 
                 // hasse side.
-                let coefficients: Vec<goldilocks::Elem> = coefficient_values
+                let coefficients: Vec<Elem<Goldilocks>> = coefficient_values
                     .iter()
                     .map(|&value| fgf_elem(value))
                     .collect();
-                let points: Vec<goldilocks::Elem> =
+                let points: Vec<Elem<Goldilocks>> =
                     point_values.iter().map(|&value| fgf_elem(value)).collect();
                 let plan = MultiplicityPlan::<Goldilocks>::uniform(&points, 1, coefficients.len())
                     .expect("plan");
                 let mut scratch = plan.scratch(1).expect("scratch");
-                let mut output = vec![goldilocks::Elem::ZERO; point_count];
+                let mut output = vec![Elem::<Goldilocks>::ZERO; point_count];
                 plan.evaluate_into(&coefficients, &mut scratch, &mut output)
                     .expect("evaluate");
                 let expected: Vec<u128> = output
@@ -546,17 +552,17 @@ mod hasse_panel {
                 canonical_values(degree + 1, 0xDEAD_0000 + multiplicity as u64);
             let point_values = distinct_points(point_count, 0xF00D_0000 + multiplicity as u64);
 
-            let coefficients: Vec<goldilocks::Elem> = coefficient_values
+            let coefficients: Vec<Elem<Goldilocks>> = coefficient_values
                 .iter()
                 .map(|&value| fgf_elem(value))
                 .collect();
-            let points: Vec<goldilocks::Elem> =
+            let points: Vec<Elem<Goldilocks>> =
                 point_values.iter().map(|&value| fgf_elem(value)).collect();
             let plan =
                 MultiplicityPlan::<Goldilocks>::uniform(&points, multiplicity, coefficients.len())
                     .expect("plan");
             let mut scratch = plan.scratch(1).expect("scratch");
-            let mut output = vec![goldilocks::Elem::ZERO; plan.total_weight()];
+            let mut output = vec![Elem::<Goldilocks>::ZERO; plan.total_weight()];
             plan.evaluate_into(&coefficients, &mut scratch, &mut output)
                 .expect("evaluate");
 
@@ -581,7 +587,7 @@ mod hasse_panel {
                         )
                         .expect("plan");
                         let mut scratch = plan.scratch(black_box(1)).expect("scratch");
-                        let mut output = vec![goldilocks::Elem::ZERO; plan.total_weight()];
+                        let mut output = vec![Elem::<Goldilocks>::ZERO; plan.total_weight()];
                         plan.evaluate_into(
                             black_box(&coefficients),
                             black_box(&mut scratch),
@@ -737,10 +743,11 @@ mod matched_goldilocks_multiply {
     //! One field, three libraries, identical coefficients: the matched
     //! multiply comparison the width-matched `ring_panel` cannot give.
 
+    use crate::fields::Goldilocks;
     use ark_ff::PrimeField;
     use ark_poly::DenseUVPolynomial;
     use criterion::{BenchmarkId, Criterion, Throughput};
-    use fgf::{Goldilocks, goldilocks};
+    use fgf::Elem;
     use lambdaworks_math::field::element::FieldElement;
     use lambdaworks_math::field::fields::montgomery_backed_prime_fields::{
         IsModulus, U64PrimeField,
@@ -798,9 +805,9 @@ mod matched_goldilocks_multiply {
     }
 
     fn ours_poly(values: &[u128]) -> Ours {
-        let coefficients: Vec<goldilocks::Elem> = values
+        let coefficients: Vec<Elem<Goldilocks>> = values
             .iter()
-            .map(|&value| goldilocks::Elem::from_raw(value as u64))
+            .map(|&value| Elem::<Goldilocks>::from_raw(value as u64))
             .collect();
         Ours::from_coefficients(&coefficients).expect("bench polynomial")
     }

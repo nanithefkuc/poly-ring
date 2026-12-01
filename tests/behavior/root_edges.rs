@@ -6,19 +6,20 @@
 //! shapes, inconsistent affine systems, empty root sets, and scratch reuse
 //! — each against exact root sets or error payloads.
 
-use fgf::field::{Elem, Field};
-use fgf::{Gf8B, Gf16, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Gf16, Mersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, Field};
 use poly_ring::{BaseFieldRoots, BinaryRootScratch, ChienScratch, Polynomial, RootError};
 
 use crate::oracles;
 use oracles::{naive_evaluate, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 /// Prime fields remain outside the binary Chien and scratch-backed
@@ -97,7 +98,7 @@ fn degenerate_shapes_agree_across_backends() {
         Some(Vec::new())
     );
     // Accessors distinguish the two shapes.
-    assert_eq!(BaseFieldRoots::<gf8b::Elem>::All.as_slice(), None);
+    assert_eq!(BaseFieldRoots::<Elem::<Gf8B>>::All.as_slice(), None);
     assert_eq!(
         BaseFieldRoots::Finite(vec![b(1)]).as_slice(),
         Some(&[b(1)][..])
@@ -179,7 +180,7 @@ fn zero_linearized_splits_on_affine_constant() {
     assert_eq!(all.len(), Gf8B::ORDER as usize);
     // Canonical key order: sorted, deduplicated, frozen.
     let mut sorted = all.clone();
-    sorted.sort_by_key(|element: &gf8b::Elem| poly_ring::internals::element_key::<Gf8B>(*element));
+    sorted.sort_by_key(|element: &Elem<Gf8B>| poly_ring::internals::element_key::<Gf8B>(*element));
     sorted.dedup();
     assert_eq!(all, sorted);
 }
@@ -241,8 +242,8 @@ fn rootless_polynomial_returns_empty_without_error() {
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         let bytes = state.to_le_bytes();
-        let coefficients: Vec<gf8b::Elem> =
-            bytes.iter().map(|v| gf8b::Elem::from_raw(*v)).collect();
+        let coefficients: Vec<Elem<Gf8B>> =
+            bytes.iter().map(|v| Elem::<Gf8B>::from_raw(*v)).collect();
         let candidate =
             Polynomial::<Gf8B>::from_coefficients(&coefficients[..5]).expect("candidate");
         if candidate.degree().unwrap_or(0) < 2 {

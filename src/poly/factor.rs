@@ -2,17 +2,18 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, Field, FieldElem};
 
 use crate::error::{ConfigError, FactorizationError};
+use crate::fields::characteristic;
 use crate::geometry::try_zeroed;
 
 use super::Polynomial;
 
 /// One monic square-free factor and its multiplicity.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SquareFreeFactor<F: FieldKernels> {
+pub struct SquareFreeFactor<F: FieldBuffer> {
     /// The monic square-free factor.
     pub factor: Polynomial<F>,
     /// Its positive multiplicity in the input polynomial.
@@ -21,7 +22,7 @@ pub struct SquareFreeFactor<F: FieldKernels> {
 
 /// The product of all monic irreducible factors of one degree.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DistinctDegreeFactor<F: FieldKernels> {
+pub struct DistinctDegreeFactor<F: FieldBuffer> {
     /// The monic product of the irreducible factors.
     pub factor: Polynomial<F>,
     /// Degree of every irreducible factor in `factor`.
@@ -30,14 +31,14 @@ pub struct DistinctDegreeFactor<F: FieldKernels> {
 
 /// One monic irreducible factor and its multiplicity.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IrreducibleFactor<F: FieldKernels> {
+pub struct IrreducibleFactor<F: FieldBuffer> {
     /// The monic irreducible factor.
     pub factor: Polynomial<F>,
     /// Its positive multiplicity in the input polynomial.
     pub multiplicity: usize,
 }
 
-impl<F: FieldKernels> Polynomial<F> {
+impl<F: FieldBuffer> Polynomial<F> {
     /// Decompose a nonzero polynomial into monic square-free factors.
     ///
     /// The factors are ordered by increasing multiplicity. A nonzero constant
@@ -82,7 +83,7 @@ impl<F: FieldKernels> Polynomial<F> {
         }
         ensure_square_free(&remaining)?;
 
-        let x = Self::from_coefficients(&[F::Elem::ZERO, F::Elem::ONE])?;
+        let x = Self::from_coefficients(&[Elem::<F>::ZERO, Elem::<F>::ONE])?;
         let mut frobenius = x.clone();
         let mut groups = Vec::new();
         let mut factor_degree = 1_usize;
@@ -137,7 +138,10 @@ impl<F: FieldKernels> Polynomial<F> {
     pub fn equal_degree_factorization(
         &self,
         factor_degree: usize,
-    ) -> Result<Vec<Polynomial<F>>, FactorizationError> {
+    ) -> Result<Vec<Polynomial<F>>, FactorizationError>
+    where
+        F: fgf::HasGenerator,
+    {
         if factor_degree == 0 {
             return Err(FactorizationError::ZeroFactorDegree);
         }
@@ -195,7 +199,10 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`FactorizationError::ZeroPolynomial`] for zero, or propagates
     /// checked arithmetic and allocation failures.
-    pub fn factor(&self) -> Result<Vec<IrreducibleFactor<F>>, FactorizationError> {
+    pub fn factor(&self) -> Result<Vec<IrreducibleFactor<F>>, FactorizationError>
+    where
+        F: fgf::HasGenerator,
+    {
         let square_free = self.square_free_factorization()?;
         let mut output = Vec::new();
         for component in square_free {
@@ -247,7 +254,7 @@ impl<F: FieldKernels> Polynomial<F> {
     }
 }
 
-fn square_free_recursive<F: FieldKernels>(
+fn square_free_recursive<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
     multiplicity_scale: usize,
     output: &mut Vec<SquareFreeFactor<F>>,
@@ -301,7 +308,7 @@ fn square_free_recursive<F: FieldKernels>(
     Ok(())
 }
 
-fn characteristic_root<F: FieldKernels>(
+fn characteristic_root<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
 ) -> Result<Polynomial<F>, FactorizationError> {
     let characteristic = characteristic_usize::<F>();
@@ -309,8 +316,8 @@ fn characteristic_root<F: FieldKernels>(
         reason: "a characteristic root was requested for zero",
     })?;
     let count = degree / characteristic + 1;
-    let mut coefficients = try_zeroed::<F::Elem>("characteristic-root coefficients", count)?;
-    let root_exponent = (F::ORDER / u128::from(F::CHARACTERISTIC)) as u64;
+    let mut coefficients = try_zeroed::<Elem<F>>("characteristic-root coefficients", count)?;
+    let root_exponent = F::ORDER / u128::from(characteristic as u64);
     for source_degree in 0..=degree {
         let coefficient = polynomial.coefficient(source_degree);
         if source_degree.is_multiple_of(characteristic) {
@@ -322,7 +329,7 @@ fn characteristic_root<F: FieldKernels>(
     Ok(Polynomial::from_coefficients(&coefficients)?)
 }
 
-fn ensure_square_free<F: FieldKernels>(
+fn ensure_square_free<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
 ) -> Result<(), FactorizationError> {
     let derivative = polynomial.formal_derivative()?;
@@ -333,7 +340,7 @@ fn ensure_square_free<F: FieldKernels>(
     }
 }
 
-fn split_equal_degree<F: FieldKernels>(
+fn split_equal_degree<F: FieldBuffer + fgf::HasGenerator>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
 ) -> Result<(Polynomial<F>, Polynomial<F>), FactorizationError> {
@@ -351,7 +358,7 @@ fn split_equal_degree<F: FieldKernels>(
                 return Ok((direct, quotient));
             }
 
-            let separator = if F::CHARACTERISTIC == 2 {
+            let separator = if characteristic::<F>() == 2 {
                 absolute_trace(&candidate, factor, irreducible_degree)?
             } else {
                 quadratic_character(&candidate, factor, irreducible_degree)?
@@ -370,24 +377,23 @@ fn split_equal_degree<F: FieldKernels>(
     }
 }
 
-fn candidate_polynomial<F: FieldKernels>(
+fn candidate_polynomial<F: FieldBuffer + fgf::HasGenerator>(
     digits: &[u128],
     degree: usize,
 ) -> Result<Polynomial<F>, FactorizationError> {
-    let mut coefficients = try_zeroed::<F::Elem>("factorization candidate", degree + 1)?;
+    let mut coefficients = try_zeroed::<Elem<F>>("factorization candidate", degree + 1)?;
     for (coefficient, &digit) in coefficients[..degree].iter_mut().zip(digits) {
         *coefficient = digit_element::<F>(digit);
     }
-    coefficients[degree] = F::Elem::ONE;
+    coefficients[degree] = Elem::<F>::ONE;
     Ok(Polynomial::from_coefficients(&coefficients)?)
 }
 
-fn digit_element<F: FieldKernels>(digit: u128) -> F::Elem {
+fn digit_element<F: FieldBuffer + fgf::HasGenerator>(digit: u128) -> Elem<F> {
     if digit == 0 {
-        return F::Elem::ZERO;
+        return Elem::<F>::ZERO;
     }
-    let exponent = (digit - 1) as u64;
-    F::GENERATOR.pow(exponent)
+    Elem::<F>::GENERATOR.pow(digit - 1)
 }
 
 fn increment_digits(digits: &mut [u128], radix: u128) -> bool {
@@ -401,7 +407,7 @@ fn increment_digits(digits: &mut [u128], radix: u128) -> bool {
     false
 }
 
-fn absolute_trace<F: FieldKernels>(
+fn absolute_trace<F: FieldBuffer>(
     candidate: &Polynomial<F>,
     modulus: &Polynomial<F>,
     irreducible_degree: usize,
@@ -421,7 +427,7 @@ fn absolute_trace<F: FieldKernels>(
     Ok(trace)
 }
 
-fn quadratic_character<F: FieldKernels>(
+fn quadratic_character<F: FieldBuffer>(
     candidate: &Polynomial<F>,
     modulus: &Polynomial<F>,
     irreducible_degree: usize,
@@ -436,17 +442,17 @@ fn quadratic_character<F: FieldKernels>(
     Ok(character)
 }
 
-fn is_proper_factor<F: FieldKernels>(factor: &Polynomial<F>, parent_degree: usize) -> bool {
+fn is_proper_factor<F: FieldBuffer>(factor: &Polynomial<F>, parent_degree: usize) -> bool {
     factor
         .degree()
         .is_some_and(|degree| degree != 0 && degree != parent_degree)
 }
 
 fn characteristic_usize<F: Field>() -> usize {
-    F::CHARACTERISTIC as usize
+    characteristic::<F>() as usize
 }
 
-fn push_square_free<F: FieldKernels>(
+fn push_square_free<F: FieldBuffer>(
     output: &mut Vec<SquareFreeFactor<F>>,
     factor: Polynomial<F>,
     multiplicity: usize,
@@ -459,7 +465,7 @@ fn push_square_free<F: FieldKernels>(
     Ok(())
 }
 
-fn push_group<F: FieldKernels>(
+fn push_group<F: FieldBuffer>(
     output: &mut Vec<DistinctDegreeFactor<F>>,
     factor: Polynomial<F>,
     factor_degree: usize,
@@ -472,7 +478,7 @@ fn push_group<F: FieldKernels>(
     Ok(())
 }
 
-fn reserve_polynomials<F: FieldKernels>(
+fn reserve_polynomials<F: FieldBuffer>(
     values: &mut Vec<Polynomial<F>>,
     capacity: usize,
     context: &'static str,

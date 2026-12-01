@@ -3,10 +3,11 @@
 use alloc::vec::Vec;
 
 use crate::poly::{ConvolutionScratch, PolynomialField, multiply_rows_into};
-use fgf::field::Elem;
 use fgf::ops::{self, Coeff};
+use fgf::{Elem, FieldElem};
 
 use crate::error::HasseError;
+use crate::fields::characteristic;
 
 /// Recursion base: at or below this many coefficients the translation runs
 /// the division-free Horner-jet kernel. The fixed base bounds the quadratic
@@ -40,7 +41,7 @@ fn rows_bytes(
 /// A zero point copies the low `s` coefficients and zero-pads: translation
 /// by zero is truncation. Multiplicity zero is a legal empty request.
 pub struct JetPlan<F: PolynomialField> {
-    point: F::Elem,
+    point: Elem<F>,
     multiplicity: usize,
     max_coefficients: usize,
     /// `(a + T)^(2^k) mod T^s`, single-lane rows, for every split the
@@ -80,13 +81,13 @@ impl<F: PolynomialField> JetPlan<F> {
     /// Returns [`HasseError::Product`] when a translation power cannot be
     /// computed, and the geometry/allocation errors of the factor tables.
     pub fn new(
-        point: F::Elem,
+        point: Elem<F>,
         multiplicity: usize,
         max_coefficients: usize,
     ) -> Result<Self, HasseError> {
         // Canonicalize once: a noncanonical prime lane must never reach the
         // packed kernels this plan drives.
-        let point = point.add(F::Elem::ZERO);
+        let point = point.add(Elem::<F>::ZERO);
         let prepared_point = Coeff::<F>::new(point);
         let mut powers = Vec::new();
         if multiplicity > 0 && max_coefficients > 1 {
@@ -103,7 +104,7 @@ impl<F: PolynomialField> JetPlan<F> {
 
     /// The point this plan translates at.
     #[must_use]
-    pub fn point(&self) -> F::Elem {
+    pub fn point(&self) -> Elem<F> {
         self.point
     }
 
@@ -188,9 +189,9 @@ impl<F: PolynomialField> JetPlan<F> {
     /// `output` must hold exactly `multiplicity` elements.
     pub fn evaluate_into(
         &self,
-        coefficients: &[F::Elem],
+        coefficients: &[Elem<F>],
         scratch: &mut JetScratch<F>,
-        output: &mut [F::Elem],
+        output: &mut [Elem<F>],
     ) -> Result<(), HasseError> {
         let count = coefficients.len();
         let input_bytes = rows_bytes("jet coefficients", count, 1, F::BYTES)?;
@@ -285,7 +286,7 @@ impl<F: PolynomialField> JetPlan<F> {
         }
         let row_bytes = batch * F::BYTES;
 
-        if F::CHARACTERISTIC == 2 {
+        if characteristic::<F>() == 2 {
             return self.run_translation(coefficients, coefficient_count, batch, output, scratch);
         }
         // Odd characteristic: run through a canonicalized copy, so the
@@ -299,7 +300,7 @@ impl<F: PolynomialField> JetPlan<F> {
         staged[..input_bytes_total].copy_from_slice(coefficients);
         for slot in staged[..input_bytes_total].chunks_exact_mut(F::BYTES) {
             let value = F::decode(slot);
-            F::encode(slot, value.add(F::Elem::ZERO));
+            F::encode(slot, value.add(Elem::<F>::ZERO));
         }
         let result = self.run_translation(
             &staged[..input_bytes_total],
@@ -508,7 +509,7 @@ impl<F: PolynomialField> JetPlan<F> {
 
     /// `(a + T)^(2^k) mod T^s` for every split the recursion can take.
     fn compute_powers(
-        point: F::Elem,
+        point: Elem<F>,
         multiplicity: usize,
         max_coefficients: usize,
     ) -> Result<Vec<Vec<u8>>, HasseError> {
@@ -531,7 +532,7 @@ impl<F: PolynomialField> JetPlan<F> {
         let mut current = zeroed(s_bytes, "jet translation power rows")?;
         F::encode(&mut current[..F::BYTES], point);
         if multiplicity > 1 {
-            F::encode(&mut current[F::BYTES..2 * F::BYTES], F::Elem::ONE);
+            F::encode(&mut current[F::BYTES..2 * F::BYTES], Elem::<F>::ONE);
         }
         for level in 0..depth {
             if level > 0 {

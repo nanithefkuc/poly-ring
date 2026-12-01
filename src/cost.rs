@@ -12,7 +12,7 @@
 //! measurement commands and hardware that set them, are recorded in
 //! `BENCHMARKS.md`; source carries only a one-line pointer.
 
-use fgf::kernel::{Backend, FieldKernels, backend_for};
+use fgf::{Backend, FieldBuffer, backend_for};
 
 /// Backend capability class consumed by cost keys.
 ///
@@ -41,7 +41,7 @@ impl BackendClass {
     ///
     /// This is the only cost-model function that observes the host.
     #[must_use]
-    pub fn detect<F: FieldKernels>() -> Self {
+    pub fn detect<F: FieldBuffer>() -> Self {
         let backend = backend_for::<F>();
         Self {
             lane_bytes: backend.lane_bytes(),

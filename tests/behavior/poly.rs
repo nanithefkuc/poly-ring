@@ -1,18 +1,17 @@
 //! The public polynomial surface against the naive oracles.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{
+use crate::fields::{
     FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf16, Gf32, Gf64, Goldilocks, Mersenne31,
     QuadMersenne31,
 };
+use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
 use poly_ring::{Polynomial, PolynomialError, binomial};
 
 use crate::oracles;
 use oracles::{naive_div_rem, naive_evaluate, naive_gcd_ext, naive_multiply, noise, noise_poly};
 
-fn assert_ring_identities<F: FieldKernels>() {
+fn assert_ring_identities<F: FieldBuffer + fgf::HasGenerator>() {
     let p = oracles::noise_poly::<F>(11, 0x5EED_0001);
     let q = oracles::noise_poly::<F>(7, 0x5EED_0002);
     let scale = noise::<F>(1, 0x5EED_0003)[0];
@@ -71,7 +70,7 @@ fn assert_ring_identities<F: FieldKernels>() {
     assert_eq!(p.divide_exact(&q), Err(PolynomialError::NonExactDivision));
 
     // gcd cases: g | a, g | b, and the fixed extremes.
-    let common = Polynomial::from_coefficients(&[scale, F::Elem::ONE]).expect("common factor");
+    let common = Polynomial::from_coefficients(&[scale, Elem::<F>::ONE]).expect("common factor");
     let left = common
         .multiply(&oracles::noise_poly::<F>(5, 0x5EED_0010))
         .expect("left");
@@ -113,17 +112,17 @@ fn assert_ring_identities<F: FieldKernels>() {
         (naive_g, naive_s, naive_t)
     );
 
-    // Characteristic-two square: bit-spread equals the naive self-product.
+    // Square equals the naive self-product in every characteristic.
     let squared = p.square().expect("square");
     assert_eq!(squared, naive_multiply(&p, &p));
 
-    // Derivatives: char-2 formal derivative of X^n is 0 for even n, X^(n-1)
-    // for odd n.
-    let mut powers = vec![F::Elem::ZERO; 8];
-    powers[7] = F::Elem::ONE;
+    // Formal derivative of X^7: coefficient C(7, 1), taken in the field's
+    // characteristic.
+    let mut powers = vec![Elem::<F>::ZERO; 8];
+    powers[7] = Elem::<F>::ONE;
     let x7 = Polynomial::<F>::from_coefficients(&powers).expect("X^7");
     let derivative = x7.formal_derivative().expect("derivative");
-    assert_eq!(derivative.coefficient(6), F::Elem::ONE);
+    assert_eq!(derivative.coefficient(6), binomial::<F>(7, 1));
     assert_eq!(derivative.coefficient_count(), 7);
 
     // Canonical form: no constructor or mutating op leaves a high zero.
@@ -134,7 +133,7 @@ fn assert_ring_identities<F: FieldKernels>() {
             || truncated.coefficient(truncated.degree().unwrap()).is_one()
             || !truncated.coefficient(truncated.degree().unwrap()).is_zero()
     );
-    let zeroed = oracles::noise_poly::<F>(4, 0x5EED_0020).scaled(F::Elem::ZERO);
+    let zeroed = oracles::noise_poly::<F>(4, 0x5EED_0020).scaled(Elem::<F>::ZERO);
     assert!(zeroed.is_zero() && zeroed.coefficient_count() == 0);
 }
 
@@ -149,6 +148,8 @@ fn ring_identities_hold_across_every_field() {
     assert_ring_identities::<FanPaar16>();
     assert_ring_identities::<FanPaar32>();
     assert_ring_identities::<FanPaar64>();
+    assert_ring_identities::<Goldilocks>();
+    assert_ring_identities::<Mersenne31>();
 }
 
 #[test]
@@ -173,11 +174,11 @@ fn zero_and_unit_edges() {
     // pow_mod with zero modulus is the explicit zero-divisor error (U6).
     assert_eq!(one.pow_mod(1, &zero), Err(PolynomialError::DivisionByZero));
     // inv(0) == 0 is inherited, never inferred as a root or pivot.
-    assert!(<Gf16 as Field>::Elem::ZERO.inv().is_zero());
+    assert!(Elem::<Gf16>::ZERO.inv().is_zero());
     let zero_leading = Polynomial::<Gf16>::from_coefficients(&[
-        <Gf16 as Field>::Elem::ONE,
-        <Gf16 as Field>::Elem::ZERO,
-        <Gf16 as Field>::Elem::ZERO,
+        Elem::<Gf16>::ONE,
+        Elem::<Gf16>::ZERO,
+        Elem::<Gf16>::ZERO,
     ])
     .expect("x");
     assert!(zero_leading.coefficient(2).is_zero());
@@ -216,9 +217,9 @@ fn division_error_paths_preserve_state() {
 
     // A non-exact X-power division leaves the output untouched.
     let value = Polynomial::<Gf16>::from_coefficients(&[
-        <Gf16 as Field>::Elem::ONE,
-        <Gf16 as Field>::Elem::ZERO,
-        <Gf16 as Field>::Elem::ONE,
+        Elem::<Gf16>::ONE,
+        Elem::<Gf16>::ZERO,
+        Elem::<Gf16>::ONE,
     ])
     .expect("1 + X^2");
     let mut out = Polynomial::<Gf16>::one().expect("one");
@@ -258,7 +259,7 @@ fn packed_buffer_round_trips() {
 
 #[test]
 fn prime_products_match_independent_schoolbook() {
-    fn check<F: FieldKernels>() {
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
         for (left_len, right_len) in [(1, 1), (2, 3), (7, 5), (48, 48), (97, 60), (300, 211)] {
             let left = noise_poly::<F>(left_len, 0x5EED_0100 + left_len as u64);
             let right = noise_poly::<F>(right_len, 0x5EED_0200 + right_len as u64);
@@ -289,33 +290,30 @@ fn prime_karatsuba_cancels_the_middle_term() {
     // middle block, which this catches on any operand above the recursion
     // base. A monomial pair makes the expected product exact by hand.
     let count = 200;
-    let mut left = vec![<Mersenne31 as Field>::Elem::ZERO; count];
-    let mut right = vec![<Mersenne31 as Field>::Elem::ZERO; count];
-    left[0] = <Mersenne31 as Field>::Elem::ONE;
-    left[count - 1] = <Mersenne31 as Field>::Elem::ONE;
-    right[0] = <Mersenne31 as Field>::Elem::ONE;
-    right[count - 1] = <Mersenne31 as Field>::Elem::ONE;
+    let mut left = vec![Elem::<Mersenne31>::ZERO; count];
+    let mut right = vec![Elem::<Mersenne31>::ZERO; count];
+    left[0] = Elem::<Mersenne31>::ONE;
+    left[count - 1] = Elem::<Mersenne31>::ONE;
+    right[0] = Elem::<Mersenne31>::ONE;
+    right[count - 1] = Elem::<Mersenne31>::ONE;
     let left = Polynomial::<Mersenne31>::from_coefficients(&left).expect("left");
     let right = Polynomial::<Mersenne31>::from_coefficients(&right).expect("right");
     let product = karatsuba_multiply(&left, &right).expect("karatsuba");
     // (1 + X^199)^2 = 1 + 2·X^199 + X^398, and the middle coefficient is two,
     // not zero.
-    assert_eq!(product.coefficient(0), <Mersenne31 as Field>::Elem::ONE);
+    assert_eq!(product.coefficient(0), Elem::<Mersenne31>::ONE);
     assert_eq!(
         product.coefficient(count - 1),
-        <Mersenne31 as Field>::Elem::ONE.add(<Mersenne31 as Field>::Elem::ONE)
+        Elem::<Mersenne31>::ONE.add(Elem::<Mersenne31>::ONE)
     );
-    assert_eq!(
-        product.coefficient(2 * count - 2),
-        <Mersenne31 as Field>::Elem::ONE
-    );
+    assert_eq!(product.coefficient(2 * count - 2), Elem::<Mersenne31>::ONE);
     assert_eq!(product, naive_multiply(&left, &right));
 }
 
 #[test]
 fn prime_square_and_binomial_expansion() {
     // (1 + X)^2 = 1 + 2X + X^2. Coefficient spreading would give 1 + X^2.
-    let one = <Mersenne31 as Field>::Elem::ONE;
+    let one = Elem::<Mersenne31>::ONE;
     let two = one.add(one);
     let base = Polynomial::<Mersenne31>::from_coefficients(&[one, one]).expect("1 + X");
     let expected = Polynomial::<Mersenne31>::from_coefficients(&[one, two, one]).expect("expected");
@@ -328,7 +326,7 @@ fn prime_square_and_binomial_expansion() {
 
 #[test]
 fn prime_division_satisfies_the_euclidean_identity() {
-    fn check<F: FieldKernels>() {
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
         for (dividend_len, divisor_len) in [(9, 4), (17, 17), (64, 5), (3, 9)] {
             let dividend = noise_poly::<F>(dividend_len, 0x5EED_0300 + dividend_len as u64);
             let divisor = noise_poly::<F>(divisor_len, 0x5EED_0400 + divisor_len as u64);
@@ -370,10 +368,10 @@ fn noncanonical_prime_ingress_is_canonicalized() {
     // Storing either verbatim would feed `fgf`'s packed prime kernels a lane
     // they are not defined on, so every ingress point folds it first.
     const MODULUS: u32 = 0x7FFF_FFFF;
-    let raw_zero = fgf::mersenne31::Elem::from_raw(MODULUS);
-    let raw_three = fgf::mersenne31::Elem::from_raw(MODULUS + 3);
-    let three = fgf::mersenne31::Elem::from_raw(3);
-    let one = <Mersenne31 as Field>::Elem::ONE;
+    let raw_zero = Elem::<Mersenne31>::from_raw(MODULUS);
+    let raw_three = Elem::<Mersenne31>::from_raw(MODULUS + 3);
+    let three = Elem::<Mersenne31>::from_raw(3);
+    let one = Elem::<Mersenne31>::ONE;
 
     let noncanonical =
         Polynomial::<Mersenne31>::from_coefficients(&[raw_three, one, raw_zero]).expect("built");
@@ -418,8 +416,8 @@ fn noncanonical_prime_ingress_is_canonicalized() {
 #[test]
 fn binomial_follows_the_characteristic_not_the_order() {
     const P: usize = 0x7FFF_FFFF;
-    let zero = <Mersenne31 as Field>::Elem::ZERO;
-    let one = <Mersenne31 as Field>::Elem::ONE;
+    let zero = Elem::<Mersenne31>::ZERO;
+    let one = Elem::<Mersenne31>::ONE;
     // Lucas over base-p digits, without materializing a degree-p polynomial.
     assert_eq!(binomial::<Mersenne31>(P, 1), zero);
     assert_eq!(binomial::<Mersenne31>(P, P), one);
@@ -439,12 +437,12 @@ fn binomial_follows_the_characteristic_not_the_order() {
     // The extension inherits the base characteristic, not `p²`.
     assert_eq!(
         binomial::<QuadMersenne31>(P, 1),
-        <QuadMersenne31 as Field>::Elem::ZERO
+        Elem::<QuadMersenne31>::ZERO
     );
 
     // Characteristic two stays the parity rule.
-    assert_eq!(binomial::<Gf8B>(4, 2), <Gf8B as Field>::Elem::ZERO);
-    assert_eq!(binomial::<Gf8B>(5, 1), <Gf8B as Field>::Elem::ONE);
+    assert_eq!(binomial::<Gf8B>(4, 2), Elem::<Gf8B>::ZERO);
+    assert_eq!(binomial::<Gf8B>(5, 1), Elem::<Gf8B>::ONE);
 }
 
 #[test]
@@ -452,9 +450,9 @@ fn prime_hasse_derivatives_are_not_repeated_derivatives() {
     // f = 1 + 2X + 3X^2 + 4X^3. D^[2]f = C(2,2)·3 + C(3,2)·4·X = 3 + 12X,
     // while the twice-repeated formal derivative is 6 + 24X.
     let value = |n: u64| {
-        let mut element = <Mersenne31 as Field>::Elem::ZERO;
+        let mut element = Elem::<Mersenne31>::ZERO;
         for _ in 0..n {
-            element = element.add(<Mersenne31 as Field>::Elem::ONE);
+            element = element.add(Elem::<Mersenne31>::ONE);
         }
         element
     };
