@@ -162,7 +162,7 @@ pub fn chien_equal_degree_crossover(field_order: u128) -> Option<usize> {
 #[must_use]
 #[cfg(feature = "fft")]
 pub fn product_crossover(scalar: bool, batch: usize) -> usize {
-    use crate::poly::{
+    use crate::poly::afft::{
         AFFT_BATCH4_CROSSOVER, AFFT_BATCH8_CROSSOVER, AFFT_BATCH16_CROSSOVER,
         AFFT_PRODUCT_CROSSOVER, SCALAR_AFFT_BATCH4_CROSSOVER, SCALAR_AFFT_BATCH8_CROSSOVER,
         SCALAR_AFFT_BATCH16_CROSSOVER, SCALAR_AFFT_PRODUCT_CROSSOVER,

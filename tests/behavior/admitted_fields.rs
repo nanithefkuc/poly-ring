@@ -21,14 +21,16 @@ use crate::fields::{
 use crate::oracles;
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::{
-    DerivativePlan, HermitePlan, JetPlan, MultiplicityPlan, Polynomial, PolynomialField,
+    derivative::DerivativePlan, eval::HermitePlan, eval::MultiplicityPlan, jet::JetPlan,
+    poly::Polynomial, poly::PolynomialField,
 };
 
 #[cfg(feature = "internals")]
 use poly_ring::{
-    ConfigError, ConvolutionScratch, ProductError,
+    ConfigError, ProductError,
     internals::{ProductRoute, multiply_rows_route_into},
-    multiply_rows_into,
+    poly::ConvolutionScratch,
+    poly::multiply_rows_into,
 };
 
 /// Whether this build has transform routes at all.

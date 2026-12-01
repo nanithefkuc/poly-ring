@@ -17,7 +17,7 @@ use fgf::{Elem, FieldElem};
 use fields::Gf8B;
 #[cfg(feature = "fft")]
 use fields::{Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::{ConfigError, ConvolutionScratch, ProductError, multiply_rows_into};
+use poly_ring::{ConfigError, ProductError, poly::ConvolutionScratch, poly::multiply_rows_into};
 
 mod oracles;
 

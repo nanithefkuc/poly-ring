@@ -429,7 +429,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// use fgf::binary::Rijndael16;
     /// use fgf::extension::Extension;
     /// use fgf::FiniteField;
-    /// use poly_ring::EvaluationDomain;
+    /// use poly_ring::eval::EvaluationDomain;
     ///
     /// type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
     /// let domain = EvaluationDomain::<Gf16>::additive_subspace(8).unwrap();
@@ -440,7 +440,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     ///
     /// ```compile_fail
     /// use fgf::prime::Goldilocks;
-    /// use poly_ring::EvaluationDomain;
+    /// use poly_ring::eval::EvaluationDomain;
     ///
     /// // A Goldilocks additive subspace must not compile: the geometry is
     /// // characteristic-two addition, so the constructor requires BinaryField.
@@ -643,7 +643,7 @@ fn validate_points<F: FieldBuffer>(points: &[Elem<F>]) -> Result<(), DomainError
             field_order: F::ORDER,
         }));
     }
-    if let Some((first, second)) = crate::eval::find_duplicate::<F>(points) {
+    if let Some((first, second)) = crate::eval::duplicate::find_duplicate::<F>(points) {
         return Err(DomainError::DuplicatePoint { first, second });
     }
     Ok(())

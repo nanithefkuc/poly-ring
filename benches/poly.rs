@@ -6,7 +6,7 @@ mod fields;
 use criterion::{Criterion, criterion_group, criterion_main};
 use fgf::Elem;
 use fields::{Gf8B, Gf16};
-use poly_ring::Polynomial;
+use poly_ring::poly::Polynomial;
 
 fn noise_poly<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
     // Fixed-seed LCG in fgf's noise shape: deterministic coefficients.

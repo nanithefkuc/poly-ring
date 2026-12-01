@@ -618,7 +618,7 @@ fn digit_binomial<F: Field>(n: u64, k: u64) -> Elem<F> {
 /// use fgf::binary::{AES, Polynomial};
 /// use fgf::prime::Mersenne31;
 /// use fgf::{Elem, FieldElem, FiniteField};
-/// use poly_ring::binomial;
+/// use poly_ring::poly::binomial;
 ///
 /// type Gf8B = FiniteField<2, 8, Polynomial<{ AES }>>;
 ///

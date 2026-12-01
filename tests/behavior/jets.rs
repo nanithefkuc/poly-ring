@@ -7,7 +7,7 @@
 use crate::fields::{Gf8B, Goldilocks, Mersenne31};
 use fgf::Elem;
 use fgf::FieldElem as _;
-use poly_ring::{DerivativePlan, JetPlan, MultiplicityPlan};
+use poly_ring::{derivative::DerivativePlan, eval::MultiplicityPlan, jet::JetPlan};
 
 fn m31(n: u64) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(n as u32)
@@ -170,7 +170,7 @@ fn truncated_translation_matches_the_oracle_across_the_recursion() {
             .collect()
     }
 
-    fn check<F: poly_ring::PolynomialField>(point: Elem<F>) {
+    fn check<F: poly_ring::poly::PolynomialField>(point: Elem<F>) {
         for count in [17_usize, 33, 64, 100] {
             let coefficients = noise::<F>(count, 0x5EED_1000 + count as u64);
             for multiplicity in [1_usize, 3, 16, 17, 40, count, count + 7] {

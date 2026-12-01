@@ -10,7 +10,7 @@
 mod fields;
 use fgf::Elem;
 use fields::{Gf8B, Gf16, Gf32};
-use poly_ring::{ConfigError, Polynomial, ProductError};
+use poly_ring::{ConfigError, ProductError, poly::Polynomial};
 
 mod oracles;
 use oracles::{naive_multiply, noise, noise_poly};
@@ -64,7 +64,9 @@ fn b(value: u8) -> Elem<Gf8B> {
 #[cfg(feature = "fft")]
 #[test]
 fn forced_afft_on_unrepresentable_size_is_a_checked_failure() {
-    use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+    use poly_ring::{
+        poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    };
 
     // `max_full_count = usize::MAX`: `checked_next_power_of_two` is `None`.
     // Build it from a left polynomial with `usize::MAX` coefficients?
@@ -123,7 +125,9 @@ fn forced_afft_on_unrepresentable_size_is_a_checked_failure() {
 #[cfg(feature = "fft")]
 #[test]
 fn auto_rebuilds_a_stale_plan_and_reports_capacities() {
-    use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+    use poly_ring::{
+        poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    };
 
     // Note: on SIMD hosts `Auto` stays schoolbook below the (huge)
     // non-scalar crossovers, so drive the plan cache with the forced
@@ -165,7 +169,9 @@ fn auto_rebuilds_a_stale_plan_and_reports_capacities() {
 #[cfg(feature = "fft")]
 #[test]
 fn batch_scratch_growth_reports_allocation_failures() {
-    use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+    use poly_ring::{
+        poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    };
 
     // One pair, 300x260 coefficients over Gf32: full 559, transform size
     // 1024, pair_bytes 4, operand_row 8. Operand bytes 8192, product 4096,
@@ -237,8 +243,8 @@ fn batch_scratch_growth_reports_allocation_failures() {
 #[cfg(feature = "fft")]
 #[test]
 fn row_slice_affine_empty_and_zero_precision_recycle_into_pool() {
-    use poly_ring::PolynomialProductScratch;
     use poly_ring::internals::substitute_y_affine_rows_truncated_into;
+    use poly_ring::poly::PolynomialProductScratch;
 
     let mut scratch = PolynomialProductScratch::<Gf16>::new();
     let prefix = noise_poly::<Gf16>(3, 0xF209);
@@ -283,8 +289,8 @@ fn row_slice_affine_empty_and_zero_precision_recycle_into_pool() {
 #[test]
 fn row_slice_affine_power_failure_and_shift_overflow() {
     use poly_ring::{
-        BivariatePolynomial, PolynomialProductScratch,
-        internals::substitute_y_affine_rows_truncated_into,
+        internals::substitute_y_affine_rows_truncated_into, poly::BivariatePolynomial,
+        poly::PolynomialProductScratch,
     };
 
     // Three Y rows over Gf16; prefix 1 + X.
@@ -398,7 +404,7 @@ fn row_slice_affine_power_failure_and_shift_overflow() {
 #[cfg(feature = "fft")]
 #[test]
 fn row_slice_affine_row_reservation_reports_failure() {
-    use poly_ring::PolynomialProductScratch;
+    use poly_ring::poly::PolynomialProductScratch;
 
     // Drive the `prepare_rows` reserve arm: a scratch whose affine vectors
     // are pre-grown past their reserves, with the gate admitting those but
@@ -465,7 +471,7 @@ fn row_slice_affine_row_reservation_reports_failure() {
         &mut pool,
     )
     .expect("restored");
-    let expected = poly_ring::BivariatePolynomial::<Gf16>::from_y_coefficients(rows.clone())
+    let expected = poly_ring::poly::BivariatePolynomial::<Gf16>::from_y_coefficients(rows.clone())
         .substitute_y_affine_truncated(&prefix, 1, 8)
         .expect("oracle");
     assert_eq!(output.len(), expected.y_coefficient_count());

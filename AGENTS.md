@@ -22,10 +22,11 @@ packed-buffer kernels belong to `fgf`; subspace/coset transforms belong to
 formats, codes, and decoders belong to consumers. Never re-host a lower
 crate's solved problem.
 
-`src/cost.rs` holds pure strategy selectors over explicit cost keys.
-`BackendClass::detect` queries upstream field selection; selectors themselves
-perform no CPU detection. Threshold changes require independent correctness
-checks and a paired measurement campaign.
+`src/cost.rs` is private and holds pure strategy selectors over explicit cost
+keys. `BackendClass::detect` queries upstream field selection; selectors
+themselves perform no CPU detection. The module is reachable only through the
+`internals` facade. Threshold changes require independent correctness checks
+and a paired measurement campaign.
 
 ## Required workflow
 
@@ -38,6 +39,7 @@ just test-tiers         # one run per declared tier
 just lint               # fmt and clippy at both feature ends, -D warnings
 just doc                # rustdoc with warnings denied
 just msrv               # +1.93.0 check, all features and targets
+just api                # stable inventory and one-path gate
 just cover              # per-tier merged coverage, 95% gate
 just validate           # the pull-request gate
 ```
@@ -48,7 +50,7 @@ Edition 2024, MSRV 1.93 (the `fgf` floor).
 
 `justfile` is a byte-identical vendored copy; editing it fails the umbrella's
 `just drift` check. Crate-specific values (`CRATE`, `MSRV`, `TIERS`, `MIRI`,
-`COV_IGNORE`) and recipes live in `crate.just`.
+`COV_IGNORE`, `API_*`) and recipes live in `crate.just`.
 
 ## Algebra and storage invariants
 
@@ -97,8 +99,11 @@ Edition 2024, MSRV 1.93 (the `fgf` floor).
 Source subtrees use the module-named file style: `eval.rs` beside `eval/`,
 `poly.rs` beside `poly/`. A module-named file holds the subtree's module doc,
 submodule declarations, re-exports, and genuinely shared surface; concrete
-implementations are submodules. Preserve that style. Public entry points
-re-export at the crate root; `src/geometry.rs` stays private.
+implementations are submodules. Public module files are facades only. Preserve
+that style. `src/geometry.rs`, `src/cost.rs`, and `src/error.rs` stay private.
+
+The stable module set is closed for the major version: `poly`, `eval`,
+`roots`, `derivative`, `jet`, and the feature-gated `internals` facade.
 
 | Module | Role |
 | --- | --- |
@@ -106,8 +111,8 @@ re-export at the crate root; `src/geometry.rs` stays private.
 | `eval` | multipoint evaluation and interpolation, domains, Hermite reconstruction, `fft`-gated transform composition |
 | `roots` | Chien search, base-field roots, linearized solving, Roth–Ruckenstein and Alekhnovich lifting |
 | `derivative`, `jet` | Hasse derivative plans; truncated Taylor translation |
-| `cost` | `BackendClass` and pure strategy selectors |
-| `error` | hand-rolled error enums, one per failure domain |
+| `cost` | private: `BackendClass`, measured crossovers, and pure strategy selectors, reachable only through `internals` |
+| `error` | private: hand-rolled error enums, one per failure domain, re-exported at the crate root |
 | `internals` | re-export-only unstable facade |
 
 Features:
@@ -122,17 +127,55 @@ Features:
   is too. `std` and `simd` forward to it through the weak `butterfly-fft?`
   activation only when `fft` selected the dependency.
 - `internals = []` exposes this crate's own unstable surface
-  (`karatsuba_multiply`, `ProductRoute`, `binomial_odd`, the
-  affine `Y` substitution) as a re-export-only facade. It activates no
-  dependencies and never enables `fgf`'s `internals`. Stable APIs do not
-  depend on it. The self dev-dependency turns the feature on for tests and
-  benches without leaking it into the published dependency graph.
+  (`karatsuba_multiply`, `ProductRoute`, `binomial_odd`, the affine `Y`
+  substitution, and every `cost` item) as a re-export-only facade. It
+  activates no dependencies and never enables `fgf`'s `internals`. Stable
+  APIs do not depend on it. The self dev-dependency turns the feature on for
+  tests and benches without leaking it into the published dependency graph.
 
 Dev-dependencies: `ark-ff`/`ark-poly`, `lambdaworks-math`, and
 `winter-math` are the competitor panel; `criterion` runs without its default
 features; `proptest` covers property suites; fixed-seed LCG helpers follow
 `fgf`'s `noise` shape. Never `rand`, never a runtime dependency outside the
 allowlist.
+
+## Public API surface
+
+`poly-ring` adopts umbrella A1–A10 in full. Public modules are facades:
+documentation, attributes, module declarations, and explicit re-exports only,
+never operation bodies. Each stable item has exactly one path. The crate root
+exports only the shared error types. `cost` and `error` are private modules.
+
+New stable items are placed by this ordered first-match list:
+
+1. polynomial types, ring operations, division/gcd/EEA, factorization,
+   quotient rings, series, prepared products and their scratch/strategy types
+   go in `poly`;
+2. evaluation/interpolation, domains, Hermite, multiplicity, remainder trees
+   and their scratch go in `eval`;
+3. root finding (Chien, base-field, linearized, lifting) and their
+   scratch/limits go in `roots`;
+4. a Hasse derivative plan goes in `derivative`; jets go in `jet`;
+5. an error type used across modules stays at the crate root; an error type
+   owned by one module may live there;
+6. otherwise, stop and ask the maintainer.
+
+The stable API exposes no backend facts: no tier list, measured crossover,
+capability boolean, kernel name, or cost key. `src/cost.rs` items are reachable
+only through `internals`. External re-exports appear only for types that occur
+in public signatures. `PolynomialField` is sealed with a private supertrait, and
+stable signatures never require `internals`.
+
+`api/` is the source-level contract: `surface.py`, its fixture tests,
+`inventory/`, and `metadata.txt`. `just api` regenerates each inventory from
+the pinned `API_NIGHTLY` and `API_PUBLIC_API` toolchain, then fails on any
+difference from the committed files, on any item reachable through two stable
+paths, on any glob re-export outside `internals`, and when the all-features
+document exports a stable path the stable-feature document does not.
+`just api-update` rewrites the inventory and runs only inside an authorized API
+change. The committed configurations are portable (`--no-default-features`),
+default, and all-stable-features (`fft,simd,std`); a stable surface must be
+identical on every supported target.
 
 ## Backend selection
 

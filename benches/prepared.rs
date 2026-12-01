@@ -23,11 +23,11 @@ mod fields;
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use fgf::FieldBuffer;
 use fields::{Gf8B, Gf8D, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::PolynomialField;
+use poly_ring::poly::PolynomialField;
 
 #[cfg(feature = "internals")]
 use poly_ring::internals::{ProductRoute, karatsuba_multiply, multiply_rows_route_into};
-use poly_ring::{ConvolutionScratch, Polynomial, multiply_rows_into};
+use poly_ring::{poly::ConvolutionScratch, poly::Polynomial, poly::multiply_rows_into};
 
 fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<u8> {
     let mut state = seed;

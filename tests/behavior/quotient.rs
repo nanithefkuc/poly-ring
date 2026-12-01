@@ -2,7 +2,7 @@
 
 use crate::fields::Mersenne31;
 use fgf::Elem;
-use poly_ring::{ModulusPlan, ModulusScratch, Polynomial, PolynomialError};
+use poly_ring::{PolynomialError, poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)

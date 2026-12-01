@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf12, Gf16, Goldilocks, Mersenne31};
 use poly_ring::{
-    BinaryRootScratch, ChienScratch, ConvolutionScratch, DomainScratch, EvaluationDomain,
-    MultiplicityPlan, MultipointScratch, Polynomial, RemainderTree, RothRuckensteinLimits,
-    RothRuckensteinScratch, multiply_rows_into, truncated_eea,
+    eval::DomainScratch, eval::EvaluationDomain, eval::MultiplicityPlan, eval::MultipointScratch,
+    eval::RemainderTree, poly::ConvolutionScratch, poly::Polynomial, poly::multiply_rows_into,
+    poly::truncated_eea, roots::BinaryRootScratch, roots::ChienScratch,
+    roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
 };
 
 struct CountingAllocator;
@@ -104,14 +105,16 @@ fn steady_state_paths_do_not_allocate() {
     let mut field_scratch = BinaryRootScratch::new();
     let mut roots = Vec::new();
     for _ in 0..2 {
-        poly_ring::chien_roots_into(&mut roots, &locator, &mut chien_scratch).unwrap();
-        poly_ring::binary_field_roots_into(&mut roots, &locator, &mut field_scratch).unwrap();
+        poly_ring::roots::chien_roots_into(&mut roots, &locator, &mut chien_scratch).unwrap();
+        poly_ring::roots::binary_field_roots_into(&mut roots, &locator, &mut field_scratch)
+            .unwrap();
     }
     let chien_count = count_allocations(|| {
-        poly_ring::chien_roots_into(&mut roots, &locator, &mut chien_scratch).unwrap();
+        poly_ring::roots::chien_roots_into(&mut roots, &locator, &mut chien_scratch).unwrap();
     });
     let equal_degree_count = count_allocations(|| {
-        poly_ring::binary_field_roots_into(&mut roots, &locator, &mut field_scratch).unwrap();
+        poly_ring::roots::binary_field_roots_into(&mut roots, &locator, &mut field_scratch)
+            .unwrap();
     });
     assert_eq!(chien_count, 0, "warmed Chien scan must not allocate");
     assert_eq!(
@@ -129,13 +132,18 @@ fn steady_state_paths_do_not_allocate() {
     // capacities migrate to their steady-state slots over the first
     // rounds.
     for _ in 0..3 {
-        poly_ring::evaluate_multipoint_into(&mut values, &locator, &points, &mut multipoint)
+        poly_ring::eval::evaluate_multipoint_into(&mut values, &locator, &points, &mut multipoint)
             .unwrap();
     }
     assert_eq!(
         count_allocations(|| {
-            poly_ring::evaluate_multipoint_into(&mut values, &locator, &points, &mut multipoint)
-                .unwrap();
+            poly_ring::eval::evaluate_multipoint_into(
+                &mut values,
+                &locator,
+                &points,
+                &mut multipoint,
+            )
+            .unwrap();
         }),
         0,
         "warmed multipoint evaluation must not allocate"
@@ -170,7 +178,7 @@ fn steady_state_paths_do_not_allocate() {
     // buffer pairs internally, so its steady state starts on the third
     // call.
     for _ in 0..2 {
-        poly_ring::roth_ruckenstein_roots_into(
+        poly_ring::roots::roth_ruckenstein_roots_into(
             &mut lifted,
             &rows,
             3,
@@ -181,7 +189,7 @@ fn steady_state_paths_do_not_allocate() {
     }
     assert_eq!(
         count_allocations(|| {
-            poly_ring::roth_ruckenstein_roots_into(
+            poly_ring::roots::roth_ruckenstein_roots_into(
                 &mut lifted,
                 &rows,
                 3,
@@ -198,7 +206,9 @@ fn steady_state_paths_do_not_allocate() {
 #[cfg(feature = "fft")]
 #[test]
 fn afft_product_scratch_reuse_does_not_allocate() {
-    use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+    use poly_ring::{
+        poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    };
 
     let left = noise::<Gf16>(80, 0x81);
     let right = noise::<Gf16>(70, 0x82);
@@ -258,9 +268,9 @@ fn m31_convolved_rows_are_steady_state_zero_alloc() {
     let right_rows = fan_out(&right, right_count);
     let mut output = vec![0_u8; full * batch * Mersenne31::BYTES];
     let mut scratch =
-        poly_ring::ConvolutionScratch::<Mersenne31>::new(left_count, right_count, batch)
+        poly_ring::poly::ConvolutionScratch::<Mersenne31>::new(left_count, right_count, batch)
             .expect("scratch");
-    poly_ring::multiply_rows_into(
+    poly_ring::poly::multiply_rows_into(
         &mut output,
         &left_rows,
         left_count,
@@ -273,7 +283,7 @@ fn m31_convolved_rows_are_steady_state_zero_alloc() {
     .expect("warm product");
     assert_eq!(
         count_allocations(|| {
-            poly_ring::multiply_rows_into(
+            poly_ring::poly::multiply_rows_into(
                 &mut output,
                 &left_rows,
                 left_count,
@@ -341,7 +351,7 @@ fn multiplicity_points<F: fgf::FieldBuffer>(count: usize) -> Vec<Elem<F>> {
 
 fn assert_zero_alloc<F>(plan: &MultiplicityPlan<F>, batch: usize, max_count: usize, seeds: [u64; 3])
 where
-    F: poly_ring::PolynomialField,
+    F: poly_ring::poly::PolynomialField,
 {
     let weight = plan.total_weight();
     let mut scratch = plan.scratch(batch).expect("scratch");
@@ -414,7 +424,7 @@ where
 
 #[test]
 fn weighted_evaluation_is_steady_state_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField>() {
+    fn run<F: poly_ring::poly::PolynomialField>() {
         let plan = MultiplicityPlan::<F>::new(&multiplicity_points::<F>(4), &[1, 2, 4, 3], 97)
             .expect("plan");
         assert_zero_alloc::<F>(&plan, 1, 97, [0x5EED_1000, 0x5EED_1001, 0x5EED_1002]);
@@ -434,7 +444,7 @@ fn assert_first_call_zero_alloc<F>(
     max_count: usize,
     seeds: [u64; 2],
 ) where
-    F: poly_ring::PolynomialField,
+    F: poly_ring::poly::PolynomialField,
 {
     let weight = plan.total_weight();
     let row_bytes = batch * F::BYTES;
@@ -504,7 +514,7 @@ fn assert_first_call_zero_alloc<F>(
 
 #[test]
 fn first_call_from_a_fresh_scratch_is_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField>() {
+    fn run<F: poly_ring::poly::PolynomialField>() {
         let plan = MultiplicityPlan::<F>::new(&multiplicity_points::<F>(4), &[1, 2, 4, 3], 97)
             .expect("plan");
         assert_first_call_zero_alloc::<F>(&plan, 1, 97, [0x5EED_3000, 0x5EED_3001]);
@@ -526,11 +536,11 @@ fn lane_routes_are_steady_state_zero_alloc() {
         let polynomial = noise::<F>(20, 0x5EED_5000);
         let mut scratch = MultipointScratch::new();
         let mut values = Vec::new();
-        poly_ring::evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch)
+        poly_ring::eval::evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch)
             .unwrap();
         assert_eq!(
             count_allocations(|| {
-                poly_ring::evaluate_multipoint_into(
+                poly_ring::eval::evaluate_multipoint_into(
                     &mut values,
                     &polynomial,
                     &points,
@@ -545,7 +555,7 @@ fn lane_routes_are_steady_state_zero_alloc() {
     check_multipoint::<Gf8B>();
     check_multipoint::<Goldilocks>();
 
-    fn check_weighted<F: poly_ring::PolynomialField>() {
+    fn check_weighted<F: poly_ring::poly::PolynomialField>() {
         let points = multiplicity_points::<F>(4);
         let plan = MultiplicityPlan::<F>::new(&points, &[1, 1, 1, 1], 97).expect("plan");
         let mut scratch = plan.scratch(1).expect("scratch");
@@ -572,7 +582,7 @@ fn lane_routes_are_steady_state_zero_alloc() {
 /// establishing call is outside the counted region.
 #[test]
 fn packed_row_assignment_reuses_row_buffers() {
-    use poly_ring::BivariatePolynomial;
+    use poly_ring::poly::BivariatePolynomial;
 
     let element = Mersenne31::BYTES;
     let row_bytes = 3 * element;
@@ -604,7 +614,7 @@ fn packed_row_assignment_reuses_row_buffers() {
 /// plan and scratch are built.
 #[test]
 fn short_dividend_descents_do_not_allocate() {
-    fn run<F: poly_ring::PolynomialField>() {
+    fn run<F: poly_ring::poly::PolynomialField>() {
         let short = noise_values::<F>(5, 0x5EED_D000);
         let mut heavy_small = noise_values::<F>(33, 0x5EED_D001);
         heavy_small.push(Elem::<F>::ONE);

@@ -173,7 +173,7 @@ pub fn interpolate_lagrange<F: FieldBuffer>(
             found: values.len(),
         }));
     }
-    if let Some((first, second)) = super::find_duplicate::<F>(points) {
+    if let Some((first, second)) = super::duplicate::find_duplicate::<F>(points) {
         return Err(EvalError::Domain(DomainError::DuplicatePoint {
             first,
             second,

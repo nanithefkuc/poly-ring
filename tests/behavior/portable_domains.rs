@@ -5,7 +5,7 @@ use crate::fields::Gf16;
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::{DomainScratch, EvaluationBackend, EvaluationDomain};
+use poly_ring::{eval::DomainScratch, eval::EvaluationBackend, eval::EvaluationDomain};
 
 use crate::oracles;
 use oracles::{noise, noise_poly};
@@ -169,7 +169,7 @@ fn structured_domains_evaluate_and_reject_length_mismatch() {
 fn prime_field_scalar_paths_agree() {
     let points = distinct_points::<Mersenne31>(20, 0xE108);
     let polynomial = noise_poly::<Mersenne31>(13, 0xE109);
-    let values = poly_ring::evaluate_multipoint(&polynomial, &points).expect("multipoint");
+    let values = poly_ring::eval::evaluate_multipoint(&polynomial, &points).expect("multipoint");
     for (point, value) in points.iter().zip(&values) {
         assert_eq!(*value, polynomial.evaluate(*point));
     }
@@ -178,12 +178,12 @@ fn prime_field_scalar_paths_agree() {
     let sample_points = distinct_points::<Gf8B>(6, 0xE112);
     let sample = noise::<Gf8B>(6, 0xE113);
     let interpolant =
-        poly_ring::interpolate_newton::<Gf8B>(&sample_points, &sample).expect("newton");
+        poly_ring::eval::interpolate_newton::<Gf8B>(&sample_points, &sample).expect("newton");
     for (point, value) in sample_points.iter().zip(&sample) {
         assert_eq!(interpolant.evaluate(*point), *value);
     }
     // Lagrange agrees with Newton on the same support.
     let lagrange =
-        poly_ring::interpolate_lagrange::<Gf8B>(&sample_points, &sample).expect("lagrange");
+        poly_ring::eval::interpolate_lagrange::<Gf8B>(&sample_points, &sample).expect("lagrange");
     assert_eq!(interpolant, lagrange);
 }

@@ -9,10 +9,11 @@ mod fields;
 use fgf::Elem;
 use fields::{Gf8B, Mersenne31};
 use poly_ring::{
-    ConfigError, DerivativePlan, DomainError, EvalError, FactorizationError, HasseError,
-    HermiteError, JetPlan, MULTIPOINT_LANE_STEP_CROSSOVER, ModulusPlan, MultiplicityPlan,
-    MultipointScratch, Polynomial, PolynomialError, RemainderTree, RootError,
-    evaluate_multipoint_into, interpolate_lagrange,
+    ConfigError, DomainError, EvalError, FactorizationError, HasseError, HermiteError,
+    PolynomialError, RootError, derivative::DerivativePlan, eval::MultiplicityPlan,
+    eval::MultipointScratch, eval::RemainderTree, eval::evaluate_multipoint_into,
+    eval::interpolate_lagrange, internals::MULTIPOINT_LANE_STEP_CROSSOVER, jet::JetPlan,
+    poly::ModulusPlan, poly::Polynomial,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

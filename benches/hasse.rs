@@ -16,7 +16,7 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::MultiplicityPlan;
+use poly_ring::eval::MultiplicityPlan;
 use std::hint::black_box;
 
 fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
@@ -51,7 +51,10 @@ fn points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
     distinct
 }
 
-fn panel<F: poly_ring::PolynomialField + fgf::HasGenerator>(criterion: &mut Criterion, name: &str) {
+fn panel<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>(
+    criterion: &mut Criterion,
+    name: &str,
+) {
     let mut group = criterion.benchmark_group(format!("hasse/{name}"));
 
     for point_count in [16_usize, 64, 256, 1024] {

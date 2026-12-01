@@ -11,7 +11,7 @@
 use crate::fields::{Gf8B, Goldilocks, Mersenne31};
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::{HasseError, JetPlan};
+use poly_ring::{HasseError, jet::JetPlan};
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)

@@ -12,7 +12,8 @@
 use crate::fields::Gf16;
 use fgf::Elem;
 use poly_ring::{
-    AlekhnovichLimits, AlekhnovichScratch, Polynomial, alekhnovich_roots, alekhnovich_roots_into,
+    poly::Polynomial, roots::AlekhnovichLimits, roots::AlekhnovichScratch,
+    roots::alekhnovich_roots, roots::alekhnovich_roots_into,
 };
 
 fn g16(value: u16) -> Elem<Gf16> {

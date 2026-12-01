@@ -16,10 +16,11 @@ use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::{
-    BivariatePolynomial, ChienScratch, DerivativePlan, HermitePlan, JetPlan, MultiIndex,
-    MultiplicityPlan, MultipointScratch, Polynomial, PolynomialField, RemainderTree,
-    SparsePolynomial, Term, chien_roots, chien_roots_into, evaluate_multipoint,
-    evaluate_multipoint_into, interpolate_lagrange, linearized_roots,
+    derivative::DerivativePlan, eval::HermitePlan, eval::MultiplicityPlan, eval::MultipointScratch,
+    eval::RemainderTree, eval::evaluate_multipoint, eval::evaluate_multipoint_into,
+    eval::interpolate_lagrange, jet::JetPlan, poly::BivariatePolynomial, poly::MultiIndex,
+    poly::Polynomial, poly::PolynomialField, poly::SparsePolynomial, poly::Term,
+    roots::ChienScratch, roots::chien_roots, roots::chien_roots_into, roots::linearized_roots,
 };
 
 // ---------------------------------------------------------------------------
@@ -1182,7 +1183,7 @@ fn chien_scans_cover_the_all_and_reuse_paths() {
     let zero = Polynomial::<Gf8B>::zero();
     assert!(matches!(
         chien_roots(&zero).expect("chien zero"),
-        poly_ring::BaseFieldRoots::All
+        poly_ring::roots::BaseFieldRoots::All
     ));
 
     let roots = [0_u8, 1, 2, 3];
@@ -1255,8 +1256,9 @@ mod transforms {
     use fgf::FieldBuffer;
     use fgf::binary::BinaryField;
     use poly_ring::{
-        EvaluationDomain, Polynomial, TransformScratch, evaluate_coset_into, evaluate_subspace,
-        evaluate_subspace_into, interpolate_subspace,
+        eval::EvaluationDomain, eval::TransformScratch, eval::evaluate_coset_into,
+        eval::evaluate_subspace, eval::evaluate_subspace_into, eval::interpolate_subspace,
+        poly::Polynomial,
     };
 
     fn transform_case<F>(size: usize, seed: u64)
@@ -1502,7 +1504,7 @@ fn prepared_forms_render_through_debug_over_every_field() {
 #[test]
 fn api_errors_format_through_every_display_arm() {
     use poly_ring::{
-        ConfigError, DomainError, EvalError, HasseError, HermiteError, interpolate_newton,
+        ConfigError, DomainError, EvalError, HasseError, HermiteError, eval::interpolate_newton,
     };
 
     // Empty interpolation supports name the zero parameter.
@@ -1536,7 +1538,7 @@ fn api_errors_format_through_every_display_arm() {
     let _ = format!("{duplicate}");
 
     // Zero-sized domains carry the zero parameter through the domain error.
-    let zero_domain = poly_ring::EvaluationDomain::<Gf16>::additive_subspace(0)
+    let zero_domain = poly_ring::eval::EvaluationDomain::<Gf16>::additive_subspace(0)
         .map(|_| ())
         .expect_err("zero domain");
     let _ = format!("{zero_domain}");

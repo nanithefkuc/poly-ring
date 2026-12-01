@@ -13,8 +13,8 @@ use std::cell::Cell;
 use crate::fields::{Gf8B, Gf8D, Gf16, Mersenne31};
 use fgf::Field;
 use poly_ring::{
-    BivariatePolynomial, ConfigError, HermitePlan, MultiplicityPlan, NewtonBasis, Polynomial,
-    PolynomialError, RothRuckensteinScratch,
+    ConfigError, PolynomialError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
+    poly::BivariatePolynomial, poly::Polynomial, roots::RothRuckensteinScratch,
 };
 
 struct FailingAllocator;
@@ -206,8 +206,8 @@ fn hermite_plan_reports_offset_allocation_failure() {
 #[test]
 fn chien_scan_reports_root_allocation_failure() {
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("quadratic");
-    poly_ring::chien_roots(&polynomial).expect("warm-up");
-    let result = with_threshold(0, || poly_ring::chien_roots(&polynomial).map(|_| ()));
+    poly_ring::roots::chien_roots(&polynomial).expect("warm-up");
+    let result = with_threshold(0, || poly_ring::roots::chien_roots(&polynomial).map(|_| ()));
     assert_eq!(
         result,
         Err(poly_ring::RootError::from(ConfigError::AllocationFailed {
@@ -216,7 +216,7 @@ fn chien_scan_reports_root_allocation_failure() {
             element_size: core::mem::size_of::<Elem::<Gf8B>>(),
         }))
     );
-    let roots = poly_ring::chien_roots(&polynomial).expect("restored");
+    let roots = poly_ring::roots::chien_roots(&polynomial).expect("restored");
     assert_eq!(roots.as_slice().map(<[_]>::len), Some(2));
 }
 
@@ -224,11 +224,11 @@ fn chien_scan_reports_root_allocation_failure() {
 #[test]
 fn equal_degree_reports_factor_stack_allocation_failure() {
     let polynomial = noise_poly::<Gf16>(9, 0xA103);
-    assert!(poly_ring::base_field_roots(&polynomial).is_ok());
+    assert!(poly_ring::roots::base_field_roots(&polynomial).is_ok());
     with_threshold(0, || {
         assert!(
             matches!(
-                poly_ring::base_field_roots(&polynomial),
+                poly_ring::roots::base_field_roots(&polynomial),
                 Err(poly_ring::RootError::Polynomial(
                     poly_ring::PolynomialError::Config(ConfigError::AllocationFailed { .. })
                 ))
@@ -236,7 +236,7 @@ fn equal_degree_reports_factor_stack_allocation_failure() {
             "equal-degree factorization must surface the reservation failure"
         );
     });
-    assert!(poly_ring::base_field_roots(&polynomial).is_ok());
+    assert!(poly_ring::roots::base_field_roots(&polynomial).is_ok());
 }
 
 /// `linearized_roots` on the binary line: oracle agreement, not padding.
@@ -247,10 +247,10 @@ fn equal_degree_reports_factor_stack_allocation_failure() {
 fn linearized_agrees_with_chien_on_binary_line() {
     let linearized =
         Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("linearized");
-    let solved =
-        poly_ring::linearized_roots(&linearized, Elem::<Gf8B>::from_raw(0)).expect("linearized");
+    let solved = poly_ring::roots::linearized_roots(&linearized, Elem::<Gf8B>::from_raw(0))
+        .expect("linearized");
     assert_eq!(solved.len(), 2);
-    let scanned = poly_ring::chien_roots(&linearized).expect("chien");
+    let scanned = poly_ring::roots::chien_roots(&linearized).expect("chien");
     assert_eq!(scanned.as_slice(), Some(solved.as_slice()));
 }
 
@@ -284,7 +284,7 @@ fn multiplicity_scratch_reports_allocation_failure() {
 /// `JetPlan::scratch` reports the recursion-slot reservation failure.
 #[test]
 fn jet_scratch_reports_allocation_failure() {
-    let plan = poly_ring::JetPlan::<Gf8B>::new(b(3), 3, 8).expect("jet plan");
+    let plan = poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 3, 8).expect("jet plan");
     plan.scratch(1).expect("warm-up");
     with_threshold(0, || {
         assert!(plan.scratch(1).is_err());
@@ -296,7 +296,7 @@ fn jet_scratch_reports_allocation_failure() {
 #[test]
 fn remainder_scratch_reports_allocation_failure() {
     let moduli = [noise_poly::<Gf8B>(3, 0xA105), noise_poly::<Gf8B>(4, 0xA106)];
-    let tree = poly_ring::RemainderTree::<Gf8B>::new(&moduli, 8).expect("tree");
+    let tree = poly_ring::eval::RemainderTree::<Gf8B>::new(&moduli, 8).expect("tree");
     tree.scratch(1).expect("warm-up");
     with_threshold(0, || {
         assert!(tree.scratch(1).is_err());
@@ -354,7 +354,7 @@ fn prime_field_paths_agree_under_open_gate() {
 /// Sparse term-pair products report the product-table reservation failure.
 #[test]
 fn sparse_product_reports_allocation_failure() {
-    use poly_ring::{MultiIndex, SparsePolynomial, Term};
+    use poly_ring::{poly::MultiIndex, poly::SparsePolynomial, poly::Term};
 
     let left = SparsePolynomial::<Gf8B, 2>::from_terms(vec![Term {
         exponents: MultiIndex::new([1, 0]),
@@ -377,7 +377,7 @@ fn sparse_product_reports_allocation_failure() {
 /// Sparse sums and Hasse derivatives report their reservation failures.
 #[test]
 fn sparse_sum_and_derivative_report_allocation_failure() {
-    use poly_ring::{MultiIndex, SparsePolynomial, Term};
+    use poly_ring::{poly::MultiIndex, poly::SparsePolynomial, poly::Term};
 
     let left = SparsePolynomial::<Gf8B, 2>::from_terms(vec![Term {
         exponents: MultiIndex::new([1, 0]),
@@ -406,7 +406,7 @@ fn sparse_sum_and_derivative_report_allocation_failure() {
 /// Sparse/dense conversions report their reservation failures.
 #[test]
 fn sparse_conversions_report_allocation_failure() {
-    use poly_ring::SparsePolynomial;
+    use poly_ring::poly::SparsePolynomial;
 
     let dense = noise_poly::<Gf8B>(4, 0xA10B);
     let sparse = SparsePolynomial::<Gf8B, 1>::from_univariate(&dense).expect("sparse");
@@ -445,18 +445,21 @@ fn hasse_derivative_reports_allocation_failure() {
 /// output-table reservation failure (no prior allocation on that path).
 #[test]
 fn linearized_zero_polynomial_reports_enumeration_failure() {
-    poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::from_raw(0))
+    poly_ring::roots::linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::from_raw(0))
         .expect("warm-up");
     with_threshold(0, || {
         assert!(matches!(
-            poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::from_raw(0)),
+            poly_ring::roots::linearized_roots(
+                &Polynomial::<Gf8B>::zero(),
+                Elem::<Gf8B>::from_raw(0)
+            ),
             Err(poly_ring::RootError::Polynomial(PolynomialError::Config(
                 ConfigError::AllocationFailed { .. }
             )))
         ));
     });
     assert_eq!(
-        poly_ring::linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::from_raw(0))
+        poly_ring::roots::linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::from_raw(0))
             .expect("restored")
             .len(),
         Gf8B::ORDER as usize
@@ -468,13 +471,13 @@ fn linearized_zero_polynomial_reports_enumeration_failure() {
 /// closed gate, because the steady state asks for no memory.
 #[test]
 fn chien_state_reports_allocation_failure() {
-    use poly_ring::ChienScratch;
+    use poly_ring::roots::ChienScratch;
 
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("quadratic");
     let mut cold = ChienScratch::<Gf8B>::new();
     let mut roots = Vec::with_capacity(2);
     let cold_result = with_threshold(0, || {
-        poly_ring::chien_roots_into(&mut roots, &polynomial, &mut cold)
+        poly_ring::roots::chien_roots_into(&mut roots, &polynomial, &mut cold)
     });
     assert!(matches!(
         cold_result,
@@ -485,10 +488,10 @@ fn chien_state_reports_allocation_failure() {
 
     let mut warm = ChienScratch::<Gf8B>::new();
     let mut roots = Vec::with_capacity(2);
-    poly_ring::chien_roots_into(&mut roots, &polynomial, &mut warm).expect("warm-up");
+    poly_ring::roots::chien_roots_into(&mut roots, &polynomial, &mut warm).expect("warm-up");
     roots.clear();
     let warm_result = with_threshold(0, || {
-        poly_ring::chien_roots_into(&mut roots, &polynomial, &mut warm)
+        poly_ring::roots::chien_roots_into(&mut roots, &polynomial, &mut warm)
     });
     assert!(!warm_result.expect("a warmed scan reserves nothing"));
     assert_eq!(roots.len(), 2);
@@ -651,7 +654,7 @@ fn bivariate_quotient_reports_allocation_failure() {
 /// Sparse bivariate-term enumeration reports the term-table failure.
 #[test]
 fn sparse_bivariate_terms_report_allocation_failure() {
-    use poly_ring::SparsePolynomial;
+    use poly_ring::poly::SparsePolynomial;
 
     let dense = BivariatePolynomial::<Gf8B>::from_y_coefficients(vec![
         noise_poly::<Gf8B>(3, 0xA20C),
@@ -673,7 +676,7 @@ fn sparse_bivariate_terms_report_allocation_failure() {
 /// Sparse-to-dense-bivariate materialization reports the row-table failure.
 #[test]
 fn sparse_to_dense_rows_report_allocation_failure() {
-    use poly_ring::{MultiIndex, SparsePolynomial, Term};
+    use poly_ring::{poly::MultiIndex, poly::SparsePolynomial, poly::Term};
 
     let sparse = SparsePolynomial::<Gf8B, 2>::from_terms(vec![
         Term {
@@ -747,7 +750,7 @@ fn hermite_translations_report_allocation_failure() {
             ConfigError::AllocationFailed {
                 context: "Hermite jet translations",
                 elements: 2,
-                element_size: core::mem::size_of::<poly_ring::JetPlan<Gf8B>>(),
+                element_size: core::mem::size_of::<poly_ring::jet::JetPlan<Gf8B>>(),
             }
         ))
     );
@@ -760,7 +763,7 @@ fn hermite_translations_report_allocation_failure() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_substitution_staging_reports_allocation_failures() {
-    use poly_ring::PolynomialProductScratch;
+    use poly_ring::poly::PolynomialProductScratch;
 
     let polynomial = BivariatePolynomial::<Gf8B>::from_y_coefficients(vec![
         Polynomial::<Gf8B>::from_coefficients(&[b(1), b(2)]).expect("row"),
@@ -822,11 +825,11 @@ fn lift_prefix_reports_allocation_failure() {
     let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
     let mut output = Vec::new();
     let result = with_threshold(0, || {
-        poly_ring::roth_ruckenstein_roots_into(
+        poly_ring::roots::roth_ruckenstein_roots_into(
             &mut output,
             &rows,
             2,
-            poly_ring::RothRuckensteinLimits::new(10_000, 64),
+            poly_ring::roots::RothRuckensteinLimits::new(10_000, 64),
             &mut scratch,
         )
         .map(|_| ())
@@ -841,11 +844,11 @@ fn lift_prefix_reports_allocation_failure() {
             }
         )))
     );
-    poly_ring::roth_ruckenstein_roots_into(
+    poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
         &rows,
         2,
-        poly_ring::RothRuckensteinLimits::new(10_000, 64),
+        poly_ring::roots::RothRuckensteinLimits::new(10_000, 64),
         &mut scratch,
     )
     .expect("restored");
@@ -863,11 +866,11 @@ fn lift_pooled_rows_report_allocation_failure() {
     let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
     let mut output = Vec::new();
     let result = with_threshold(64, || {
-        poly_ring::roth_ruckenstein_roots_into(
+        poly_ring::roots::roth_ruckenstein_roots_into(
             &mut output,
             &rows,
             2,
-            poly_ring::RothRuckensteinLimits::new(10_000, 64),
+            poly_ring::roots::RothRuckensteinLimits::new(10_000, 64),
             &mut scratch,
         )
         .map(|_| ())
@@ -882,11 +885,11 @@ fn lift_pooled_rows_report_allocation_failure() {
             }
         )))
     );
-    poly_ring::roth_ruckenstein_roots_into(
+    poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
         &rows,
         2,
-        poly_ring::RothRuckensteinLimits::new(10_000, 64),
+        poly_ring::roots::RothRuckensteinLimits::new(10_000, 64),
         &mut scratch,
     )
     .expect("restored");
@@ -904,11 +907,11 @@ fn lift_frame_stack_reports_allocation_failure() {
     let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
     let mut output = Vec::new();
     let result = with_threshold(100, || {
-        poly_ring::roth_ruckenstein_roots_into(
+        poly_ring::roots::roth_ruckenstein_roots_into(
             &mut output,
             &rows,
             2,
-            poly_ring::RothRuckensteinLimits::new(10_000, 64),
+            poly_ring::roots::RothRuckensteinLimits::new(10_000, 64),
             &mut scratch,
         )
         .map(|_| ())
@@ -919,11 +922,11 @@ fn lift_frame_stack_reports_allocation_failure() {
             ConfigError::AllocationFailed { .. }
         )))
     ));
-    poly_ring::roth_ruckenstein_roots_into(
+    poly_ring::roots::roth_ruckenstein_roots_into(
         &mut output,
         &rows,
         2,
-        poly_ring::RothRuckensteinLimits::new(10_000, 64),
+        poly_ring::roots::RothRuckensteinLimits::new(10_000, 64),
         &mut scratch,
     )
     .expect("restored");
@@ -935,7 +938,9 @@ fn lift_frame_stack_reports_allocation_failure() {
 #[cfg(feature = "fft")]
 #[test]
 fn alekhnovich_quotient_reports_allocation_failure() {
-    use poly_ring::{AlekhnovichLimits, AlekhnovichScratch, alekhnovich_roots};
+    use poly_ring::{
+        roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::alekhnovich_roots,
+    };
 
     let rows = vec![
         Polynomial::<Gf8B>::from_coefficients(&[b(3), b(5)]).expect("f"),
@@ -978,13 +983,13 @@ fn alekhnovich_quotient_reports_allocation_failure() {
 /// stack entry.
 #[test]
 fn equal_degree_factor_stack_reports_allocation_failure() {
-    use poly_ring::{BinaryRootScratch, binary_field_roots_into};
+    use poly_ring::{roots::BinaryRootScratch, roots::binary_field_roots_into};
 
     let polynomial = noise_poly::<Gf16>(7, 0xD404);
     let expected_roots = {
         let mut scratch = BinaryRootScratch::<Gf16>::new();
         let mut roots = Vec::new();
-        poly_ring::binary_field_roots_into(&mut roots, &polynomial, &mut scratch)
+        poly_ring::roots::binary_field_roots_into(&mut roots, &polynomial, &mut scratch)
             .expect("unthrottled");
         roots
     };
@@ -1001,7 +1006,8 @@ fn equal_degree_factor_stack_reports_allocation_failure() {
     ));
     let mut scratch = BinaryRootScratch::<Gf16>::new();
     let mut roots = Vec::new();
-    poly_ring::binary_field_roots_into(&mut roots, &polynomial, &mut scratch).expect("restored");
+    poly_ring::roots::binary_field_roots_into(&mut roots, &polynomial, &mut scratch)
+        .expect("restored");
     assert_eq!(roots, expected_roots);
 }
 
@@ -1056,7 +1062,7 @@ fn fast_affine_output_reservation_failure_is_recoverable() {
     let expected = polynomial
         .substitute_y_affine_truncated(&prefix, 1, 3)
         .unwrap();
-    let mut scratch = poly_ring::PolynomialProductScratch::new();
+    let mut scratch = poly_ring::poly::PolynomialProductScratch::new();
     let result = reject_matching(2 * core::mem::size_of::<Polynomial<Gf8B>>(), 1, || {
         polynomial.substitute_y_affine_truncated_fast(&prefix, 1, 3, &mut scratch)
     });
@@ -1079,7 +1085,8 @@ fn fast_affine_output_reservation_failure_is_recoverable() {
 fn transform_reservations_recover_without_changing_values() {
     use butterfly_fft::{basis::conversion_scratch_elements, transform::TransformPlan};
     use poly_ring::{
-        TransformScratch, evaluate_coset_into, evaluate_subspace_into, interpolate_subspace_into,
+        eval::TransformScratch, eval::evaluate_coset_into, eval::evaluate_subspace_into,
+        eval::interpolate_subspace_into,
     };
 
     let plan = TransformPlan::<Gf16>::new(16);
@@ -1166,7 +1173,7 @@ fn hermite_retained_weights_and_crt_reservations_are_fallible() {
 fn linearized_root_output_reservation_is_fallible() {
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).unwrap();
     let result = reject_matching(2 * size_of::<Elem<Gf8B>>(), 0, || {
-        poly_ring::linearized_roots(&polynomial, b(0))
+        poly_ring::roots::linearized_roots(&polynomial, b(0))
     });
     assert!(matches!(
         result,
@@ -1175,7 +1182,7 @@ fn linearized_root_output_reservation_is_fallible() {
         )))
     ));
     assert_eq!(
-        poly_ring::linearized_roots(&polynomial, b(0)).unwrap(),
+        poly_ring::roots::linearized_roots(&polynomial, b(0)).unwrap(),
         vec![b(0), b(1)]
     );
 }
@@ -1185,7 +1192,7 @@ fn linearized_root_output_reservation_is_fallible() {
 fn portable_subspace_point_reservation_is_fallible() {
     let basis = [b(1), b(2), b(4), b(8)];
     let result = reject_matching(16, 0, || {
-        poly_ring::EvaluationDomain::<Gf8B>::additive_subspace_with_basis(16, &basis)
+        poly_ring::eval::EvaluationDomain::<Gf8B>::additive_subspace_with_basis(16, &basis)
     });
     assert!(matches!(
         result,
@@ -1194,13 +1201,14 @@ fn portable_subspace_point_reservation_is_fallible() {
         ))
     ));
     let domain =
-        poly_ring::EvaluationDomain::<Gf8B>::additive_subspace_with_basis(16, &basis).unwrap();
+        poly_ring::eval::EvaluationDomain::<Gf8B>::additive_subspace_with_basis(16, &basis)
+            .unwrap();
     assert_eq!(domain.points(), &(0..16).map(b).collect::<Vec<_>>());
 }
 
 #[test]
 fn jet_scratch_late_reservations_leave_plan_usable() {
-    let plan = poly_ring::JetPlan::<Gf8B>::new(b(3), 1, 17).unwrap();
+    let plan = poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 1, 17).unwrap();
     for (size, skip) in [(20 * size_of::<Vec<u8>>(), 0), (17, 0), (17, 1)] {
         let result = reject_matching(size, skip, || plan.scratch(1));
         assert!(matches!(
@@ -1219,13 +1227,13 @@ fn jet_scratch_late_reservations_leave_plan_usable() {
 #[test]
 fn jet_power_reservation_failure_is_recoverable() {
     let result = reject_matching(5 * size_of::<Vec<u8>>(), 0, || {
-        poly_ring::JetPlan::<Gf8B>::new(b(3), 1, 17)
+        poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 1, 17)
     });
     assert!(matches!(
         result,
         Err(poly_ring::HasseError::AllocationFailed { .. })
     ));
-    let plan = poly_ring::JetPlan::<Gf8B>::new(b(3), 1, 17).unwrap();
+    let plan = poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 1, 17).unwrap();
     let mut scratch = plan.scratch(1).unwrap();
     let mut output = [b(0)];
     plan.evaluate_into(&[b(5), b(7)], &mut scratch, &mut output)
@@ -1241,10 +1249,10 @@ fn multipoint_output_reservation_failure_is_recoverable() {
         .iter()
         .map(|&point| polynomial.evaluate(point))
         .collect();
-    let mut scratch = poly_ring::MultipointScratch::new();
+    let mut scratch = poly_ring::eval::MultipointScratch::new();
     let mut output = Vec::new();
     let result = with_threshold(0, || {
-        poly_ring::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
+        poly_ring::eval::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
     });
     assert!(matches!(
         result,
@@ -1252,7 +1260,8 @@ fn multipoint_output_reservation_failure_is_recoverable() {
             ConfigError::AllocationFailed { .. }
         ))
     ));
-    poly_ring::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch).unwrap();
+    poly_ring::eval::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
+        .unwrap();
     assert_eq!(output, expected);
 }
 
@@ -1273,7 +1282,7 @@ fn affine_row_workspace_reservations_recover() {
         (2 * size_of::<(usize, usize)>(), 0),
         (4 * size_of::<Polynomial<Gf8B>>(), 0),
     ] {
-        let mut scratch = poly_ring::PolynomialProductScratch::new();
+        let mut scratch = poly_ring::poly::PolynomialProductScratch::new();
         let mut output = Vec::new();
         let mut pool = Vec::new();
         let result = reject_matching(size, skip, || {
@@ -1336,10 +1345,10 @@ fn wide_multipoint_output_failure_recovers_values() {
         .iter()
         .map(|&point| polynomial.evaluate(point))
         .collect();
-    let mut scratch = poly_ring::MultipointScratch::new();
+    let mut scratch = poly_ring::eval::MultipointScratch::new();
     let mut output = Vec::new();
     let result = with_threshold(0, || {
-        poly_ring::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
+        poly_ring::eval::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
     });
     assert!(matches!(
         result,
@@ -1347,18 +1356,21 @@ fn wide_multipoint_output_failure_recovers_values() {
             ConfigError::AllocationFailed { .. }
         ))
     ));
-    poly_ring::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch).unwrap();
+    poly_ring::eval::evaluate_multipoint_into(&mut output, &polynomial, &points, &mut scratch)
+        .unwrap();
     assert_eq!(output, expected);
 }
 
 #[test]
 fn derivative_factor_reservation_failure_is_recoverable() {
-    let result = with_threshold(0, || poly_ring::DerivativePlan::<Mersenne31>::new(1, 3));
+    let result = with_threshold(0, || {
+        poly_ring::derivative::DerivativePlan::<Mersenne31>::new(1, 3)
+    });
     assert!(matches!(
         result,
         Err(poly_ring::HasseError::AllocationFailed { .. })
     ));
-    let plan = poly_ring::DerivativePlan::<Mersenne31>::new(1, 3).unwrap();
+    let plan = poly_ring::derivative::DerivativePlan::<Mersenne31>::new(1, 3).unwrap();
     let m = Elem::<Mersenne31>::from_raw;
     let mut output = [m(0); 2];
     plan.apply_into(&[m(2), m(3), m(4)], &mut output).unwrap();
@@ -1373,7 +1385,7 @@ fn remainder_descent_reservation_failure_recovers_reduction() {
     // allocations, so a refusal inside plan construction aborts.
     let d = Elem::<Gf8D>::from_raw;
     let modulus = Polynomial::<Gf8D>::from_coefficients(&[d(1), d(1)]).unwrap();
-    let tree = poly_ring::RemainderTree::<Gf8D>::new(&[modulus], 4).unwrap();
+    let tree = poly_ring::eval::RemainderTree::<Gf8D>::new(&[modulus], 4).unwrap();
     let result = reject_matching(2 * size_of::<Vec<u8>>(), 0, || tree.scratch(1));
     assert!(matches!(
         result,

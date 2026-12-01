@@ -7,8 +7,8 @@ use fgf::Elem;
 #[cfg(feature = "fft")]
 use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
-use poly_ring::BivariatePolynomial;
-use poly_ring::{HermitePlan, Polynomial};
+use poly_ring::poly::BivariatePolynomial;
+use poly_ring::{eval::HermitePlan, poly::Polynomial};
 
 #[cfg(feature = "fft")]
 use crate::oracles;
@@ -54,7 +54,7 @@ fn three_entry_hermite_blends_every_weight() {
                 if degree >= order {
                     value = value.add(
                         coefficient
-                            .mul(poly_ring::binomial::<Mersenne31>(degree, order))
+                            .mul(poly_ring::poly::binomial::<Mersenne31>(degree, order))
                             .mul(point.pow((degree - order) as u128)),
                     );
                 }
@@ -127,7 +127,7 @@ fn binary_hermite_above_the_characteristic_blends() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_affine_substitution_agrees_on_large_inputs() {
-    use poly_ring::PolynomialProductScratch;
+    use poly_ring::poly::PolynomialProductScratch;
 
     fn check<F>()
     where
@@ -167,7 +167,7 @@ fn fast_affine_substitution_agrees_on_large_inputs() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_affine_substitution_degenerate_inputs_are_zero() {
-    use poly_ring::PolynomialProductScratch;
+    use poly_ring::poly::PolynomialProductScratch;
 
     let mut scratch = PolynomialProductScratch::<Gf16>::new();
     let prefix = noise_poly::<Gf16>(3, 0xE404);

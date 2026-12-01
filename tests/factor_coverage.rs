@@ -8,8 +8,9 @@ use std::cell::Cell;
 use fgf::Elem;
 use fields::{Gf8B, Gf16, Mersenne31};
 use poly_ring::{
-    ConfigError, DistinctDegreeFactor, FactorizationError, IrreducibleFactor, ModulusPlan,
-    ModulusScratch, Polynomial, PolynomialError, SquareFreeFactor,
+    ConfigError, FactorizationError, PolynomialError, poly::DistinctDegreeFactor,
+    poly::IrreducibleFactor, poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial,
+    poly::SquareFreeFactor,
 };
 
 // A test-only failing allocator refuses chosen allocations, so the public

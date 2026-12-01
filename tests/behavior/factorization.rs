@@ -3,7 +3,9 @@
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
 use fgf::FieldElem;
-use poly_ring::{BaseFieldRoots, FactorizationError, Polynomial, base_field_roots};
+use poly_ring::{
+    FactorizationError, poly::Polynomial, roots::BaseFieldRoots, roots::base_field_roots,
+};
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)

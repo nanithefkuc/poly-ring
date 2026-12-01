@@ -18,8 +18,8 @@ use fields::Gf8D;
 use fields::Gf16;
 use fields::{Gf8B, Goldilocks, Mersenne31};
 use poly_ring::{
-    ConfigError, ConvolutionScratch, Polynomial, PolynomialError, ProductError, multiply_rows_into,
-    series_divide,
+    ConfigError, PolynomialError, ProductError, poly::ConvolutionScratch, poly::Polynomial,
+    poly::multiply_rows_into, poly::series_divide,
 };
 
 mod oracles;

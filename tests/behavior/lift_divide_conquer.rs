@@ -12,7 +12,10 @@ use crate::fields::Gf8B;
 #[cfg(feature = "fft")]
 use fgf::Elem;
 #[cfg(feature = "fft")]
-use poly_ring::{AlekhnovichLimits, AlekhnovichScratch, Polynomial, RootError, alekhnovich_roots};
+use poly_ring::{
+    RootError, poly::Polynomial, roots::AlekhnovichLimits, roots::AlekhnovichScratch,
+    roots::alekhnovich_roots,
+};
 
 #[cfg(feature = "fft")]
 fn b(value: u8) -> Elem<Gf8B> {
@@ -144,8 +147,14 @@ fn empty_and_y_free_inputs_take_early_exits() {
     // A Y-free row set clears a pre-filled output and succeeds empty.
     let rows = vec![Polynomial::<Gf8B>::from_coefficients(&[b(1), b(2)]).expect("row")];
     let mut output = vec![Polynomial::<Gf8B>::from_coefficients(&[b(9)]).expect("stale")];
-    poly_ring::alekhnovich_roots_into(&mut output, &rows, 2, forced_limits(256), &mut scratch)
-        .expect("y-free");
+    poly_ring::roots::alekhnovich_roots_into(
+        &mut output,
+        &rows,
+        2,
+        forced_limits(256),
+        &mut scratch,
+    )
+    .expect("y-free");
     assert!(output.is_empty());
 }
 

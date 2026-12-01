@@ -3,7 +3,10 @@
 use crate::fields::{Gf8B, Gf16, Gf64};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{BaseFieldRoots, Polynomial, base_field_roots, binary_field_roots_into};
+use poly_ring::{
+    poly::Polynomial, roots::BaseFieldRoots, roots::base_field_roots,
+    roots::binary_field_roots_into,
+};
 
 use crate::oracles;
 use oracles::noise;
@@ -42,7 +45,7 @@ fn many_planted_roots_split_repeatedly() {
 
     // The `into` form with a reused scratch agrees, and the scratch
     // capacity is retained for the next extraction.
-    let mut scratch = poly_ring::BinaryRootScratch::<Gf16>::new();
+    let mut scratch = poly_ring::roots::BinaryRootScratch::<Gf16>::new();
     let mut roots = Vec::new();
     let all = binary_field_roots_into(&mut roots, &polynomial, &mut scratch).expect("into");
     assert!(!all);
@@ -99,7 +102,7 @@ fn rootless_polynomial_returns_empty() {
     ])
     .expect("quadratic");
     let split = base_field_roots(&irreducible).expect("split");
-    let scanned = poly_ring::chien_roots(&irreducible).expect("chien");
+    let scanned = poly_ring::roots::chien_roots(&irreducible).expect("chien");
     assert_eq!(split, scanned);
 }
 
@@ -118,7 +121,7 @@ fn mid_size_gf16_splits_match_chien() {
         polynomial = polynomial.multiply_x_plus(root).expect("factor");
     }
     let split = base_field_roots(&polynomial).expect("split");
-    let scanned = poly_ring::chien_roots(&polynomial).expect("chien");
+    let scanned = poly_ring::roots::chien_roots(&polynomial).expect("chien");
     assert_eq!(split, scanned);
     assert_eq!(split.as_slice().expect("finite").len(), 12);
 }
@@ -130,13 +133,13 @@ fn zero_and_constant_extremes_hold() {
         base_field_roots(&Polynomial::<Gf8B>::zero()).expect("zero"),
         BaseFieldRoots::All
     );
-    let mut scratch = poly_ring::BinaryRootScratch::<Gf8B>::new();
+    let mut scratch = poly_ring::roots::BinaryRootScratch::<Gf8B>::new();
     let mut roots = Vec::new();
     assert!(
         binary_field_roots_into(&mut roots, &Polynomial::<Gf8B>::zero(), &mut scratch)
             .expect("zero into")
     );
-    let _ = poly_ring::BinaryRootScratch::<Gf8B>::default();
+    let _ = poly_ring::roots::BinaryRootScratch::<Gf8B>::default();
 }
 
 /// Two linear factors whose roots share an absolute trace: no trace

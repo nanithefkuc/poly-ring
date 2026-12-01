@@ -2,7 +2,7 @@
 
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
-use poly_ring::{HasseError, MultiplicityPlan};
+use poly_ring::{HasseError, eval::MultiplicityPlan};
 
 use crate::oracles;
 use oracles::noise;

@@ -68,7 +68,8 @@ impl<F: FieldBuffer> Default for ChienScratch<F> {
 /// use fgf::binary::Rijndael16;
 /// use fgf::extension::Extension;
 /// use fgf::FiniteField;
-/// use poly_ring::{Polynomial, chien_roots};
+/// use poly_ring::poly::Polynomial;
+/// use poly_ring::roots::chien_roots;
 ///
 /// type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
 /// let polynomial = Polynomial::<Gf16>::one().unwrap();
@@ -80,7 +81,8 @@ impl<F: FieldBuffer> Default for ChienScratch<F> {
 ///
 /// ```compile_fail
 /// use fgf::prime::Mersenne31;
-/// use poly_ring::{Polynomial, chien_roots};
+/// use poly_ring::poly::Polynomial;
+/// use poly_ring::roots::chien_roots;
 ///
 /// // Chien search over Mersenne31 must not compile: the scan walks a binary
 /// // field and requires BinaryField on top of FieldBuffer + HasGenerator.
@@ -103,7 +105,7 @@ pub fn chien_roots<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
 /// `scratch`. Returns `true` when every field element is a root (the zero
 /// polynomial); otherwise `roots` holds the root set in the canonical
 /// element-index order ([`fgf::FieldElem::to_index`]) — the same frozen order
-/// [`crate::base_field_roots`] produces, so the two
+/// [`crate::roots::base_field_roots`] produces, so the two
 /// backends are drop-in substitutes.
 ///
 /// The scan visits all `|F|` elements, so it is intended for small fields

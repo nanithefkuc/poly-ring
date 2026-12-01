@@ -8,7 +8,7 @@
 mod fields;
 use fgf::Elem;
 use fields::{Gf8B, Mersenne31};
-use poly_ring::{BivariatePolynomial, ConfigError, Polynomial, PolynomialError};
+use poly_ring::{ConfigError, PolynomialError, poly::BivariatePolynomial, poly::Polynomial};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -199,7 +199,7 @@ fn affine_substitution_composes_rows_and_reports_product_failure() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_affine_substitution_matches_portable_and_reports_batch_failure() {
-    use poly_ring::{PolynomialProductScratch, ProductError};
+    use poly_ring::{ProductError, poly::PolynomialProductScratch};
     let low = row(&(0..200)
         .map(|index| (index % 251) as u8)
         .collect::<Vec<_>>());

@@ -4,7 +4,7 @@
 
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::MultiplicityPlan;
+use poly_ring::eval::MultiplicityPlan;
 
 /// GF(2^8) under the AES polynomial `0x11B`.
 type Gf8B = fgf::FiniteField<2, 8, fgf::binary::Polynomial<{ fgf::binary::AES }>>;

@@ -6,7 +6,7 @@ use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::MultiplicityPlan;
+use poly_ring::eval::MultiplicityPlan;
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 
@@ -56,7 +56,7 @@ fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
         .collect()
 }
 
-fn check_request<F: poly_ring::PolynomialField>(
+fn check_request<F: poly_ring::poly::PolynomialField>(
     coefficients: &[Elem<F>],
     points: &[Elem<F>],
     multiplicities: &[usize],
@@ -76,7 +76,7 @@ fn check_request<F: poly_ring::PolynomialField>(
 /// One point's jet through the production `MultiplicityPlan`: the same
 /// request the properties make, so generated inputs cross the real
 /// remainder-tree and translation paths, not only the oracle.
-fn production_jet<F: poly_ring::PolynomialField>(
+fn production_jet<F: poly_ring::poly::PolynomialField>(
     coefficients: &[Elem<F>],
     point: Elem<F>,
     multiplicity: usize,
@@ -105,7 +105,7 @@ fn small_points<F: FieldBuffer>(count: usize) -> Vec<Elem<F>> {
 
 #[test]
 fn weighted_tree_matches_the_oracle_across_fields() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::poly::PolynomialField>() {
         for seed in 0..4 {
             let coefficients = noise::<F>(17 + 9 * seed, 0x5EED_0000 + seed as u64);
             let points = small_points::<F>(5);
@@ -200,7 +200,7 @@ fn degenerate_requests_hold_their_contracts() {
 
 #[test]
 fn scalar_and_batch_lanes_agree_for_distinct_polynomials() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::poly::PolynomialField>() {
         let batch = 4_usize;
         let count = 13_usize;
         let lanes: Vec<Vec<Elem<F>>> = (0..batch)
@@ -341,7 +341,7 @@ fn errors_reject_before_mutating_and_scratch_survives() {
 /// value rows are the same evaluations) and with the scalar oracle.
 #[test]
 fn single_weight_lane_route_matches_the_descent_and_the_oracle() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::poly::PolynomialField>() {
         for seed in 0..3 {
             let coefficients = noise::<F>(11 + 5 * seed, 0x5EED_0500 + seed as u64);
             let points = small_points::<F>(6);
@@ -469,7 +469,7 @@ proptest! {
         // and the neighbouring weights are all generated, and the whole
         // request goes through check_request — production plan against the
         // Horner-jet oracle — over a binary and a prime field.
-        fn check<F: poly_ring::PolynomialField>(seed: u64, count: usize, multiplicity: usize) {
+        fn check<F: poly_ring::poly::PolynomialField>(seed: u64, count: usize, multiplicity: usize) {
             let coefficients = noise::<F>(count, seed);
             let points = noise::<F>(3, seed ^ 0x600D);
             check_request::<F>(&coefficients, &points, &[multiplicity, 1, multiplicity - 16]);

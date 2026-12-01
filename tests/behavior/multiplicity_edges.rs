@@ -7,7 +7,7 @@
 
 use crate::fields::Gf8B;
 use fgf::Elem;
-use poly_ring::{HasseError, MultiplicityPlan};
+use poly_ring::{HasseError, eval::MultiplicityPlan};
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)

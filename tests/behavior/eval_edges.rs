@@ -18,8 +18,9 @@ use fgf::FieldBuffer;
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    ConfigError, DomainError, DomainScratch, EvalError, EvaluationBackend, EvaluationDomain,
-    MultipointScratch, NewtonBasis, Polynomial, evaluate_multipoint_into, interpolate_lagrange,
+    ConfigError, DomainError, EvalError, eval::DomainScratch, eval::EvaluationBackend,
+    eval::EvaluationDomain, eval::MultipointScratch, eval::NewtonBasis,
+    eval::evaluate_multipoint_into, eval::interpolate_lagrange, poly::Polynomial,
 };
 
 fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
@@ -353,7 +354,7 @@ fn transform_free_domains_evaluate_and_interpolate() {
 #[test]
 fn subspace_interpolation_inverts_subspace_evaluation() {
     use butterfly_fft::transform::TransformPlan;
-    use poly_ring::{TransformScratch, evaluate_subspace, interpolate_subspace};
+    use poly_ring::{eval::TransformScratch, eval::evaluate_subspace, eval::interpolate_subspace};
 
     let plan = TransformPlan::<Gf16>::new(16);
     let mut scratch = TransformScratch::default();
@@ -381,7 +382,7 @@ fn subspace_interpolation_inverts_subspace_evaluation() {
 #[test]
 fn default_transform_scratch_evaluates() {
     use butterfly_fft::transform::TransformPlan;
-    use poly_ring::{TransformScratch, evaluate_subspace_into};
+    use poly_ring::{eval::TransformScratch, eval::evaluate_subspace_into};
 
     let plan = TransformPlan::<Gf8B>::new(8);
     let mut scratch = TransformScratch::default();

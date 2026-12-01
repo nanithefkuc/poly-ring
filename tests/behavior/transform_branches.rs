@@ -15,7 +15,7 @@ use fgf::Elem;
 #[cfg(feature = "fft")]
 use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
-use poly_ring::{Polynomial, TransformScratch, evaluate_coset_into};
+use poly_ring::{eval::TransformScratch, eval::evaluate_coset_into, poly::Polynomial};
 
 #[cfg(feature = "fft")]
 use crate::oracles;
@@ -29,14 +29,16 @@ fn check_subspace_long_reduction() {
     // Longer than the plan: the vanishing reduction runs first, and the
     // values still match Horner at every plan point.
     let polynomial = noise_poly::<Gf16>(40, 0xF101);
-    let values = poly_ring::evaluate_subspace(&polynomial, &plan, &mut scratch).expect("evaluate");
+    let values =
+        poly_ring::eval::evaluate_subspace(&polynomial, &plan, &mut scratch).expect("evaluate");
     assert_eq!(values.len(), 16);
     for (index, value) in values.iter().enumerate() {
         assert_eq!(*value, polynomial.evaluate(plan.point_element(index)));
     }
     // The `into` form reuses the scratch and the output vector.
     let mut reused = vec![Elem::<Gf16>::ZERO; 3];
-    poly_ring::evaluate_subspace_into(&mut reused, &polynomial, &plan, &mut scratch).expect("into");
+    poly_ring::eval::evaluate_subspace_into(&mut reused, &polynomial, &plan, &mut scratch)
+        .expect("into");
     assert_eq!(reused, values);
     let _ = TransformScratch::default();
 }
@@ -54,7 +56,7 @@ fn long_polynomial_reduces_before_subspace_evaluation() {
 #[cfg(feature = "fft")]
 #[test]
 fn coset_evaluation_matches_horner_at_shifted_points() {
-    use poly_ring::EvaluationDomain;
+    use poly_ring::eval::EvaluationDomain;
 
     let shift = Elem::<Gf16>::GENERATOR.pow(3);
     let domain = EvaluationDomain::<Gf16>::affine_coset(16, shift).expect("coset domain");
@@ -77,7 +79,7 @@ fn coset_evaluation_matches_horner_at_shifted_points() {
 #[cfg(feature = "fft")]
 #[test]
 fn coset_domain_matches_direct_transform_calls() {
-    use poly_ring::{DomainScratch, EvaluationDomain};
+    use poly_ring::{eval::DomainScratch, eval::EvaluationDomain};
 
     let domain = EvaluationDomain::<Gf16>::affine_coset(16, Elem::<Gf16>::GENERATOR.pow(5))
         .expect("coset domain");
@@ -108,7 +110,7 @@ fn coset_domain_matches_direct_transform_calls() {
 #[cfg(feature = "fft")]
 #[test]
 fn explicit_basis_domain_evaluates_through_transform() {
-    use poly_ring::{DomainScratch, EvaluationDomain};
+    use poly_ring::{eval::DomainScratch, eval::EvaluationDomain};
 
     let basis: Vec<Elem<Gf8B>> = (0..3)
         .map(|bit| Gf8B::decode(&(1_u128 << bit).to_le_bytes()[..Gf8B::BYTES]))
@@ -142,12 +144,13 @@ fn explicit_basis_domain_evaluates_through_transform() {
 #[cfg(feature = "fft")]
 #[test]
 fn interpolation_rejects_short_value_vectors() {
-    use poly_ring::{ConfigError, DomainScratch, EvaluationDomain, PolynomialError};
+    use poly_ring::{ConfigError, PolynomialError, eval::DomainScratch, eval::EvaluationDomain};
 
     let plan = TransformPlan::<Gf16>::new(16);
     let mut scratch = TransformScratch::new();
     assert_eq!(
-        poly_ring::interpolate_subspace(&plan, &[Elem::<Gf16>::ZERO; 7], &mut scratch).map(|_| ()),
+        poly_ring::eval::interpolate_subspace(&plan, &[Elem::<Gf16>::ZERO; 7], &mut scratch)
+            .map(|_| ()),
         Err(PolynomialError::Config(ConfigError::GeometryOverflow {
             context: "subspace interpolation values",
         }))

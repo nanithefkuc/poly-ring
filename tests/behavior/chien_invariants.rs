@@ -9,7 +9,7 @@
 
 use crate::fields::Gf8B;
 use fgf::Elem;
-use poly_ring::{ChienScratch, Polynomial, base_field_roots};
+use poly_ring::{poly::Polynomial, roots::ChienScratch, roots::base_field_roots};
 
 use crate::oracles;
 use oracles::{naive_evaluate, noise_poly};
@@ -23,7 +23,7 @@ fn b(value: u8) -> Elem<Gf8B> {
 #[test]
 fn degree_bound_is_satisfied_for_few_roots() {
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("X^2+X");
-    let roots = poly_ring::chien_roots(&polynomial)
+    let roots = poly_ring::roots::chien_roots(&polynomial)
         .expect("chien")
         .into_finite()
         .expect("finite");
@@ -39,12 +39,12 @@ fn degree_bound_is_satisfied_for_few_roots() {
 #[test]
 fn zero_polynomial_is_all_case_instead_of_violated_bound() {
     assert_eq!(
-        poly_ring::chien_roots(&Polynomial::<Gf8B>::zero()).expect("chien"),
-        poly_ring::BaseFieldRoots::All
+        poly_ring::roots::chien_roots(&Polynomial::<Gf8B>::zero()).expect("chien"),
+        poly_ring::roots::BaseFieldRoots::All
     );
     assert_eq!(
         base_field_roots(&Polynomial::<Gf8B>::zero()).expect("equal-degree"),
-        poly_ring::BaseFieldRoots::All
+        poly_ring::roots::BaseFieldRoots::All
     );
 }
 
@@ -60,7 +60,7 @@ fn maximal_root_set_passes_degree_bound() {
     polynomial = polynomial.multiply_x_plus(a).expect("X");
     polynomial = polynomial.multiply_x_plus(bb).expect("X+1");
     polynomial = polynomial.multiply_x_plus(c).expect("X+2");
-    let roots = poly_ring::chien_roots(&polynomial)
+    let roots = poly_ring::roots::chien_roots(&polynomial)
         .expect("chien")
         .into_finite()
         .expect("finite");
@@ -75,7 +75,7 @@ fn maximal_root_set_passes_degree_bound() {
 #[test]
 fn constant_polynomial_passes_degree_bound() {
     assert_eq!(
-        poly_ring::chien_roots(&noise_poly::<Gf8B>(1, 0xF001))
+        poly_ring::roots::chien_roots(&noise_poly::<Gf8B>(1, 0xF001))
             .expect("chien")
             .into_finite(),
         Some(Vec::new())

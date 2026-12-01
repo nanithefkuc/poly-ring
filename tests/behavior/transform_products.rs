@@ -4,7 +4,7 @@
 use crate::fields::{Gf16, Gf32};
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::Polynomial;
+use poly_ring::poly::Polynomial;
 
 use crate::oracles;
 use oracles::{naive_multiply, noise, noise_poly};
@@ -14,7 +14,9 @@ use oracles::{naive_multiply, noise, noise_poly};
 #[cfg(feature = "fft")]
 #[test]
 fn afft_strategy_selection_falls_back_or_fails() {
-    use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+    use poly_ring::{
+        poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    };
 
     let left = noise_poly::<Gf16>(300, 0xE301);
     let right = noise_poly::<Gf16>(260, 0xE302);
@@ -39,7 +41,9 @@ fn afft_strategy_selection_falls_back_or_fails() {
 #[cfg(feature = "fft")]
 #[test]
 fn afft_scratch_reuse_across_geometries_stays_exact() {
-    use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+    use poly_ring::{
+        poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    };
 
     let mut scratch = PolynomialProductScratch::<Gf16>::new();
     for (left_len, right_len, count) in [(5, 7, 1), (300, 260, 3), (40, 41, 16)] {
@@ -68,7 +72,7 @@ fn afft_scratch_reuse_across_geometries_stays_exact() {
 #[cfg(feature = "fft")]
 #[test]
 fn row_slice_affine_substitution_with_shift_matches() {
-    use poly_ring::{BivariatePolynomial, PolynomialProductScratch};
+    use poly_ring::{poly::BivariatePolynomial, poly::PolynomialProductScratch};
 
     fn rows<F: FieldBuffer>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
         BivariatePolynomial::from_y_coefficients(
@@ -145,7 +149,9 @@ fn row_slice_affine_substitution_with_shift_matches() {
 #[cfg(feature = "fft")]
 #[test]
 fn afft_oversized_geometry_is_a_checked_failure() {
-    use poly_ring::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
+    use poly_ring::{
+        poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
+    };
 
     // A pair count whose row bytes overflow the address space: the checked
     // product fails before any transform runs.

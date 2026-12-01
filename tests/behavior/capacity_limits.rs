@@ -5,16 +5,16 @@ use crate::fields::Goldilocks;
 use crate::fields::{Gf8B, Gf16, Mersenne31};
 use fgf::Elem;
 use poly_ring::{
-    BivariatePolynomial, ConfigError, HermitePlan, MultiplicityPlan, NewtonBasis, Polynomial,
-    ProductError,
+    ConfigError, ProductError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
+    poly::BivariatePolynomial, poly::Polynomial,
 };
 #[cfg(feature = "fft")]
-use poly_ring::{HasseError, RemainderTree};
+use poly_ring::{HasseError, eval::RemainderTree};
 
 use crate::oracles;
 use oracles::noise_poly;
 
-fn distinct_points<F: poly_ring::PolynomialField>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn distinct_points<F: poly_ring::poly::PolynomialField>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -88,7 +88,7 @@ fn hermite_huge_request_is_an_allocation_failure() {
 /// Remainder-tree slot reservation for extreme depth cannot exist.
 #[test]
 fn remainder_tree_huge_depth_is_an_allocation_failure() {
-    use poly_ring::RemainderTree;
+    use poly_ring::eval::RemainderTree;
 
     // A single linear modulus builds fine; the scratch reservation for an
     // extreme lane count fails as an allocation failure.
@@ -108,7 +108,7 @@ fn multipoint_huge_evaluation_is_an_allocation_failure() {
     let polynomial = noise_poly::<Gf8B>(4, 0xEA01);
     let points = distinct_points::<Gf8B>(8, 0xEA02);
     // Exact evaluation still works and matches Horner.
-    let values = poly_ring::evaluate_multipoint(&polynomial, &points).expect("evaluate");
+    let values = poly_ring::eval::evaluate_multipoint(&polynomial, &points).expect("evaluate");
     for (point, value) in points.iter().zip(&values) {
         assert_eq!(*value, polynomial.evaluate(*point));
     }
@@ -129,7 +129,7 @@ fn multiplicity_huge_batch_is_an_allocation_failure() {
 /// Jet scratch for an extreme batch cannot be reserved.
 #[test]
 fn jet_huge_batch_is_an_allocation_failure() {
-    use poly_ring::JetPlan;
+    use poly_ring::jet::JetPlan;
 
     let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::from_raw(1), 3, 8).expect("plan");
     assert!(plan.scratch(1 << 60).is_err());
@@ -143,7 +143,7 @@ fn jet_huge_batch_is_an_allocation_failure() {
 /// checked geometry or allocation error instead.
 #[test]
 fn convolution_huge_maxima_are_an_allocation_failure() {
-    use poly_ring::ConvolutionScratch;
+    use poly_ring::poly::ConvolutionScratch;
 
     assert_eq!(
         ConvolutionScratch::<Gf8B>::new(1 << 60, 8, 1).map(|_| ()),
@@ -178,7 +178,7 @@ fn convolution_huge_maxima_are_an_allocation_failure() {
 #[cfg(feature = "fft")]
 #[test]
 fn unallocatable_ntt_scratch_leaves_no_route() {
-    use poly_ring::ConvolutionScratch;
+    use poly_ring::poly::ConvolutionScratch;
 
     assert_eq!(
         ConvolutionScratch::<Goldilocks>::new(1, 1, 1 << 47).map(|_| ()),
@@ -216,7 +216,7 @@ fn remainder_tree_unallocatable_ntt_scratch_reports_the_slot() {
 #[cfg(feature = "fft")]
 #[test]
 fn jet_plan_unallocatable_ntt_scratch_reports_the_slot() {
-    use poly_ring::JetPlan;
+    use poly_ring::jet::JetPlan;
 
     let plan = JetPlan::<Goldilocks>::new(Elem::<Goldilocks>::from_raw(1), 3, 8).expect("plan");
     assert_eq!(
@@ -238,7 +238,7 @@ fn equal_degree_large_factor_stack_extracts() {
     }
     let _ = polynomial;
     let polynomial = noise_poly::<Gf16>(41, 0xEA04);
-    let roots = poly_ring::base_field_roots(&polynomial).expect("roots");
+    let roots = poly_ring::roots::base_field_roots(&polynomial).expect("roots");
     if let Some(list) = roots.as_slice() {
         for root in list {
             assert!(polynomial.evaluate(*root).is_zero());
@@ -250,7 +250,7 @@ fn equal_degree_large_factor_stack_extracts() {
 #[test]
 fn chien_high_degree_stays_within_bound() {
     let polynomial = noise_poly::<Gf8B>(65, 0xEA05);
-    let roots = poly_ring::chien_roots(&polynomial)
+    let roots = poly_ring::roots::chien_roots(&polynomial)
         .expect("chien")
         .into_finite()
         .expect("finite");

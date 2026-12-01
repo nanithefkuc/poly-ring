@@ -3,7 +3,10 @@
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{BaseFieldRoots, Polynomial, base_field_roots, chien_roots, linearized_roots};
+use poly_ring::{
+    poly::Polynomial, roots::BaseFieldRoots, roots::base_field_roots, roots::chien_roots,
+    roots::linearized_roots,
+};
 
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
@@ -38,7 +41,7 @@ fn base_field_roots_accessors_distinguish_all_from_finite() {
 /// A warmed Chien scratch reports the same roots and reuses its buffers.
 #[test]
 fn chien_into_reuses_scratch_and_matches_scan() {
-    use poly_ring::ChienScratch;
+    use poly_ring::roots::ChienScratch;
 
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).expect("quadratic");
     let mut scratch = ChienScratch::<Gf8B>::new();
@@ -66,24 +69,24 @@ fn chien_into_reuses_scratch_and_matches_scan() {
 
 fn chien_roots_into_wrap<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
-    scratch: &mut poly_ring::ChienScratch<F>,
+    scratch: &mut poly_ring::roots::ChienScratch<F>,
     roots: &mut Vec<Elem<F>>,
 ) -> bool {
-    poly_ring::chien_roots_into(roots, polynomial, scratch).expect("chien into")
+    poly_ring::roots::chien_roots_into(roots, polynomial, scratch).expect("chien into")
 }
 
 /// Equal-degree scratch reuse: a warmed extraction matches the one-shot, and
 /// the default scratch agrees too.
 #[test]
 fn equal_degree_into_reuses_scratch() {
-    use poly_ring::BinaryRootScratch;
+    use poly_ring::roots::BinaryRootScratch;
 
     let polynomial = noise_poly::<Gf8B>(9, 0xC102);
     let one_shot = base_field_roots(&polynomial).expect("one shot");
     let mut scratch = BinaryRootScratch::<Gf8B>::new();
     let mut roots = Vec::new();
-    let all =
-        poly_ring::binary_field_roots_into(&mut roots, &polynomial, &mut scratch).expect("into");
+    let all = poly_ring::roots::binary_field_roots_into(&mut roots, &polynomial, &mut scratch)
+        .expect("into");
     assert!(!all);
     assert_eq!(BaseFieldRoots::Finite(roots.clone()), one_shot);
     // Capacity is retained for the next extraction when the split path ran;
@@ -92,24 +95,27 @@ fn equal_degree_into_reuses_scratch() {
     // Default scratch agrees with the explicit one.
     let mut defaulted = BinaryRootScratch::<Gf8B>::default();
     let mut roots2 = Vec::new();
-    let all2 =
-        poly_ring::binary_field_roots_into(&mut roots2, &polynomial, &mut defaulted).expect("into");
+    let all2 = poly_ring::roots::binary_field_roots_into(&mut roots2, &polynomial, &mut defaulted)
+        .expect("into");
     assert_eq!(all2, all);
     assert_eq!(roots, roots2);
 
     // A constant polynomial has no roots; the scratch path reports finite.
     let constant = Polynomial::<Gf8B>::from_coefficients(&[b(7)]).expect("constant");
     let mut roots3 = Vec::new();
-    let all3 =
-        poly_ring::binary_field_roots_into(&mut roots3, &constant, &mut scratch).expect("into");
+    let all3 = poly_ring::roots::binary_field_roots_into(&mut roots3, &constant, &mut scratch)
+        .expect("into");
     assert!(!all3);
     assert!(roots3.is_empty());
 
     // Zero polynomial reports All on both paths.
     let mut roots4 = Vec::new();
-    let all4 =
-        poly_ring::binary_field_roots_into(&mut roots4, &Polynomial::<Gf8B>::zero(), &mut scratch)
-            .expect("into");
+    let all4 = poly_ring::roots::binary_field_roots_into(
+        &mut roots4,
+        &Polynomial::<Gf8B>::zero(),
+        &mut scratch,
+    )
+    .expect("into");
     assert!(all4);
     assert_eq!(
         base_field_roots(&Polynomial::<Gf8B>::zero()).expect("zero"),
@@ -316,7 +322,7 @@ fn division_errors_name_the_violation() {
 /// Monomial orders rank storage exponents; weighted overflow is checked.
 #[test]
 fn monomial_orders_rank_and_reject_overflow() {
-    use poly_ring::{ConfigError, MonomialOrder, MultiIndex};
+    use poly_ring::{ConfigError, poly::MonomialOrder, poly::MultiIndex};
     let _low = MultiIndex::new([1_usize, 0]);
     // checked_add overflows instead of wrapping.
     assert_eq!(
@@ -339,12 +345,12 @@ fn monomial_orders_rank_and_reject_overflow() {
     // comparison whose dot product exceeds the address space.
     let order = MonomialOrder::<2>::Weighted([usize::MAX, 1]);
     assert!(
-        poly_ring::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
-            poly_ring::Term {
+        poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
+            poly_ring::poly::Term {
                 exponents: MultiIndex::new([2, 0]),
                 coefficient: m31(1),
             },
-            poly_ring::Term {
+            poly_ring::poly::Term {
                 exponents: MultiIndex::new([0, 1]),
                 coefficient: m31(1),
             },
@@ -354,12 +360,12 @@ fn monomial_orders_rank_and_reject_overflow() {
     );
     // Graded order ranks total degree first: [0,5] outranks [4,0], while
     // Lex prefers the variable-0 exponent.
-    let both = poly_ring::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
-        poly_ring::Term {
+    let both = poly_ring::poly::SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
+        poly_ring::poly::Term {
             exponents: MultiIndex::new([4, 0]),
             coefficient: m31(1),
         },
-        poly_ring::Term {
+        poly_ring::poly::Term {
             exponents: MultiIndex::new([0, 5]),
             coefficient: m31(1),
         },

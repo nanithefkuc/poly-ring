@@ -2,7 +2,7 @@
 
 use crate::fields::Mersenne31;
 use fgf::Elem;
-use poly_ring::DerivativePlan;
+use poly_ring::derivative::DerivativePlan;
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -62,7 +62,7 @@ fn prime_power_valuation_recurrence_matches_definition() {
     plan.apply_into(&input, &mut output).expect("apply");
     let mut expected = [m31(0); 2];
     for (j, slot) in expected.iter_mut().enumerate() {
-        *slot = poly_ring::binomial::<Mersenne31>(j + 31, 31);
+        *slot = poly_ring::poly::binomial::<Mersenne31>(j + 31, 31);
     }
     assert_eq!(output, expected);
     // C(31,31) = 1 and C(32,31) = 32: small values stay small.

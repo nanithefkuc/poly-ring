@@ -9,14 +9,14 @@
 //!
 //! # The object
 //!
-//! [`Polynomial<F>`] is the dense monomial-basis polynomial over a
+//! [`poly::Polynomial<F>`] is the dense monomial-basis polynomial over a
 //! `fgf` field: coefficients stored as `fgf`'s packed little-endian bytes, low
 //! degree first, always normalized (no trailing zero coefficients), with the
-//! zero polynomial represented by the empty buffer. [`BivariatePolynomial<F>`]
-//! is the row-oriented dense bivariate form the interpolation engines
-//! consume; [`SparsePolynomial<F, N>`] is the sparse multivariate form with
-//! explicit [`MonomialOrder`] ranking. Conversions between the dense and
-//! sparse forms are explicit and lossless.
+//! zero polynomial represented by the empty buffer.
+//! [`poly::BivariatePolynomial<F>`] is the row-oriented dense bivariate form
+//! the interpolation engines consume; [`poly::SparsePolynomial<F, N>`] is the
+//! sparse multivariate form with explicit [`poly::MonomialOrder`] ranking.
+//! Conversions between the dense and sparse forms are explicit and lossless.
 //!
 //! Field arithmetic is composed, never re-hosted: coefficient vectors run
 //! through [`fgf::ops`] packed kernels above the measured lane-bytes
@@ -47,7 +47,10 @@
 //! - [`roots`] — binary Chien search, factorization-backed base-field roots,
 //!   linearized/affine solving, and Roth–Ruckenstein / Alekhnovich power-series
 //!   root lifting.
-//! - [`cost`] — measured crossover constants and pure backend selectors.
+//!
+//! Errors shared across modules are at the crate root. Measured crossover
+//! constants, backend classes, and the pure strategy selectors are not stable
+//! API: they are reachable only through the feature-gated `internals` facade.
 //!
 //! # Features
 //!
@@ -62,7 +65,7 @@
 //! use fgf::binary::Rijndael16;
 //! use fgf::extension::Extension;
 //! use fgf::{Elem, FiniteField};
-//! use poly_ring::Polynomial;
+//! use poly_ring::poly::{Polynomial, truncated_eea};
 //!
 //! type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
 //!
@@ -88,7 +91,7 @@
 //!
 //! // The key-equation primitive: stop the Euclidean algorithm the moment
 //! // the remainder degree drops below the bound.
-//! let step = poly_ring::truncated_eea(&a.shifted(8).unwrap(), &b, 4).unwrap();
+//! let step = truncated_eea(&a.shifted(8).unwrap(), &b, 4).unwrap();
 //! assert!(step.remainder.degree().is_none_or(|d| d < 4));
 //! ```
 
@@ -115,9 +118,7 @@
 
 extern crate alloc;
 
-pub mod cost;
 pub mod derivative;
-pub mod error;
 pub mod eval;
 #[cfg(feature = "internals")]
 pub mod internals;
@@ -125,55 +126,12 @@ pub mod jet;
 pub mod poly;
 pub mod roots;
 
+mod cost;
+mod error;
 mod fields;
 mod geometry;
 
-#[cfg(feature = "fft")]
-pub use cost::product_crossover;
-pub use cost::{
-    BackendClass, BaseRootBackend, BaseRootCostKey, ProductBackend, ProductCostKey,
-    RootLiftingBackend, RootLiftingCostKey, chien_equal_degree_crossover, select_base_roots,
-    select_product, select_root_lifting,
-};
-pub use derivative::DerivativePlan;
 pub use error::{
     ConfigError, DomainError, EvalError, FactorizationError, HasseError, HermiteError,
     PolynomialError, ProductError, RootError,
-};
-pub use eval::{
-    DomainScratch, EvaluationBackend, EvaluationDomain, HermitePlan, MULTIPOINT_EVAL_CROSSOVER,
-    MULTIPOINT_LANE_STEP_CROSSOVER, MultiplicityPlan, MultiplicityScratch, MultipointScratch,
-    NEWTON_INTERPOLATION_CROSSOVER, NewtonBasis, RemainderScratch, RemainderTree,
-    evaluate_multipoint, evaluate_multipoint_into, interpolate_lagrange, interpolate_newton,
-    interpolate_newton_into,
-};
-#[cfg(feature = "fft")]
-pub use eval::{
-    TransformScratch, evaluate_coset_into, evaluate_subspace, evaluate_subspace_into,
-    interpolate_subspace, interpolate_subspace_into,
-};
-pub use jet::{JetPlan, JetScratch};
-#[cfg(feature = "fft")]
-pub use poly::{
-    AFFT_BATCH4_CROSSOVER, AFFT_BATCH8_CROSSOVER, AFFT_BATCH16_CROSSOVER, AFFT_PRODUCT_CROSSOVER,
-    SCALAR_AFFT_BATCH4_CROSSOVER, SCALAR_AFFT_BATCH8_CROSSOVER, SCALAR_AFFT_BATCH16_CROSSOVER,
-    SCALAR_AFFT_PRODUCT_CROSSOVER,
-};
-pub use poly::{
-    BezoutRelation, BivariatePolynomial, ConvolutionScratch, DistinctDegreeFactor,
-    IrreducibleFactor, ModulusPlan, ModulusScratch, MonomialOrder, MultiIndex, Polynomial,
-    PolynomialField, SparsePolynomial, SquareFreeFactor, Term, TruncatedEea, WeightedTerm,
-    binomial, multiply_rows_into, series_divide, truncated_eea,
-};
-#[cfg(feature = "fft")]
-pub use poly::{PolynomialProductScratch, ProductStrategy, multiply_batch_truncated_into};
-#[cfg(feature = "fft")]
-pub use roots::{
-    AffineRootFamily, AlekhnovichLimits, AlekhnovichScratch, DEFAULT_ROTH_RUCKENSTEIN_CROSSOVER,
-    alekhnovich_roots, alekhnovich_roots_into,
-};
-pub use roots::{
-    BaseFieldRoots, BinaryRootScratch, ChienScratch, RothRuckensteinLimits, RothRuckensteinScratch,
-    base_field_roots, binary_field_roots_into, chien_roots, chien_roots_into, linearized_roots,
-    roth_ruckenstein_roots, roth_ruckenstein_roots_into,
 };
