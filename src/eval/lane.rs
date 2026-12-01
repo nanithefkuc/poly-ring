@@ -8,9 +8,9 @@
 //!
 //! # Layout
 //!
-//! The points are canonicalized once per call into a packed buffer owned by
-//! [`LaneScratch`]; raw prime lanes never reach a packed kernel. One
-//! accumulator buffer holds the running values: each Horner step multiplies
+//! The points are packed once per call into a buffer owned by
+//! [`LaneScratch`]. One accumulator buffer holds the running values: each
+//! Horner step multiplies
 //! it by the points in place with [`ops::mul_elementwise_assign`] and folds
 //! in the next coefficient with [`ops::add_assign_scalar`], so no ping-pong
 //! or broadcast buffer is needed.
@@ -19,15 +19,15 @@ use alloc::vec::Vec;
 
 use core::marker::PhantomData;
 
+use fgf::Elem;
 use fgf::FieldBuffer;
 use fgf::ops;
-use fgf::{Elem, FieldElem};
 
 use crate::error::{ConfigError, PolynomialError};
 
 /// Caller-owned reusable storage for the lane-parallel Horner route.
 ///
-/// Holds the accumulator and the canonicalized packed points. A warmed call
+/// Holds the accumulator and the packed points. A warmed call
 /// over the same point count reserves nothing.
 #[derive(Debug)]
 pub(crate) struct LaneScratch<F: FieldBuffer> {
@@ -60,8 +60,8 @@ impl<F: FieldBuffer> LaneScratch<F> {
         Ok(())
     }
 
-    /// Canonicalize the points and run the Horner steps, leaving the packed
-    /// values in the accumulator [`LaneScratch::values`] reports.
+    /// Pack the points and run the Horner steps, leaving the packed values
+    /// in the accumulator [`LaneScratch::values`] reports.
     fn horner(
         &mut self,
         coefficients: &[u8],
@@ -90,7 +90,7 @@ impl<F: FieldBuffer> LaneScratch<F> {
             .chunks_exact_mut(F::BYTES)
             .zip(points)
         {
-            F::encode(slot, point.add(Elem::<F>::ZERO));
+            F::encode(slot, point);
         }
 
         // The accumulator starts at zero, so the first step deposits the
@@ -100,8 +100,7 @@ impl<F: FieldBuffer> LaneScratch<F> {
         let accumulator = &mut self.accumulator[..lane_bytes];
         let packed_points = &self.points[..lane_bytes];
         for index in (0..coefficient_count).rev() {
-            let value =
-                F::decode(&coefficients[index * F::BYTES..][..F::BYTES]).add(Elem::<F>::ZERO);
+            let value = F::decode(&coefficients[index * F::BYTES..][..F::BYTES]);
             ops::mul_elementwise_assign::<F>(accumulator, packed_points);
             ops::add_assign_scalar::<F>(accumulator, value);
         }
@@ -120,7 +119,7 @@ impl<F: FieldBuffer> LaneScratch<F> {
 /// `values` receives one value per point, in point order; an empty
 /// coefficient list yields zeros and a single coefficient yields that
 /// coefficient at every point. The coefficient bytes are low degree first
-/// and canonicalized per step, so raw prime lanes are safe.
+/// and decoded per step, so raw lane encodings are safe.
 ///
 /// # Errors
 ///

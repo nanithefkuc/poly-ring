@@ -4,7 +4,7 @@
 //! substitution, the root sign — is exercised over both a binary field and
 //! a prime field, so a copied binary parity shortcut cannot survive here.
 
-use crate::fields::{Gf8B, Mersenne31};
+use crate::fields::{Gf8B, Gf12, Mersenne31};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{BivariatePolynomial, Polynomial, WeightedTerm, binomial};
@@ -206,6 +206,41 @@ fn root_predicate_respects_the_sign() {
     assert_eq!(value, f.add(&f).unwrap());
 }
 
+/// A flat degree-12 row stores twelve coordinate bits in a `u16` lane, so
+/// its top lane can carry dirty padding. The packed row ingress masks those
+/// bits, and arithmetic on the result matches the clean-input polynomial.
+#[test]
+fn packed_y_rows_mask_dirty_padding_bits() {
+    let first = Polynomial::<Gf12>::from_coefficients(&[
+        Elem::<Gf12>::from_raw(0x012),
+        Elem::<Gf12>::from_raw(0x345),
+        Elem::<Gf12>::from_raw(0x0AB),
+    ])
+    .expect("first row");
+    let second = Polynomial::<Gf12>::from_coefficients(&[
+        Elem::<Gf12>::from_raw(0x7F0),
+        Elem::<Gf12>::from_raw(0x10F),
+    ])
+    .expect("second row");
+    let clean = BivariatePolynomial::from_y_coefficients(vec![first.clone(), second.clone()]);
+    let mut packed_rows = vec![first.as_packed().to_vec(), second.as_packed().to_vec()];
+    for row in &mut packed_rows {
+        for lane in row.as_chunks_mut::<{ Gf12::BYTES }>().0 {
+            lane[1] |= 0xF0;
+        }
+    }
+
+    let mut dirty = BivariatePolynomial::<Gf12>::zero();
+    dirty
+        .assign_y_coefficients_packed(packed_rows.iter().map(Vec::as_slice))
+        .expect("dirty assignment");
+    assert_eq!(dirty, clean);
+    assert_eq!(
+        dirty.multiply(&clean).expect("dirty product"),
+        clean.multiply(&clean).expect("clean product")
+    );
+}
+
 /// Bulk packed row ingress: full validation before mutation, canonical
 /// rows on the way in, stale high-`Y` rows dropped, empty input resetting
 /// to zero, and capacity reused on the second write.
@@ -216,13 +251,11 @@ fn packed_row_ingress_holds_its_contract() {
     let mut q = rows::<Mersenne31>(&[&[m31(1)], &[m31(2)], &[m31(3)], &[m31(4)]]);
     let element = Mersenne31::BYTES;
     let mut small_row = vec![0_u8; 2 * element];
-    // A lane at or beyond the prime folds to its field value: `p + 7`
+    // A lane at or beyond the prime folds to its field value: raw `p + 7`
     // arrives through the ingress and reads back as 7.
     let noncanonical = <Mersenne31 as fgf::Field>::ORDER as u32 + 7;
-    <Mersenne31 as fgf::FieldBuffer>::encode(
-        &mut small_row[..element],
-        Elem::<Mersenne31>::from_raw(noncanonical),
-    );
+    small_row[..element].copy_from_slice(&noncanonical.to_le_bytes());
+    small_row[element..].copy_from_slice(&noncanonical.to_le_bytes());
     q.assign_y_coefficients_packed([&small_row[..], &small_row[..2 * element]].into_iter())
         .expect("assign");
     assert_eq!(q.y_coefficient_count(), 2);

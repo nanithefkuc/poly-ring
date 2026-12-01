@@ -1,8 +1,8 @@
 //! The public polynomial surface against the naive oracles.
 
 use crate::fields::{
-    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf16, Gf32, Gf64, Goldilocks, Mersenne31,
-    QuadMersenne31,
+    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf12, Gf16, Gf32, Gf64, Goldilocks,
+    Mersenne31, QuadMersenne31,
 };
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
@@ -231,6 +231,67 @@ fn division_error_paths_preserve_state() {
     assert_eq!(out, out_before);
 }
 
+/// A flat degree-12 field stores each element in a `u16` word with bits at
+/// and above the degree as padding. Ingress masks those dirty bits, so a
+/// padded lane names the same coefficient as its clean encoding.
+#[test]
+fn padded_binary_ingress_masks_dirty_padding_bits() {
+    let clean = Polynomial::<Gf12>::from_coefficients(&[
+        Elem::<Gf12>::from_raw(0x012),
+        Elem::<Gf12>::from_raw(0x345),
+        Elem::<Gf12>::from_raw(0x0AB),
+    ])
+    .expect("built");
+    let mut dirty = clean.as_packed().to_vec();
+    for lane in dirty.as_chunks_mut::<{ Gf12::BYTES }>().0 {
+        lane[1] |= 0xF0;
+    }
+
+    let rebuilt = Polynomial::<Gf12>::from_packed(dirty.clone()).expect("aligned");
+    assert_eq!(rebuilt, clean);
+    assert_eq!(rebuilt.degree(), clean.degree());
+
+    let mut assigned = Polynomial::<Gf12>::zero();
+    assigned.assign_packed(&dirty).expect("assign packed");
+    assert_eq!(assigned, clean);
+    assert_eq!(assigned.as_packed(), clean.as_packed());
+
+    // A trailing lane holding only padding bits is zero and is dropped.
+    let mut zero_padded = clean.as_packed().to_vec();
+    zero_padded.extend_from_slice(&[0x00, 0xF0]);
+    let normalized = Polynomial::<Gf12>::from_packed(zero_padded).expect("aligned");
+    assert_eq!(normalized, clean);
+    assert_eq!(normalized.degree(), clean.degree());
+}
+
+/// A partial trailing lane is rejected before the destination is touched:
+/// the panic precedes every reservation and write, so a caught panic leaves
+/// the polynomial's canonical coefficients unchanged.
+#[test]
+fn assign_packed_rejects_a_partial_lane_without_mutating() {
+    let mut polynomial = Polynomial::<Gf12>::from_coefficients(&[
+        Elem::<Gf12>::from_raw(0x007),
+        Elem::<Gf12>::from_raw(0x001),
+    ])
+    .expect("built");
+    let before = polynomial.clone();
+    let partial = [0x02_u8, 0x00, 0x03];
+
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        polynomial.assign_packed(&partial).expect("unreachable");
+    }))
+    .expect_err("a partial trailing lane must panic");
+    let message = panic
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .expect("panic carries a message");
+    assert!(message.contains("assign_packed"), "message: {message}");
+
+    assert_eq!(polynomial, before);
+    assert_eq!(polynomial.as_packed(), before.as_packed());
+}
+
 #[test]
 fn packed_buffer_round_trips() {
     let p = noise_poly::<Gf8B>(9, 0x5EED_0060);
@@ -368,31 +429,18 @@ fn noncanonical_prime_ingress_is_canonicalized() {
     // Storing either verbatim would feed `fgf`'s packed prime kernels a lane
     // they are not defined on, so every ingress point folds it first.
     const MODULUS: u32 = 0x7FFF_FFFF;
-    let raw_zero = Elem::<Mersenne31>::from_raw(MODULUS);
-    let raw_three = Elem::<Mersenne31>::from_raw(MODULUS + 3);
-    let three = Elem::<Mersenne31>::from_raw(3);
-    let one = Elem::<Mersenne31>::ONE;
+    let packed = [MODULUS + 3, 1, MODULUS]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    let canonical = Polynomial::<Mersenne31>::from_coefficients(&[
+        Elem::<Mersenne31>::from_raw(3),
+        Elem::<Mersenne31>::ONE,
+    ])
+    .expect("canonical");
 
-    let noncanonical =
-        Polynomial::<Mersenne31>::from_coefficients(&[raw_three, one, raw_zero]).expect("built");
-    let canonical = Polynomial::<Mersenne31>::from_coefficients(&[three, one]).expect("built");
-    // The trailing raw `p` is a zero coefficient, so it must not survive.
-    assert_eq!(noncanonical.coefficient_count(), 2);
-    assert_eq!(noncanonical.as_packed(), canonical.as_packed());
-
-    let mut assigned = Polynomial::<Mersenne31>::zero();
-    assigned
-        .assign_coefficients(&[raw_three, one, raw_zero])
-        .expect("assign");
-    assert_eq!(assigned.as_packed(), canonical.as_packed());
-
-    let mut packed = Vec::new();
-    for value in [raw_three, one, raw_zero] {
-        let mut bytes = [0_u8; 4];
-        Mersenne31::encode(&mut bytes, value);
-        packed.extend_from_slice(&bytes);
-    }
     let from_packed = Polynomial::<Mersenne31>::from_packed(packed.clone()).expect("aligned");
+    assert_eq!(from_packed.coefficient_count(), 2);
     assert_eq!(from_packed.as_packed(), canonical.as_packed());
     let mut assigned_packed = Polynomial::<Mersenne31>::zero();
     assigned_packed
@@ -400,15 +448,9 @@ fn noncanonical_prime_ingress_is_canonicalized() {
         .expect("assign packed");
     assert_eq!(assigned_packed.as_packed(), canonical.as_packed());
 
-    let mut set = Polynomial::<Mersenne31>::zero();
-    set.set_coefficient(0, raw_three).expect("set");
-    set.set_coefficient(1, one).expect("set");
-    set.set_coefficient(2, raw_zero).expect("set");
-    assert_eq!(set.as_packed(), canonical.as_packed());
-
     // Products over the canonicalized storage stay exact.
     assert_eq!(
-        noncanonical.multiply(&canonical).expect("product"),
+        from_packed.multiply(&canonical).expect("product"),
         naive_multiply(&canonical, &canonical)
     );
 }

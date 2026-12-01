@@ -120,6 +120,80 @@ fn forced_transform_routes_match_the_oracle() {
     check_route::<Mersenne31>(ProductRoute::Transform);
 }
 
+/// Raw Mersenne31 lanes holding `p` and `p + c` alias zero and `c`. The
+/// embedded route canonicalizes each lane and writes it as a `[value, 0]`
+/// `QuadMersenne31` component pair, so it matches the canonicalizing
+/// schoolbook route exactly.
+#[cfg(all(feature = "fft", feature = "internals"))]
+#[test]
+fn embedded_route_canonicalizes_alias_lanes() {
+    const MODULUS: u32 = 0x7FFF_FFFF;
+    let left_values = [MODULUS + 3, 1, MODULUS, MODULUS + 5];
+    let right_values = [MODULUS + 2, MODULUS, 7];
+    let left_count = left_values.len();
+    let right_count = right_values.len();
+    let full = left_count + right_count - 1;
+
+    let mut left = Vec::with_capacity(left_count * 4);
+    for value in left_values {
+        left.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut right = Vec::with_capacity(right_count * 4);
+    for value in right_values {
+        right.extend_from_slice(&value.to_le_bytes());
+    }
+
+    let mut scratch =
+        ConvolutionScratch::<Mersenne31>::new(left_count, right_count, 1).expect("scratch");
+    scratch.prepare_transform(full, 1).expect("prepare");
+    let mut transform = vec![0_u8; full * Mersenne31::BYTES];
+    multiply_rows_route_into::<Mersenne31>(
+        &mut transform,
+        &left,
+        left_count,
+        &right,
+        right_count,
+        1,
+        full,
+        ProductRoute::Transform,
+        &mut scratch,
+    )
+    .expect("transform route");
+    let mut schoolbook = vec![0_u8; full * Mersenne31::BYTES];
+    multiply_rows_route_into::<Mersenne31>(
+        &mut schoolbook,
+        &left,
+        left_count,
+        &right,
+        right_count,
+        1,
+        full,
+        ProductRoute::Schoolbook,
+        &mut scratch,
+    )
+    .expect("schoolbook route");
+    assert_eq!(transform, schoolbook);
+
+    let modulus = u64::from(MODULUS);
+    let mut expected = vec![0_u64; full];
+    for (i, a) in left_values.iter().enumerate() {
+        for (j, b) in right_values.iter().enumerate() {
+            let a = u64::from(a % MODULUS);
+            let b = u64::from(b % MODULUS);
+            expected[i + j] = (expected[i + j] + a * b) % modulus;
+        }
+    }
+    for (degree, want) in expected.iter().enumerate() {
+        let start = degree * Mersenne31::BYTES;
+        let got = u32::from_le_bytes(
+            transform[start..start + Mersenne31::BYTES]
+                .try_into()
+                .expect("lane"),
+        );
+        assert_eq!(u64::from(got), *want, "coefficient {degree}");
+    }
+}
+
 /// A forced transform past the field's additive cap is an error carrying
 /// the full product size, never a silent fallback.
 #[cfg(feature = "internals")]

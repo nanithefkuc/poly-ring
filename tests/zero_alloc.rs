@@ -228,6 +228,68 @@ fn afft_product_scratch_reuse_does_not_allocate() {
     );
 }
 
+/// The prepared Mersenne31 embedded route (Auto, batch four): the warm-up
+/// runs uncounted, and the counted steady-state `multiply_rows_into` run
+/// allocates nothing, since the scratch already holds the cached plan and
+/// work buffers. The operands sit above the embedded batch-four crossover.
+#[cfg(feature = "fft")]
+#[test]
+fn m31_convolved_rows_are_steady_state_zero_alloc() {
+    let left = noise::<Mersenne31>(1024, 0xA1);
+    let right = noise::<Mersenne31>(1024, 0xA2);
+    let left_count = left.coefficient_count();
+    let right_count = right.coefficient_count();
+    let batch = 4;
+    let full = left_count + right_count - 1;
+
+    let fan_out = |polynomial: &Polynomial<Mersenne31>, count: usize| {
+        let mut rows = vec![0_u8; count * batch * Mersenne31::BYTES];
+        for degree in 0..count {
+            for lane in 0..batch {
+                let source = degree * Mersenne31::BYTES;
+                let target = (degree * batch + lane) * Mersenne31::BYTES;
+                rows[target..target + Mersenne31::BYTES]
+                    .copy_from_slice(&polynomial.as_packed()[source..source + Mersenne31::BYTES]);
+            }
+        }
+        rows
+    };
+    let left_rows = fan_out(&left, left_count);
+    let right_rows = fan_out(&right, right_count);
+    let mut output = vec![0_u8; full * batch * Mersenne31::BYTES];
+    let mut scratch =
+        poly_ring::ConvolutionScratch::<Mersenne31>::new(left_count, right_count, batch)
+            .expect("scratch");
+    poly_ring::multiply_rows_into(
+        &mut output,
+        &left_rows,
+        left_count,
+        &right_rows,
+        right_count,
+        batch,
+        full,
+        &mut scratch,
+    )
+    .expect("warm product");
+    assert_eq!(
+        count_allocations(|| {
+            poly_ring::multiply_rows_into(
+                &mut output,
+                &left_rows,
+                left_count,
+                &right_rows,
+                right_count,
+                batch,
+                full,
+                &mut scratch,
+            )
+            .expect("counted product");
+        }),
+        0,
+        "warmed embedded Mersenne31 products must not allocate"
+    );
+}
+
 #[test]
 fn truncated_eea_reports_its_cost_honestly() {
     // The truncated EEA is the allocating form; this test pins that it

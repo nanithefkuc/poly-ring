@@ -147,7 +147,7 @@ fn newton_basis_reports_allocation_failure() {
     );
 }
 
-/// Hermite canonical-point reservation fails first under a fully closed
+/// Hermite points-table reservation fails first under a fully closed
 /// gate: construction names the points table.
 #[test]
 fn hermite_points_report_allocation_failure() {
@@ -175,8 +175,8 @@ fn hermite_points_report_allocation_failure() {
 }
 
 /// Hermite offset-table reservation failure names the offset table: with
-/// room for two canonical points but not for three offsets, construction
-/// fails at the offsets.
+/// room for two points but not for three offsets, construction fails at
+/// the offsets.
 #[test]
 fn hermite_plan_reports_offset_allocation_failure() {
     let points = [b(1), b(2)];
@@ -698,15 +698,15 @@ fn sparse_to_dense_rows_report_allocation_failure() {
 }
 
 /// Hermite moduli-table reservation fails once the earlier tables fit:
-/// with room for offsets and canonical points but not for two row
-/// polynomials, construction names the moduli table.
+/// with room for offsets and points but not for two row polynomials,
+/// construction names the moduli table.
 #[test]
 fn hermite_moduli_report_allocation_failure() {
     let points = [b(1), b(2)];
     let multiplicities = [2_usize, 1];
     let expected = HermitePlan::<Gf8B>::new(&points, &multiplicities).expect("unthrottled");
-    // Offsets need 3*8 = 24 bytes, canonical points 2 bytes; the moduli
-    // table needs 2 row polynomials. A 40-byte gate admits the first two.
+    // Offsets need 3*8 = 24 bytes, points 2 bytes; the moduli table needs
+    // 2 row polynomials. A 40-byte gate admits the first two.
     let result = with_threshold(40, || {
         HermitePlan::<Gf8B>::new(&points, &multiplicities).map(|_| ())
     });

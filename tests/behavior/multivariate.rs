@@ -51,10 +51,10 @@ fn duplicate_terms_cancel_across_distinct_coordinates() {
     assert!(none.is_zero());
 }
 
-/// Noncanonical prime lanes in duplicate terms merge by field value, not
-/// by raw encoding: values `5` and `p + 5` sum to `10`.
+/// Duplicate terms carrying equal field values merge; `Elem::from_raw`
+/// reduces, so an element written `p + 5` is five and the pair sums to `10`.
 #[test]
-fn noncanonical_duplicates_compare_by_field_value() {
+fn duplicate_terms_compare_by_field_value() {
     let raw = SparsePolynomial::<Mersenne31, 1>::from_terms(vec![
         term::<Mersenne31, 1>([0], Elem::<Mersenne31>::from_raw(5)),
         term::<Mersenne31, 1>(

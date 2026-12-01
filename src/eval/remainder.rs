@@ -322,10 +322,10 @@ impl<F: PolynomialField> RemainderTree<F> {
     ///
     /// `coefficients` holds `coefficient_count` coefficient rows of `batch`
     /// lanes (coefficient-major, lane `l`'s coefficient `d` at
-    /// `(d * batch + l) * F::BYTES`); `output` receives `total_rows` rows in
-    /// the same layout. Batch zero with empty buffers is a valid empty
-    /// geometry. All lengths and capacities are validated before `output`
-    /// is touched.
+    /// `(d * batch + l) * F::BYTES`); raw lane encodings are accepted and
+    /// canonicalized. `output` receives `total_rows` rows in the same
+    /// layout. Batch zero with empty buffers is a valid empty geometry. All
+    /// lengths and capacities are validated before `output` is touched.
     ///
     /// # Errors
     ///
@@ -406,11 +406,14 @@ impl<F: PolynomialField> RemainderTree<F> {
             }));
         }
 
-        // Stage the live dividend rows into slot 0; the descent reads no
-        // row past `coefficient_count`.
+        // Stage the live dividend rows into slot 0 and canonicalize the
+        // copy: caller rows may carry noncanonical prime lanes or dirty
+        // binary padding bits. The descent reads no row past
+        // `coefficient_count`.
         let root = self.pool.nodes().len() - 1;
-        scratch.slots[0][..coefficient_count * row_bytes]
-            .copy_from_slice(&coefficients[..coefficient_count * row_bytes]);
+        let staged = &mut scratch.slots[0][..coefficient_count * row_bytes];
+        staged.copy_from_slice(&coefficients[..coefficient_count * row_bytes]);
+        ops::canonicalize_assign::<F>(staged);
 
         self.descend(root, coefficient_count, batch, scratch, output);
         Ok(())

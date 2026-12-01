@@ -2,8 +2,8 @@
 
 use alloc::vec::Vec;
 
-use fgf::ops::Coeff;
-use fgf::{Elem, FieldBuffer, FieldElem};
+use fgf::ops::{self, Coeff};
+use fgf::{Elem, FieldElem};
 
 use crate::error::HasseError;
 use crate::fields::characteristic;
@@ -15,14 +15,6 @@ fn checked_len(context: &'static str, count: usize, unit: usize) -> Result<usize
     count
         .checked_mul(unit)
         .ok_or(HasseError::GeometryOverflow { context })
-}
-
-/// Replace one prime-field lane row's elements by canonical representatives.
-fn canonicalize_row<F: FieldBuffer>(row: &mut [u8]) {
-    for slot in row.chunks_exact_mut(F::BYTES) {
-        let value = F::decode(slot);
-        F::encode(slot, value.add(Elem::<F>::ZERO));
-    }
 }
 
 /// The `p`-adic valuation of `n` and its unit part, for `n > 0`.
@@ -207,7 +199,10 @@ impl<F: PolynomialField> DerivativePlan<F> {
             );
             if characteristic::<F>() == 2 {
                 if binomial_odd(output_degree + self.order, self.order) {
+                    // Copy first, canonicalize the copy: the caller's raw
+                    // lane bytes never reach the output.
                     output_row.copy_from_slice(source_row);
+                    ops::canonicalize_assign::<F>(output_row);
                 } else {
                     output_row.fill(0);
                 }
@@ -216,8 +211,8 @@ impl<F: PolynomialField> DerivativePlan<F> {
                 // Copy first, canonicalize the copy, scale in place: the
                 // caller's raw prime lanes never reach a packed kernel.
                 output_row.copy_from_slice(source_row);
-                canonicalize_row::<F>(output_row);
-                fgf::ops::mul_assign_with::<F>(output_row, factor);
+                ops::canonicalize_assign::<F>(output_row);
+                ops::mul_assign_with::<F>(output_row, factor);
             }
         }
         Ok(())

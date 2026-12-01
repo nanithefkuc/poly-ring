@@ -9,8 +9,8 @@
 //! the parity-mask path, the batched rows, and every capacity rejection
 //! live here, each against hand-expanded binomial values.
 
-use crate::fields::{Gf8B, Mersenne31};
-use fgf::Elem;
+use crate::fields::{Gf8B, Goldilocks, Mersenne31};
+use fgf::{Elem, FieldBuffer};
 use poly_ring::{DerivativePlan, HasseError};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
@@ -99,6 +99,57 @@ fn binary_batch_rows_match_the_scalar_parity_rule() {
             );
         }
     }
+}
+
+/// Prime alias lanes hold `p` and `p + k`. Order one multiplies by
+/// `C(j + 1, 1)`: output zero's factor is one, so an uncanonicalized copy
+/// would carry the raw word through unchanged. Dirty and clean inputs must
+/// produce identical bytes.
+#[test]
+fn prime_batch_derivative_canonicalizes_alias_lanes() {
+    const M31_P: u32 = 0x7FFF_FFFF;
+    const GOLDILOCKS_P: u64 = 0xFFFF_FFFF_0000_0001;
+
+    let plan = DerivativePlan::<Mersenne31>::new(1, 4).expect("plan");
+
+    let raw_words = [M31_P + 3, M31_P, M31_P + 5, 2];
+    let clean_words = [3_u32, 0, 5, 2];
+    let mut raw = Vec::new();
+    let mut clean = Vec::new();
+    for word in raw_words {
+        raw.extend_from_slice(&word.to_le_bytes());
+    }
+    for word in clean_words {
+        clean.extend_from_slice(&word.to_le_bytes());
+    }
+    let output_count = plan.output_coefficients(4).expect("output");
+
+    let mut raw_output = vec![0_u8; output_count * Mersenne31::BYTES];
+    let mut clean_output = vec![0_u8; output_count * Mersenne31::BYTES];
+    plan.apply_batch_into(&raw, 4, 1, &mut raw_output)
+        .expect("raw");
+    plan.apply_batch_into(&clean, 4, 1, &mut clean_output)
+        .expect("clean");
+    assert_eq!(raw_output, clean_output);
+
+    let plan = DerivativePlan::<Goldilocks>::new(1, 4).expect("plan");
+    let raw_words = [GOLDILOCKS_P + 3, GOLDILOCKS_P, GOLDILOCKS_P + 5, 2];
+    let clean_words = [3_u64, 0, 5, 2];
+    let mut raw = Vec::new();
+    let mut clean = Vec::new();
+    for word in raw_words {
+        raw.extend_from_slice(&word.to_le_bytes());
+    }
+    for word in clean_words {
+        clean.extend_from_slice(&word.to_le_bytes());
+    }
+    let mut raw_output = vec![0_u8; output_count * Goldilocks::BYTES];
+    let mut clean_output = vec![0_u8; output_count * Goldilocks::BYTES];
+    plan.apply_batch_into(&raw, 4, 1, &mut raw_output)
+        .expect("raw");
+    plan.apply_batch_into(&clean, 4, 1, &mut clean_output)
+        .expect("clean");
+    assert_eq!(raw_output, clean_output);
 }
 
 /// Batched length and capacity rejections name the offending buffer.

@@ -245,47 +245,43 @@ fn scalar_and_batch_lanes_agree_for_distinct_polynomials() {
 #[test]
 fn noncanonical_prime_lanes_evaluate_their_field_values() {
     const MODULUS: u32 = 0x7FFF_FFFF;
-    // Lane values p (zero) and p + 5 (five), by raw lanes.
-    let raw = [
-        Elem::<Mersenne31>::from_raw(MODULUS),
-        Elem::<Mersenne31>::from_raw(MODULUS + 5),
-    ];
-    let canonical = [
-        Elem::<Mersenne31>::from_raw(0),
-        Elem::<Mersenne31>::from_raw(5),
-    ];
-    let points = small_points::<Mersenne31>(2);
-    for coefficients in [raw, canonical] {
-        let _ = coefficients;
-    }
-    check_request::<Mersenne31>(&raw, &points, &[2, 3]);
-    check_request::<Mersenne31>(&canonical, &points, &[2, 3]);
-    // The packed batch path canonicalizes on the way in as well: a raw `p`
-    // lane is the zero coefficient.
-    let plan = MultiplicityPlan::<Mersenne31>::new(&points[..1], &[2], 2).expect("plan");
+    // Point zero isolates the truncation path: the leaf remainder is the low
+    // multiplicity coefficients, copied straight out of the tree.
+    let points = [Elem::<Mersenne31>::ZERO];
+    let plan = MultiplicityPlan::<Mersenne31>::new(&points, &[2], 2).expect("plan");
     let mut scratch = plan.scratch(2).expect("scratch");
-    let mut packed = vec![0_u8; 2 * 2 * Mersenne31::BYTES];
-    for (degree, value) in raw.iter().enumerate() {
+
+    // Two coefficient rows, two lanes, written as literal aliased lanes:
+    // row 0 is lane values `p` and `p + 9`, row 1 is `p + 5` and `p`.
+    let raw_words = [[MODULUS, MODULUS + 9], [MODULUS + 5, MODULUS]];
+    let clean_words = [[0_u32, 9], [5, 0]];
+    let mut raw = Vec::new();
+    let mut clean = Vec::new();
+    for (raw_row, clean_row) in raw_words.iter().zip(&clean_words) {
         for lane in 0..2 {
-            let offset = (degree * 2 + lane) * Mersenne31::BYTES;
-            Mersenne31::encode(&mut packed[offset..offset + Mersenne31::BYTES], *value);
+            raw.extend_from_slice(&raw_row[lane].to_le_bytes());
+            clean.extend_from_slice(&clean_row[lane].to_le_bytes());
         }
     }
-    let mut output = vec![0_u8; 2 * 2 * Mersenne31::BYTES];
-    plan.evaluate_batch_into(&packed, 2, 2, &mut scratch, &mut output)
-        .expect("evaluate");
-    let scalar = [raw[0], raw[1]];
-    let mut scalar_output = vec![mersenne_zero(); 2];
-    plan.evaluate_into(&scalar, &mut scratch, &mut scalar_output)
-        .expect("scalar");
-    for (row, expected) in scalar_output.iter().enumerate() {
-        for lane in 0..2 {
+    let mut raw_output = vec![0_u8; 2 * 2 * Mersenne31::BYTES];
+    let mut clean_output = vec![0_u8; 2 * 2 * Mersenne31::BYTES];
+    plan.evaluate_batch_into(&raw, 2, 2, &mut scratch, &mut raw_output)
+        .expect("raw evaluate");
+    plan.evaluate_batch_into(&clean, 2, 2, &mut scratch, &mut clean_output)
+        .expect("clean evaluate");
+    assert_eq!(raw_output, clean_output);
+
+    // The clean answer: row 0 is lane 0's 0 and lane 1's 9; row 1 is lane
+    // 0's 5 and lane 1's 0.
+    let expected = [[0_u32, 9], [5, 0]];
+    for (row, lane_values) in expected.iter().enumerate() {
+        for (lane, want) in lane_values.iter().enumerate() {
             let offset = (row * 2 + lane) * Mersenne31::BYTES;
             assert_eq!(
                 <Mersenne31 as fgf::FieldBuffer>::decode(
-                    &output[offset..offset + Mersenne31::BYTES]
+                    &raw_output[offset..offset + Mersenne31::BYTES]
                 ),
-                *expected
+                Elem::<Mersenne31>::from_raw(*want)
             );
         }
     }

@@ -51,8 +51,8 @@ impl<F: PolynomialField> HermitePlan<F> {
     /// Prepare the request `points[i]` with multiplicity
     /// `multiplicities[i]`.
     ///
-    /// Points are canonicalized before storage and comparison, so a
-    /// noncanonical prime lane matches its field value.
+    /// Points are stored by value, so two elements naming the same field
+    /// value are the same point.
     ///
     /// # Errors
     ///
@@ -69,9 +69,17 @@ impl<F: PolynomialField> HermitePlan<F> {
             });
         }
 
-        // Canonicalize once: a noncanonical prime lane must never reach a
-        // packed kernel, a stored modulus, or a point comparison.
-        let canonical = canonical_points::<F>(points)?;
+        // Store the points once: they are the field values every modulus
+        // and point comparison reads.
+        let mut stored_points = Vec::new();
+        stored_points.try_reserve_exact(points.len()).map_err(|_| {
+            HermiteError::Config(ConfigError::AllocationFailed {
+                context: "Hermite points",
+                elements: points.len(),
+                element_size: core::mem::size_of::<Elem<F>>(),
+            })
+        })?;
+        stored_points.extend_from_slice(points);
 
         // Checked offsets and total weight.
         let mut offsets = Vec::new();
@@ -95,18 +103,18 @@ impl<F: PolynomialField> HermitePlan<F> {
 
         // Conflicting duplicates are a construction error, compared by
         // field value; zero weights never conflict.
-        for second in 1..canonical.len() {
+        for second in 1..stored_points.len() {
             if multiplicities[second] == 0 {
                 continue;
             }
-            if let Some(first) = (0..second)
-                .find(|&first| multiplicities[first] > 0 && canonical[first] == canonical[second])
-            {
+            if let Some(first) = (0..second).find(|&first| {
+                multiplicities[first] > 0 && stored_points[first] == stored_points[second]
+            }) {
                 return Err(HermiteError::DuplicatePoint { first, second });
             }
         }
 
-        let moduli = weighted_moduli::<F>(&canonical, multiplicities)?;
+        let moduli = weighted_moduli::<F>(&stored_points, multiplicities)?;
 
         // M = ∏ m_i; empty and all-zero requests interpolate to zero, so
         // the product stays the empty modulus there.
@@ -128,7 +136,7 @@ impl<F: PolynomialField> HermitePlan<F> {
                 element_size: core::mem::size_of::<JetPlan<F>>(),
             })
         })?;
-        for (point, &weight) in canonical.iter().zip(multiplicities) {
+        for (point, &weight) in stored_points.iter().zip(multiplicities) {
             if weight == 0 {
                 continue;
             }
@@ -151,7 +159,7 @@ impl<F: PolynomialField> HermitePlan<F> {
         };
 
         Ok(Self {
-            points: canonical,
+            points: stored_points,
             multiplicities,
             offsets,
             total_weight,
@@ -225,7 +233,6 @@ impl<F: PolynomialField> HermitePlan<F> {
             let translation = &self.translations[slot];
             let mut scratch = translation.scratch(1)?;
             let mut translated = alloc::vec![Elem::<F>::ZERO; weight];
-            // The jet ingress canonicalizes raw prime lanes itself.
             translation.evaluate_into(
                 &values[offset..offset + weight],
                 &mut scratch,
@@ -242,22 +249,6 @@ impl<F: PolynomialField> HermitePlan<F> {
         result.normalize();
         Ok(result)
     }
-}
-
-/// Canonical representatives of the caller's points.
-fn canonical_points<F: PolynomialField>(points: &[Elem<F>]) -> Result<Vec<Elem<F>>, HermiteError> {
-    let mut canonical = Vec::new();
-    canonical.try_reserve_exact(points.len()).map_err(|_| {
-        HermiteError::Config(ConfigError::AllocationFailed {
-            context: "Hermite points",
-            elements: points.len(),
-            element_size: core::mem::size_of::<Elem<F>>(),
-        })
-    })?;
-    for &point in points {
-        canonical.push(point.add(Elem::<F>::ZERO));
-    }
-    Ok(canonical)
 }
 
 /// The active moduli `(X − a_i)^{s_i}`, by repeated multiplication by

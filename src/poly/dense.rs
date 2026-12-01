@@ -8,7 +8,6 @@ use fgf::ops;
 use fgf::{Elem, FieldBuffer, FieldElem};
 
 use crate::error::{ConfigError, PolynomialError};
-use crate::fields::characteristic;
 use crate::geometry::{checked_product, try_zeroed};
 
 /// A normalized dense monomial-basis polynomial.
@@ -64,7 +63,6 @@ impl<F: FieldBuffer> Polynomial<F> {
             checked_product("polynomial coefficient bytes", coefficients.len(), F::BYTES)?;
         let mut packed = try_zeroed::<u8>("polynomial coefficients", byte_len)?;
         ops::pack::<F>(&mut packed, coefficients);
-        canonicalize::<F>(&mut packed);
         let mut polynomial = Self {
             coefficients: packed,
             field: PhantomData,
@@ -94,12 +92,16 @@ impl<F: FieldBuffer> Polynomial<F> {
 
     /// Construct from packed field elements, or return `None` for a partial
     /// trailing element.
+    ///
+    /// Any bit pattern is accepted and canonicalized to field values: prime
+    /// lanes are reduced modulo the characteristic, and padding bits of flat
+    /// binary rows are cleared.
     #[must_use]
     pub fn from_packed(mut coefficients: Vec<u8>) -> Option<Self> {
         if !coefficients.len().is_multiple_of(F::BYTES) {
             return None;
         }
-        canonicalize::<F>(&mut coefficients);
+        ops::canonicalize_assign::<F>(&mut coefficients);
         normalize_bytes::<F>(&mut coefficients);
         Some(Self {
             coefficients,
@@ -110,17 +112,31 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Overwrite the stored coefficients with `coefficients` (packed,
     /// coefficient-aligned), restoring the canonical representation.
     ///
+    /// Any bit pattern is accepted and canonicalized to field values: prime
+    /// lanes are reduced modulo the characteristic, and padding bits of flat
+    /// binary rows are cleared.
+    ///
     /// # Errors
     ///
     /// Returns [`PolynomialError::Config`] when the resized buffer cannot be
     /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `coefficients.len()` is not a whole number of `F::BYTES`
+    /// elements: a partial trailing lane cannot name a field value. The
+    /// check runs before any reservation or write, so a caught panic leaves
+    /// the polynomial unchanged.
     pub fn assign_packed(&mut self, coefficients: &[u8]) -> Result<(), PolynomialError> {
-        debug_assert!(coefficients.len().is_multiple_of(F::BYTES));
+        assert!(
+            coefficients.len().is_multiple_of(F::BYTES),
+            "assign_packed: partial trailing lane"
+        );
         let coefficient_count = coefficients.len() / F::BYTES;
         self.resize_coefficients(coefficient_count)?;
         self.coefficients[..coefficients.len()].copy_from_slice(coefficients);
         self.coefficients.truncate(coefficients.len());
-        canonicalize::<F>(&mut self.coefficients);
+        ops::canonicalize_assign::<F>(&mut self.coefficients);
         self.normalize();
         Ok(())
     }
@@ -206,7 +222,6 @@ impl<F: FieldBuffer> Polynomial<F> {
         self.resize_coefficients(required)?;
         let start = degree * F::BYTES;
         F::encode(&mut self.coefficients[start..start + F::BYTES], value);
-        canonicalize::<F>(&mut self.coefficients[start..start + F::BYTES]);
         self.normalize();
         Ok(())
     }
@@ -285,24 +300,5 @@ fn normalize_bytes<F: FieldBuffer>(coefficients: &mut Vec<u8>) {
             .all(|&byte| byte == 0)
     {
         coefficients.truncate(coefficients.len() - F::BYTES);
-    }
-}
-
-/// Replace every stored lane by its canonical representative.
-///
-/// `fgf::ops::pack` and a packed byte copy both preserve whatever raw
-/// representation the caller handed in, while `fgf`'s packed prime-field
-/// kernels are defined on canonical lanes: a noncanonical lane computes an
-/// unspecified field value. Every ingress point runs this once, so the
-/// arithmetic below it never has to. Characteristic two has exactly one
-/// representation per value, so the pass is skipped there entirely — that is
-/// also what keeps binary results and binary cost unchanged.
-pub(crate) fn canonicalize<F: FieldBuffer>(coefficients: &mut [u8]) {
-    if characteristic::<F>() == 2 {
-        return;
-    }
-    for start in (0..coefficients.len()).step_by(F::BYTES) {
-        let slot = &mut coefficients[start..start + F::BYTES];
-        F::encode(slot, F::decode(slot).add(Elem::<F>::ZERO));
     }
 }

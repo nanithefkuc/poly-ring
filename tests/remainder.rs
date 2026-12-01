@@ -292,20 +292,45 @@ fn short_dividends_reduce_under_oversized_capacity() {
 
 #[test]
 fn noncanonical_prime_lanes_evaluate_their_field_values() {
-    const MODULUS: u32 = 0x7FFF_FFFF;
-    // A raw `p` lane is the zero coefficient; the tree canonicalizes on
-    // ingress, so it must equal the canonical run.
-    let raw = [
-        Mersenne31Elem::from_raw(MODULUS),
-        Mersenne31Elem::from_raw(MODULUS + 3),
-    ];
-    let canonical = [Mersenne31Elem::from_raw(0), Mersenne31Elem::from_raw(3)];
-    let linear = vec![
-        Mersenne31Elem::from_raw(2).neg(),
+    const P: u32 = 0x7FFF_FFFF;
+    // The dividend is shorter than the modulus, so the tree copies the live
+    // rows: a raw `p` lane and a raw `p + 7` lane must still read as the
+    // field values zero and seven.
+    let modulus = poly(&[
+        Mersenne31Elem::from_raw(0),
+        Mersenne31Elem::from_raw(0),
+        Mersenne31Elem::from_raw(0),
         Mersenne31Elem::from_raw(1),
-    ];
-    check_tree::<Mersenne31>(&raw, std::slice::from_ref(&linear), 1);
-    check_tree::<Mersenne31>(&canonical, &[linear], 1);
+    ]);
+    let tree = RemainderTree::<Mersenne31>::new(&[modulus], 2).expect("tree");
+    let mut scratch = tree.scratch(1).expect("scratch");
+    let mut raw = Vec::new();
+    for word in [P, P + 7] {
+        raw.extend_from_slice(&word.to_le_bytes());
+    }
+    let clean = {
+        let mut bytes = Vec::new();
+        for word in [0_u32, 7] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    };
+    let mut raw_output = vec![0_u8; 3 * Mersenne31::BYTES];
+    let mut clean_output = vec![0_u8; 3 * Mersenne31::BYTES];
+    tree.remainders_into(&raw, 2, 1, &mut scratch, &mut raw_output)
+        .expect("raw remainders");
+    tree.remainders_into(&clean, 2, 1, &mut scratch, &mut clean_output)
+        .expect("clean remainders");
+    assert_eq!(raw_output, clean_output);
+    let expected = [0_u32, 7, 0];
+    for (row, word) in expected.iter().enumerate() {
+        let start = row * Mersenne31::BYTES;
+        assert_eq!(
+            &raw_output[start..start + Mersenne31::BYTES],
+            &word.to_le_bytes(),
+            "row {row}"
+        );
+    }
 }
 
 #[test]
