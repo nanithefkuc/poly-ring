@@ -7,6 +7,7 @@ license = "MIT"
 repository = "https://github.com/nanithefkuc/poly-ring"
 description = "Univariate and multivariate polynomial arithmetic, evaluation, interpolation, and factorization over finite fields."
 readme = "README.md"
+homepage = "https://github.com/nanithefkuc/poly-ring"
 categories = ["mathematics", "algorithms", "no-std"]
 keywords = ["polynomial", "finite-field", "interpolation", "factorization", "simd"]
 # Package the library, tests, benchmarks, examples, and release documents.

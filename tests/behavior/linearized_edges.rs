@@ -2,19 +2,19 @@
 //! inconsistent affine systems, multi-dimensional kernels, and the
 //! enumeration/error boundaries.
 //!
-//! `enumerate_field`'s overflow arm cannot be reached for the supported
-//! fields: every validated binary field has an order that fits `usize`
-//! on every tier target, so the branch is a defensive check. The
+//! Enumeration overflow is typed: `Gf64` has order `2^64`, which does not
+//! fit `usize`, so the zero linearized polynomial returns
+//! `ConfigError::GeometryOverflow` instead of enumerating the field. The
 //! allocator-gated refusal of the root vector is covered in
 //! `alloc_resistance.rs`.
 
-use crate::fields::{Gf8B, Gf8Normal, Gf12, Gf16};
+use crate::fields::{Gf8B, Gf8Normal, Gf12, Gf16, Gf64};
 use fgf::Elem;
 use fgf::Field;
 use fgf::FieldBuffer;
 use fgf::FieldElem;
 use fgf::binary::BinaryField;
-use poly_ring::{Polynomial, RootError, linearized_roots};
+use poly_ring::{ConfigError, Polynomial, PolynomialError, RootError, linearized_roots};
 
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
@@ -29,6 +29,21 @@ fn zero_linearized_nonzero_affine_returns_empty() {
         linearized_roots(&Polynomial::<Gf8B>::zero(), b(3))
             .expect("empty")
             .is_empty()
+    );
+}
+
+/// The zero linearized polynomial over GF(2^64) cannot enumerate the field:
+/// its order `2^64` does not fit `usize`, so the solver reports the typed
+/// geometry overflow.
+#[test]
+fn zero_linearized_over_gf64_reports_geometry_overflow() {
+    assert_eq!(
+        linearized_roots(&Polynomial::<Gf64>::zero(), Elem::<Gf64>::ZERO).map(|_| ()),
+        Err(RootError::Polynomial(PolynomialError::Config(
+            ConfigError::GeometryOverflow {
+                context: "linearized roots of the zero polynomial",
+            }
+        )))
     );
 }
 
@@ -207,6 +222,26 @@ fn check_brute_force<F: BinaryField + FieldBuffer>(affine_count: u128) {
         );
     }
     assert!(saw_inconsistent, "X^4 + X is not surjective");
+
+    // Sample right-hand sides across the whole field: image values L(x) at
+    // 64 evenly spaced elements, once unshifted and once in the one-shifted
+    // coset.
+    let stride = (F::ORDER / 64).max(1);
+    let mut index = 0_u128;
+    while index < F::ORDER {
+        let point = Elem::<F>::from_index(index).expect("sample index below the field order");
+        let image = linearized.evaluate(point);
+        for (label, shift) in [("zero", Elem::<F>::ZERO), ("one", Elem::<F>::ONE)] {
+            let affine = image.add(shift);
+            let expected = brute_force(&linearized, affine);
+            assert_eq!(
+                linearized_roots(&linearized, affine).expect("roots"),
+                expected,
+                "right-hand side L({index}) + {label}"
+            );
+        }
+        index += stride;
+    }
 }
 
 /// The `gfm::bits`-backed solver agrees with a full-field scan on a

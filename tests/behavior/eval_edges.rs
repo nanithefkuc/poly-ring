@@ -8,14 +8,12 @@
 //! points.
 
 use crate::fields::Gf8B;
-#[cfg(feature = "fft")]
-use crate::fields::Gf16;
 use crate::fields::Gf16Components;
 #[cfg(feature = "fft")]
 use crate::fields::Gf32;
 #[cfg(feature = "fft")]
 use crate::fields::Gf64;
-use crate::fields::{Gf8Normal, Gf12};
+use crate::fields::{Gf8Normal, Gf12, Gf16};
 use fgf::FieldBuffer;
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
@@ -471,6 +469,39 @@ fn dependent_bases_are_rejected_at_several_sizes() {
     assert_basis_validation::<Gf8B>(3);
     assert_basis_validation::<Gf12>(4);
     assert_basis_validation::<Gf8Normal>(3);
+}
+
+/// A basis drawn from the field's top coordinates,
+/// `from_index(1 << (DEGREE - 1 - j))`.
+fn high_coordinate_basis<F: BinaryField + FieldBuffer>(log_size: u32) -> Vec<Elem<F>> {
+    (0..log_size)
+        .map(|j| {
+            Elem::<F>::from_index(1_u128 << (F::DEGREE - 1 - j))
+                .expect("top coordinate below the field order")
+        })
+        .collect()
+}
+
+/// The independence check reads the whole coordinate word: a basis built
+/// from the top coordinates is accepted, and a last element equal to the sum
+/// of the two top-coordinate elements is rejected.
+#[test]
+fn high_coordinate_bases_are_accepted_and_dependence_rejected() {
+    fn check<F: BinaryField + FieldBuffer>() {
+        let basis = high_coordinate_basis::<F>(3);
+        assert_eq!(basis[0].to_index(), 1 << (F::DEGREE - 1));
+        EvaluationDomain::<F>::additive_subspace_with_basis(8, &basis)
+            .expect("top-coordinate basis is independent");
+
+        let mut related = basis.clone();
+        related[2] = related[0].add(related[1]);
+        assert_eq!(
+            EvaluationDomain::<F>::additive_subspace_with_basis(8, &related).map(|_| ()),
+            Err(DomainError::NotSubspace { size: 8, limit: 8 })
+        );
+    }
+    check::<Gf12>();
+    check::<Gf16>();
 }
 
 /// A GF(2^64) subspace at 2^63 points exceeds the plan cap before the

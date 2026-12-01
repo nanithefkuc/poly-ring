@@ -45,13 +45,10 @@ The minimum supported Rust version is 1.93, edition 2024.
 [dependencies]
 poly-ring = "2.0"
 fgf = "=4.1.0"
-gfm = "=2.0.0"
 ```
 
-The exact pins keep one field-type copy across the graph and track the
-releases in `Cargo.toml`. `gfm` supplies the GF(2) elimination behind the
-basis check and the root solver; its types do not appear in this crate's
-public API.
+The exact `fgf` pin keeps one field-type copy across the graph; it tracks
+the release in `Cargo.toml`.
 
 For the portable `no_std` core ring without the transform feature:
 
@@ -59,7 +56,6 @@ For the portable `no_std` core ring without the transform feature:
 [dependencies]
 poly-ring = { version = "2.0", default-features = false }
 fgf = { version = "=4.1.0", default-features = false }
-gfm = { version = "=2.0.0", default-features = false }
 ```
 
 ## Quick start

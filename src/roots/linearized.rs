@@ -9,6 +9,7 @@
 //! one decomposition yields a particular solution and a right-kernel basis,
 //! whose affine span is the root set.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use fgf::binary::BinaryField;
@@ -42,11 +43,20 @@ use crate::poly::Polynomial;
 /// zero or at a non-power-of-two degree, and [`RootError`] when storage
 /// cannot be reserved.
 ///
+/// # Allocation
+///
+/// The returned root vector is reserved fallibly; failure surfaces as
+/// [`RootError::Polynomial`] wrapping [`ConfigError::AllocationFailed`]. The
+/// GF(2) elimination itself runs through `gfm`, whose working buffers are
+/// allocated without a fallible path: allocation failure aborts.
+///
 /// # Panics
 ///
 /// Panics when an internally constructed presentation index is not below the
 /// field order, which the coordinate basis and the solved system structure
-/// make unreachable for a validated binary field.
+/// make unreachable for a validated binary field, or when the field degree
+/// exceeds the `gfm::bits` matrix capacity, which the 128-bit coordinate
+/// word rules out.
 pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     linearized: &Polynomial<F>,
     affine: Elem<F>,
@@ -65,12 +75,10 @@ pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     }
 
     let basis = coordinate_basis::<F>(extension_degree);
-    let matrix = system_matrix(linearized, &basis, extension_degree)?;
-    let rhs = affine_rhs(affine, extension_degree)?;
-    let mut solution =
-        BitMatrix::zeros(extension_degree, 1).map_err(|_| ConfigError::GeometryOverflow {
-            context: "linearized solution",
-        })?;
+    let matrix = system_matrix(linearized, &basis, extension_degree);
+    let rhs = affine_rhs(affine, extension_degree);
+    let mut solution = BitMatrix::zeros(extension_degree, 1)
+        .expect("a 128-bit field degree keeps the GF(2) solution vector addressable");
     let mut decomposition_scratch = PleScratch::new();
     let decomposition = Ple::decompose(matrix, &mut decomposition_scratch);
     let mut solve_scratch = SolveScratch::new();
@@ -83,7 +91,7 @@ pub fn linearized_roots<F: BinaryField + FieldBuffer>(
         return Ok(Vec::new());
     }
     let particular = particular_solution(&solution, extension_degree);
-    let kernel = kernel_vectors(&decomposition, extension_degree)?;
+    let kernel = kernel_vectors(&decomposition, extension_degree);
 
     // Enumerate the affine root space particular ⊕ ker(L).
     let combination_count = 1_usize << kernel.len();
@@ -134,16 +142,9 @@ fn system_matrix<F: FieldBuffer>(
     linearized: &Polynomial<F>,
     basis: &[Elem<F>],
     degree: usize,
-) -> Result<BitMatrix, ConfigError> {
+) -> BitMatrix {
     let row_bytes = degree.div_ceil(8);
-    let mut data = Vec::new();
-    data.try_reserve_exact(degree * row_bytes)
-        .map_err(|_| ConfigError::AllocationFailed {
-            context: "linearized system matrix",
-            elements: degree * row_bytes,
-            element_size: 1,
-        })?;
-    data.resize(degree * row_bytes, 0);
+    let mut data = vec![0_u8; degree * row_bytes];
     for (column, &basis_element) in basis.iter().enumerate() {
         let image = evaluate_linearized(linearized, basis_element).to_index();
         for row in 0..degree {
@@ -152,27 +153,18 @@ fn system_matrix<F: FieldBuffer>(
             }
         }
     }
-    BitMatrix::from_rows(degree, degree, &data).map_err(|_| ConfigError::GeometryOverflow {
-        context: "linearized system matrix",
-    })
+    BitMatrix::from_rows(degree, degree, &data)
+        .expect("a 128-bit field degree keeps the GF(2) system matrix addressable")
 }
 
 /// The affine constant as a one-column right-hand side.
-fn affine_rhs<F: FieldBuffer>(affine: Elem<F>, degree: usize) -> Result<BitMatrix, ConfigError> {
+fn affine_rhs<F: FieldBuffer>(affine: Elem<F>, degree: usize) -> BitMatrix {
     let coordinates = affine.to_index();
-    let mut data = Vec::new();
-    data.try_reserve_exact(degree)
-        .map_err(|_| ConfigError::AllocationFailed {
-            context: "linearized right-hand side",
-            elements: degree,
-            element_size: 1,
-        })?;
-    for row in 0..degree {
-        data.push(((coordinates >> row) & 1) as u8);
-    }
-    BitMatrix::from_rows(degree, 1, &data).map_err(|_| ConfigError::GeometryOverflow {
-        context: "linearized right-hand side",
-    })
+    let data: Vec<u8> = (0..degree)
+        .map(|row| ((coordinates >> row) & 1) as u8)
+        .collect();
+    BitMatrix::from_rows(degree, 1, &data)
+        .expect("a 128-bit field degree keeps the GF(2) right-hand side addressable")
 }
 
 /// The solver's one-column output as a presentation-index bitmask.
@@ -188,21 +180,12 @@ fn particular_solution(solution: &BitMatrix, degree: usize) -> u128 {
 
 /// The right-kernel basis as presentation-index bitmasks, one per output
 /// column of `right_kernel_into`.
-fn kernel_vectors(decomposition: &Ple, degree: usize) -> Result<Vec<u128>, ConfigError> {
+fn kernel_vectors(decomposition: &Ple, degree: usize) -> Vec<u128> {
     let dimension = degree - decomposition.rank();
-    let mut kernel: Vec<u128> = Vec::new();
-    kernel
-        .try_reserve_exact(dimension)
-        .map_err(|_| ConfigError::AllocationFailed {
-            context: "linearized kernel basis",
-            elements: dimension,
-            element_size: core::mem::size_of::<u128>(),
-        })?;
+    let mut kernel: Vec<u128> = Vec::with_capacity(dimension);
     if dimension != 0 {
-        let mut matrix =
-            BitMatrix::zeros(degree, dimension).map_err(|_| ConfigError::GeometryOverflow {
-                context: "linearized kernel basis",
-            })?;
+        let mut matrix = BitMatrix::zeros(degree, dimension)
+            .expect("a 128-bit field degree keeps the GF(2) kernel matrix addressable");
         decomposition.right_kernel_into(&mut matrix);
         for column in 0..dimension {
             let mut vector = 0_u128;
@@ -214,7 +197,7 @@ fn kernel_vectors(decomposition: &Ple, degree: usize) -> Result<Vec<u128>, Confi
             kernel.push(vector);
         }
     }
-    Ok(kernel)
+    kernel
 }
 
 /// Every field element in canonical key order.
