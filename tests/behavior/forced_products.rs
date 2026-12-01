@@ -5,11 +5,11 @@
 //! Forced products behavior and error boundaries.
 
 #[cfg(feature = "internals")]
-use fgf::field::{Elem, Field};
+use crate::fields::{Gf8B, Gf8D, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 #[cfg(feature = "internals")]
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
 #[cfg(feature = "internals")]
-use fgf::{Gf8B, Gf8D, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::{Elem, FieldElem};
 #[cfg(feature = "internals")]
 use poly_ring::{
     ConfigError, ConvolutionScratch, ProductError,
@@ -20,7 +20,7 @@ use poly_ring::{
 use crate::oracles;
 
 #[cfg(feature = "internals")]
-fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
+fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
     for (slot, value) in packed.chunks_exact_mut(F::BYTES).zip(coefficients) {
         F::encode(slot, *value);
@@ -30,11 +30,11 @@ fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
 
 #[cfg(feature = "internals")]
 fn scalar_product<F: poly_ring::PolynomialField>(
-    left: &[F::Elem],
-    right: &[F::Elem],
-) -> Vec<F::Elem> {
+    left: &[Elem<F>],
+    right: &[Elem<F>],
+) -> Vec<Elem<F>> {
     let full = left.len() + right.len() - 1;
-    let mut product = vec![F::Elem::ZERO; full];
+    let mut product = vec![Elem::<F>::ZERO; full];
     for (i, a) in left.iter().enumerate() {
         for (j, b) in right.iter().enumerate() {
             product[i + j] = product[i + j].add(a.mul(*b));
@@ -44,7 +44,7 @@ fn scalar_product<F: poly_ring::PolynomialField>(
 }
 
 #[cfg(feature = "internals")]
-fn check_route<F: poly_ring::PolynomialField>(route: ProductRoute) {
+fn check_route<F: poly_ring::PolynomialField + fgf::HasGenerator>(route: ProductRoute) {
     for (left_len, right_len) in [(1_usize, 1), (5, 9), (33, 64), (100, 7)] {
         let left = oracles::noise::<F>(left_len, 0xD001 + left_len as u64);
         let right = oracles::noise::<F>(right_len, 0xD002 + right_len as u64);
@@ -110,7 +110,7 @@ fn forced_auto_routes_match_the_oracle() {
 }
 
 /// Forced transform routes match the oracle on every transform field.
-#[cfg(feature = "internals")]
+#[cfg(all(feature = "fft", feature = "internals"))]
 #[test]
 fn forced_transform_routes_match_the_oracle() {
     check_route::<Gf8B>(ProductRoute::Transform);
@@ -129,7 +129,7 @@ fn forced_transform_past_field_cap_is_an_error() {
     let right = oracles::noise::<Gf8D>(140, 0xD011);
     let full = 150 + 140 - 1;
     let mut scratch = ConvolutionScratch::<Gf8D>::new(150, 140, 1).expect("scratch");
-    let mut output = vec![0_u8; full * <Gf8D as Field>::BYTES];
+    let mut output = vec![0_u8; full * <Gf8D as fgf::FieldBuffer>::BYTES];
     assert_eq!(
         multiply_rows_route_into::<Gf8D>(
             &mut output,

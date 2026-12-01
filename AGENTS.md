@@ -25,9 +25,9 @@ belong to consumers. Never re-host a lower crate's solved problem.
   `linearized_roots` affine solve and the subspace-basis independence check
   reduce `u128` element keys, not matrices: the byte-oriented field kernels
   have no bit-packed GF(2) form by design. The non-`fft` build needs the
-  basis check where the transform crate's own validation cannot run. The
-  `fgf` pins match again (`=1.2.1` here and in `gfm` 1.0.1), so a future
-  move into `gfm` is unblocked on versioning whenever a consumer needs it.
+  basis check where the transform crate's own validation cannot run. A
+  future move into `gfm` is unblocked on versioning whenever a consumer
+  needs it.
 
 `src/cost.rs` holds pure strategy selectors over explicit cost keys.
 `BackendClass::detect` queries upstream field selection; selectors themselves
@@ -60,7 +60,7 @@ Edition 2024, MSRV 1.93 (the `fgf` floor).
 ## Algebra and storage invariants
 
 - **Compose `fgf`, never re-host.** Coefficient work runs through scalar
-  `fgf::field::Elem` below the measured lane-bytes crossover and through
+  `fgf::Elem` below the measured lane-bytes crossover and through
   `fgf::ops` packed kernels above it. No hand-rolled field loop anywhere.
 - **Compose `butterfly-fft` for structured domains.** Subspace and affine
   coset evaluation/interpolation call `TransformPlan` and the

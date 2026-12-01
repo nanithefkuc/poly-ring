@@ -6,8 +6,9 @@
 //! and the binary-only constructors' rejections — that characteristic two
 //! cannot distinguish.
 
-use fgf::field::{Elem as _, Field};
-use fgf::{Goldilocks, Mersenne31, goldilocks, mersenne31};
+use crate::fields::{Goldilocks, Mersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::{
     DerivativePlan, NewtonBasis, Polynomial, PolynomialField, RootError, RothRuckensteinLimits,
     base_field_roots, binomial, interpolate_lagrange, interpolate_newton, roth_ruckenstein_roots,
@@ -19,19 +20,22 @@ use crate::oracles;
 
 const M31_P: u128 = 2_147_483_647;
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn gld(value: u64) -> goldilocks::Elem {
-    goldilocks::Elem::from_raw(value)
+fn gld(value: u64) -> Elem<Goldilocks> {
+    Elem::<Goldilocks>::from_raw(value)
 }
 
 /// Newton and Lagrange interpolation reproduce the values at every support
 /// point, agree with each other, and the Newton vanishing polynomial
 /// vanishes over the support. The support must contain a negated pair and
 /// a zero: the pre-fix Newton basis confused `a` with `−a`.
-fn assert_interpolation_signs<F: PolynomialField>(points: &[F::Elem], seed: u64) {
+fn assert_interpolation_signs<F: PolynomialField + fgf::HasGenerator>(
+    points: &[Elem<F>],
+    seed: u64,
+) {
     let values = oracles::noise::<F>(points.len(), seed);
     let newton = interpolate_newton::<F>(points, &values).expect("newton");
     let lagrange = interpolate_lagrange::<F>(points, &values).expect("lagrange");
@@ -73,7 +77,7 @@ fn interpolation_carries_signs_over_goldilocks() {
 
 /// Planted linear factors `X − r` are recovered as roots, in canonical key
 /// order, and every extracted root annihilates the polynomial.
-fn assert_planted_roots<F: PolynomialField>(planted: &[F::Elem]) {
+fn assert_planted_roots<F: PolynomialField + fgf::HasGenerator>(planted: &[Elem<F>]) {
     let mut polynomial = Polynomial::<F>::one().expect("one");
     for root in planted {
         polynomial = polynomial
@@ -109,14 +113,17 @@ fn base_field_roots_carry_signs_over_goldilocks() {
 /// coefficient. The definition is exact in every characteristic; the
 /// multiplicity-≥-characteristic vanishing case needs a small odd
 /// characteristic, which no `fgf` prime field provides.
-fn assert_hasse_matches_binomials<F: PolynomialField>(point: F::Elem, seed: u64) {
+fn assert_hasse_matches_binomials<F: PolynomialField + fgf::HasGenerator>(
+    point: Elem<F>,
+    seed: u64,
+) {
     let order = 3;
     let polynomial = oracles::noise_poly::<F>(12, seed);
     let plan = DerivativePlan::<F>::new(order, 12).expect("plan");
-    let coefficients: Vec<F::Elem> = (0..12)
+    let coefficients: Vec<Elem<F>> = (0..12)
         .map(|degree| polynomial.coefficient(degree))
         .collect();
-    let mut output = vec![F::Elem::ZERO; 9];
+    let mut output = vec![Elem::<F>::ZERO; 9];
     plan.apply_into(&coefficients, &mut output)
         .expect("derivative");
     for (output_degree, slot) in output.iter().enumerate() {
@@ -125,8 +132,8 @@ fn assert_hasse_matches_binomials<F: PolynomialField>(point: F::Elem, seed: u64)
         assert_eq!(*slot, expected);
     }
 
-    let mut expected = F::Elem::ZERO;
-    let mut power = F::Elem::ONE;
+    let mut expected = Elem::<F>::ZERO;
+    let mut power = Elem::<F>::ONE;
     for (degree, coefficient) in coefficients.iter().enumerate().skip(order) {
         expected = expected.add(coefficient.mul(binomial::<F>(degree, order)).mul(power));
         power = power.mul(point);
@@ -154,13 +161,13 @@ fn subspace_domains_reject_nonbinary_fields() {
     assert_eq!(
         EvaluationDomain::<Mersenne31>::additive_subspace(8).map(|_| ()),
         Err(DomainError::FieldNotBinary {
-            characteristic: M31_P,
+            characteristic: M31_P as u64,
         })
     );
     assert_eq!(
         EvaluationDomain::<Mersenne31>::affine_coset(8, m31(5)).map(|_| ()),
         Err(DomainError::FieldNotBinary {
-            characteristic: M31_P,
+            characteristic: M31_P as u64,
         })
     );
 }

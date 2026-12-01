@@ -42,7 +42,7 @@ The minimum supported Rust version is 1.93, edition 2024.
 ```toml
 [dependencies]
 poly-ring = "2.0"
-fgf = "=2.1.0"
+fgf = "=4.1.0"
 ```
 
 The exact `fgf` pin keeps one field-type copy across the graph; it tracks
@@ -53,7 +53,7 @@ For the portable `no_std` core ring without the transform feature:
 ```toml
 [dependencies]
 poly-ring = { version = "2.0", default-features = false }
-fgf = { version = "=2.1.0", default-features = false }
+fgf = { version = "=4.1.0", default-features = false }
 ```
 
 ## Quick start
@@ -62,15 +62,19 @@ Polynomials store `fgf` elements packed little-endian, low degree first,
 always normalized; the zero polynomial is the empty buffer:
 
 ```rust
-use fgf::{Gf16, gf16};
+use fgf::binary::Rijndael16;
+use fgf::extension::Extension;
+use fgf::{Elem, FiniteField};
 use poly_ring::Polynomial;
 
+type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
+
 let a = Polynomial::<Gf16>::from_coefficients(&[
-    gf16::Elem::from_raw(1),
-    gf16::Elem::from_raw(2),
+    Elem::<Gf16>::from_raw(1),
+    Elem::<Gf16>::from_raw(2),
 ])
 .unwrap();
-let b = Polynomial::<Gf16>::from_coefficients(&[gf16::Elem::from_raw(5)]).unwrap();
+let b = Polynomial::<Gf16>::from_coefficients(&[Elem::<Gf16>::from_raw(5)]).unwrap();
 
 let product = a.multiply(&b).unwrap();
 let (quotient, remainder) = product.div_rem(&b).unwrap();
@@ -93,21 +97,21 @@ assert!(step.remainder.degree().is_none_or(|d| d < 4));
 
 ## Supported fields
 
-Ring operations use `fgf` field types implementing `FieldKernels`. The sealed
-prepared product engine supports the packed byte-lane fields below; bit-packed
-GF(2) is outside that engine's scope.
+Ring operations use `fgf` field types implementing `FieldBuffer`. The sealed
+prepared product engine supports the packed byte-lane fields below;
+bit-packed GF(2) is outside that engine's scope.
 
-| Field | Marker | Available prepared transform with `fft` |
+| Field | `fgf` type | Available prepared transform with `fft` |
 | --- | --- | --- |
-| GF(2^8), AES polynomial | `Gf8B` | additive transform |
-| GF(2^16) | `Gf16` | additive transform |
-| GF(2^32) | `Gf32` | additive transform |
-| GF(2^64) | `Gf64` | additive transform |
-| Fan–Paar GF(2^8)–GF(2^64) | `FanPaar8` … `FanPaar64` | additive transform |
-| GF(2^64 − 2^32 + 1) | `Goldilocks` | number-theoretic transform |
-| GF((2^31 − 1)²) | `QuadMersenne31` | number-theoretic transform |
-| GF(2^31 − 1) | `Mersenne31` | embedded into `QuadMersenne31` |
-| GF(2^8), polynomial `0x11D` | `Gf8D` | schoolbook/Karatsuba only |
+| GF(2^8), AES polynomial | `FiniteField<2, 8, Polynomial<{ AES }>>` | additive transform |
+| GF(2^16) | `FiniteField<2, 16, Extension<Rijndael16, 2>>` | additive transform |
+| GF(2^32) | `FiniteField<2, 32, Extension<Rijndael32, 2>>` | additive transform |
+| GF(2^64) | `FiniteField<2, 64, Extension<Rijndael64, 2>>` | additive transform |
+| Fan–Paar GF(2^N), `N` in 8–64 | `FiniteField<2, N, Extension<FanPaarN, 2>>` | additive transform |
+| GF(2^64 − 2^32 + 1) | `prime::Goldilocks` | number-theoretic transform |
+| GF((2^31 − 1)²) | `extension::QuadMersenne31` | number-theoretic transform |
+| GF(2^31 − 1) | `prime::Mersenne31` | embedded into `QuadMersenne31` |
+| GF(2^8), polynomial `0x11D` | `FiniteField<2, 8, Polynomial<{ RS }>>` | schoolbook/Karatsuba only |
 
 Availability does not imply automatic selection. Goldilocks and
 QuadMersenne31 automatic products use the NTT once the shorter operand

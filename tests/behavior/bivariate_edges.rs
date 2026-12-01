@@ -6,20 +6,20 @@
 //! test here takes a branch it never reaches, each against exact rows or
 //! an independent evaluation check.
 
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{BivariatePolynomial, ConfigError, Polynomial, PolynomialError};
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn rows<F: FieldKernels>(rows: &[&[F::Elem]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -103,7 +103,7 @@ fn zero_products_and_linear_row_products_hold() {
     // An internal zero row on the right is skipped, not convolved.
     let sparse = rows::<Gf8B>(&[&[b(1)], &[], &[b(1)]]);
     let product = q.multiply(&sparse).expect("product");
-    let x = <Gf8B as Field>::GENERATOR;
+    let x = Elem::<Gf8B>::GENERATOR;
     let y = x.mul(x);
     assert_eq!(
         product.evaluate(x, y),

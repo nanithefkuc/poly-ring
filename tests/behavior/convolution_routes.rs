@@ -6,11 +6,11 @@
 //! the truncated/empty geometries — each against the naive scalar oracle
 //! or an exact error payload.
 
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf8D, Gf16};
+use crate::fields::{Gf8B, Gf8D, Gf16};
 #[cfg(feature = "fft")]
-use fgf::{Goldilocks, Mersenne31, QuadMersenne31};
+use crate::fields::{Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{ConvolutionScratch, Polynomial};
 
 use crate::oracles::{naive_multiply, noise, noise_poly};
@@ -35,7 +35,11 @@ fn wide_auto_batch_keeps_each_product_independent() {
     assert_eq!(output, expected);
 }
 
-fn rows<F: FieldKernels>(polynomial: &Polynomial<F>, count: usize, batch: usize) -> Vec<u8> {
+fn rows<F: FieldBuffer + fgf::HasGenerator>(
+    polynomial: &Polynomial<F>,
+    count: usize,
+    batch: usize,
+) -> Vec<u8> {
     assert_eq!(polynomial.coefficient_count(), count);
     let packed = polynomial.as_packed();
     let mut out = vec![0_u8; count * batch * F::BYTES];
@@ -50,7 +54,7 @@ fn rows<F: FieldKernels>(polynomial: &Polynomial<F>, count: usize, batch: usize)
     out
 }
 
-fn lane<F: FieldKernels>(
+fn lane<F: FieldBuffer + fgf::HasGenerator>(
     output: &[u8],
     out_rows: usize,
     batch: usize,
@@ -73,7 +77,7 @@ fn small_binary_domain_matches_naive_oracle() {
     let right = noise_poly::<Gf8D>(7, 0xB102);
     let expected = {
         let mut product =
-            vec![<Gf8D as Field>::Elem::ZERO; left.coefficient_count() + right.coefficient_count()];
+            vec![Elem::<Gf8D>::ZERO; left.coefficient_count() + right.coefficient_count()];
         for (i, a) in left.coefficients().enumerate() {
             for (j, b) in right.coefficients().enumerate() {
                 product[i + j] = product[i + j].add(a.mul(b));
@@ -111,10 +115,8 @@ fn ntt_route_matches_naive_oracle() {
     let left = noise_poly::<Goldilocks>(17, 0xB103);
     let right = noise_poly::<Goldilocks>(13, 0xB104);
     let expected = {
-        let mut product = vec![
-            <Goldilocks as Field>::Elem::ZERO;
-            left.coefficient_count() + right.coefficient_count()
-        ];
+        let mut product =
+            vec![Elem::<Goldilocks>::ZERO; left.coefficient_count() + right.coefficient_count()];
         for (i, a) in left.coefficients().enumerate() {
             for (j, b) in right.coefficients().enumerate() {
                 product[i + j] = product[i + j].add(a.mul(b));
@@ -159,10 +161,8 @@ fn embedded_route_matches_naive_oracle_truncated() {
     let right = noise_poly::<Mersenne31>(9, 0xB106);
     let precision = 7;
     let expected = {
-        let mut product = vec![
-            <Mersenne31 as Field>::Elem::ZERO;
-            left.coefficient_count() + right.coefficient_count()
-        ];
+        let mut product =
+            vec![Elem::<Mersenne31>::ZERO; left.coefficient_count() + right.coefficient_count()];
         for (i, a) in left.coefficients().enumerate() {
             for (j, b) in right.coefficients().enumerate() {
                 product[i + j] = product[i + j].add(a.mul(b));
@@ -207,7 +207,7 @@ fn second_ntt_instantiation_matches_naive_oracle() {
     let right = noise_poly::<QuadMersenne31>(8, 0xB108);
     let expected = {
         let mut product = vec![
-            <QuadMersenne31 as Field>::Elem::ZERO;
+            Elem::<QuadMersenne31>::ZERO;
             left.coefficient_count() + right.coefficient_count()
         ];
         for (i, a) in left.coefficients().enumerate() {
@@ -318,6 +318,18 @@ fn empty_geometries_succeed_without_multiplying() {
     let _ = noise::<Gf16>(2, 0xB10D);
 }
 
+/// A zero-lane scratch over an NTT field must not build a plan with a zero
+/// row length, which the upstream NTT engine rejects by panic. The scratch
+/// still accepts an empty batch.
+#[cfg(feature = "fft")]
+#[test]
+fn zero_lane_ntt_scratch_is_constructible_and_accepts_an_empty_batch() {
+    let mut scratch = ConvolutionScratch::<Goldilocks>::new(64, 64, 0).expect("scratch");
+    let mut output = Vec::new();
+    poly_ring::multiply_rows_into(&mut output, &[], 64, &[], 64, 0, 127, &mut scratch)
+        .expect("batch zero");
+}
+
 /// A `Gf8D` product whose operands both sit at the Karatsuba crossover
 /// still routes through the fallback path — `Auto` keeps
 /// schoolbook-or-Karatsuba here — and every lane agrees with the naive
@@ -361,7 +373,7 @@ fn auto_route_falls_back_past_plan_capacity() {
     let right = noise_poly::<Gf8B>(160, 0xB202);
     let expected = {
         let mut product =
-            vec![<Gf8B as Field>::Elem::ZERO; left.coefficient_count() + right.coefficient_count()];
+            vec![Elem::<Gf8B>::ZERO; left.coefficient_count() + right.coefficient_count()];
         for (i, a) in left.coefficients().enumerate() {
             for (j, b) in right.coefficients().enumerate() {
                 product[i + j] = product[i + j].add(a.mul(b));
@@ -444,7 +456,7 @@ fn auto_batch_falls_back_past_plan_capacity() {
     let right = noise_poly::<Gf8B>(160, 0xB206);
     let expected = {
         let mut product =
-            vec![<Gf8B as Field>::Elem::ZERO; left.coefficient_count() + right.coefficient_count()];
+            vec![Elem::<Gf8B>::ZERO; left.coefficient_count() + right.coefficient_count()];
         for (i, a) in left.coefficients().enumerate() {
             for (j, b) in right.coefficients().enumerate() {
                 product[i + j] = product[i + j].add(a.mul(b));

@@ -4,16 +4,16 @@
 //! is the prepared-layout surface: the caller-order accessors and the
 //! entries a zero multiplicity contributes (nothing).
 
-use fgf::field::Elem;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
 use poly_ring::HermitePlan;
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// Accessors report the caller-order layout the plan was built from.

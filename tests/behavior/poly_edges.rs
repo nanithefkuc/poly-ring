@@ -6,21 +6,21 @@
 //! modular powers, the dispatched Karatsuba tier, and binary Hasse
 //! values expanded by hand.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
 use poly_ring::{Polynomial, PolynomialError};
 
 use crate::oracles;
 use oracles::{naive_evaluate, naive_multiply, naive_series_inverse, noise, noise_poly};
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// A zero dividend divides to zero quotient and zero remainder.
@@ -38,7 +38,7 @@ fn zero_dividend_divides_to_zero() {
 /// multiplication, and the zeroth power is one modulo the modulus.
 #[test]
 fn modular_arithmetic_matches_repeated_multiplication() {
-    fn check<F: FieldKernels>() {
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
         let base = noise_poly::<F>(7, 0xF010);
         let factor = noise_poly::<F>(5, 0xF011);
         let modulus = noise_poly::<F>(9, 0xF012);
@@ -115,7 +115,7 @@ fn clone_from_reuses_the_destination_buffer() {
 /// point does, and a zero slope collapses to the constant value.
 #[test]
 fn linear_composition_substitutes_the_point() {
-    fn check<F: FieldKernels>() {
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
         let polynomial = noise_poly::<F>(7, 0xF040);
         let constant = noise::<F>(1, 0xF041)[0];
         let linear = noise::<F>(1, 0xF042)[0];
@@ -130,7 +130,7 @@ fn linear_composition_substitutes_the_point() {
             );
         }
         let flat = polynomial
-            .compose_linear(constant, F::Elem::ZERO)
+            .compose_linear(constant, Elem::<F>::ZERO)
             .expect("flat");
         assert_eq!(flat.coefficient_count(), 1);
         assert_eq!(flat.coefficient(0), naive_evaluate(&polynomial, constant));
@@ -144,7 +144,7 @@ fn linear_composition_substitutes_the_point() {
 #[test]
 fn binary_hasse_evaluation_applies_the_parity_mask() {
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(1), b(1), b(1), b(1)]).expect("f");
-    for point in [b(0), b(1), <Gf8B as Field>::GENERATOR] {
+    for point in [b(0), b(1), Elem::<Gf8B>::GENERATOR] {
         assert_eq!(
             polynomial.evaluate_hasse(point, 1),
             b(1).add(point.mul(point))
@@ -179,8 +179,8 @@ fn series_inversion_edges_hold() {
             .expect("empty precision")
             .is_zero()
     );
-    let mut coefficients: Vec<gf8b::Elem> = noise::<Gf8B>(6, 0xF091);
-    coefficients[0] = <Gf8B as Field>::Elem::ZERO;
+    let mut coefficients: Vec<Elem<Gf8B>> = noise::<Gf8B>(6, 0xF091);
+    coefficients[0] = Elem::<Gf8B>::ZERO;
     let singular = Polynomial::<Gf8B>::from_coefficients(&coefficients).expect("singular");
     assert_eq!(
         singular.inverse_mod_x_power(6).map(|_| ()),

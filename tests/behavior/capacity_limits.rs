@@ -1,15 +1,20 @@
 //! Capacity limits behavior and error boundaries.
 
-use fgf::field::Elem;
-use fgf::{Gf8B, Gf16, Mersenne31, gf8b, mersenne31};
+#[cfg(feature = "fft")]
+use crate::fields::Goldilocks;
+use crate::fields::{Gf8B, Gf16, Mersenne31};
+use fgf::Elem;
 use poly_ring::{
     BivariatePolynomial, ConfigError, HermitePlan, MultiplicityPlan, NewtonBasis, Polynomial,
+    ProductError,
 };
+#[cfg(feature = "fft")]
+use poly_ring::{HasseError, RemainderTree};
 
 use crate::oracles;
 use oracles::noise_poly;
 
-fn distinct_points<F: poly_ring::PolynomialField>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn distinct_points<F: poly_ring::PolynomialField>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -37,8 +42,8 @@ fn newton_basis_huge_support_is_an_allocation_failure() {
     // whose reservation still fails is impossible on 64-bit for small
     // fields. Document the reachable twin: an over-capacity support names
     // the field order.
-    let overfull: Vec<gf8b::Elem> = (0..300)
-        .map(|i| gf8b::Elem::from_raw((i % 251) as u8))
+    let overfull: Vec<Elem<Gf8B>> = (0..300)
+        .map(|i| Elem::<Gf8B>::from_raw((i % 251) as u8))
         .collect();
     assert_eq!(
         NewtonBasis::<Gf8B>::new(&overfull).map(|_| ()),
@@ -56,7 +61,7 @@ fn newton_basis_huge_support_is_an_allocation_failure() {
 #[test]
 fn bivariate_huge_row_counts_are_allocation_failures() {
     let mut q = BivariatePolynomial::<Mersenne31>::from_y_coefficients(vec![
-        Polynomial::from_coefficients(&[mersenne31::Elem::from_raw(1)]).expect("row"),
+        Polynomial::from_coefficients(&[Elem::<Mersenne31>::from_raw(1)]).expect("row"),
     ]);
     assert!(
         q.set_y_coefficient((1 << 62) + 4, Polynomial::zero())
@@ -88,8 +93,8 @@ fn remainder_tree_huge_depth_is_an_allocation_failure() {
     // A single linear modulus builds fine; the scratch reservation for an
     // extreme lane count fails as an allocation failure.
     let moduli = [Polynomial::<Gf8B>::from_coefficients(&[
-        gf8b::Elem::from_raw(1),
-        gf8b::Elem::from_raw(1),
+        Elem::<Gf8B>::from_raw(1),
+        Elem::<Gf8B>::from_raw(1),
     ])
     .expect("linear")];
     let tree = RemainderTree::new(&moduli, 4).expect("tree");
@@ -113,7 +118,7 @@ fn multipoint_huge_evaluation_is_an_allocation_failure() {
 #[test]
 fn multiplicity_huge_batch_is_an_allocation_failure() {
     let plan = MultiplicityPlan::<Gf8B>::new(
-        &[gf8b::Elem::from_raw(0), gf8b::Elem::from_raw(1)],
+        &[Elem::<Gf8B>::from_raw(0), Elem::<Gf8B>::from_raw(1)],
         &[1, 2],
         8,
     )
@@ -126,20 +131,100 @@ fn multiplicity_huge_batch_is_an_allocation_failure() {
 fn jet_huge_batch_is_an_allocation_failure() {
     use poly_ring::JetPlan;
 
-    let plan = JetPlan::<Gf8B>::new(gf8b::Elem::from_raw(1), 3, 8).expect("plan");
+    let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::from_raw(1), 3, 8).expect("plan");
     assert!(plan.scratch(1 << 60).is_err());
 }
 
-/// Convolution scratch for extreme maxima cannot be reserved (transform
-/// build only — the no-default twin has no plan ladder, so the check
-/// below is `fft`-gated).
+/// Convolution scratch for an extreme operand geometry cannot be reserved.
+///
+/// An extreme batch capacity is not a reservation: it only leaves the
+/// transform route uncached, so the scratch builds and falls back. An
+/// additive transform whose work buffers cannot be represented reports its
+/// checked geometry or allocation error instead.
 #[test]
 fn convolution_huge_maxima_are_an_allocation_failure() {
     use poly_ring::ConvolutionScratch;
 
-    assert!(ConvolutionScratch::<Gf8B>::new(1 << 60, 8, 1).is_err());
+    assert_eq!(
+        ConvolutionScratch::<Gf8B>::new(1 << 60, 8, 1).map(|_| ()),
+        Err(ProductError::Config(ConfigError::AllocationFailed {
+            context: "prepared operand lanes",
+            elements: 1 << 60,
+            element_size: 1,
+        }))
+    );
     #[cfg(feature = "fft")]
-    assert!(ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62).is_err());
+    {
+        assert_eq!(
+            ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62).map(|_| ()),
+            Err(ProductError::Config(ConfigError::AllocationFailed {
+                context: "prepared transform operands",
+                elements: 1 << 63,
+                element_size: 1,
+            }))
+        );
+        assert_eq!(
+            ConvolutionScratch::<Gf16>::new(8, 8, 1 << 62).map(|_| ()),
+            Err(ProductError::Config(ConfigError::GeometryOverflow {
+                context: "AFFT operand row bytes",
+            }))
+        );
+    }
+}
+
+/// An NTT scratch that cannot be allocated is not a scratch-construction
+/// error: the transform route is simply absent, so the prepared scratch
+/// builds.
+#[cfg(feature = "fft")]
+#[test]
+fn unallocatable_ntt_scratch_leaves_no_route() {
+    use poly_ring::ConvolutionScratch;
+
+    assert_eq!(
+        ConvolutionScratch::<Goldilocks>::new(1, 1, 1 << 47).map(|_| ()),
+        Ok(())
+    );
+    assert_eq!(
+        ConvolutionScratch::<Mersenne31>::new(1, 1, 1 << 47).map(|_| ()),
+        Ok(())
+    );
+}
+
+/// A remainder tree whose NTT scratch cannot be allocated still reports its
+/// own first unreservable descriptor slot.
+#[cfg(feature = "fft")]
+#[test]
+fn remainder_tree_unallocatable_ntt_scratch_reports_the_slot() {
+    let moduli = [Polynomial::<Goldilocks>::from_coefficients(&[
+        Elem::<Goldilocks>::from_raw(1),
+        Elem::<Goldilocks>::from_raw(1),
+    ])
+    .expect("linear")];
+    let tree = RemainderTree::new(&moduli, 4).expect("tree");
+    assert_eq!(
+        tree.scratch(1 << 47).map(|_| ()),
+        Err(ProductError::Config(ConfigError::AllocationFailed {
+            context: "remainder descent slot",
+            elements: 4_503_599_627_370_496,
+            element_size: 1,
+        }))
+    );
+}
+
+/// A jet plan whose NTT scratch cannot be allocated still reports its own
+/// first unreservable recursion slot.
+#[cfg(feature = "fft")]
+#[test]
+fn jet_plan_unallocatable_ntt_scratch_reports_the_slot() {
+    use poly_ring::JetPlan;
+
+    let plan = JetPlan::<Goldilocks>::new(Elem::<Goldilocks>::from_raw(1), 3, 8).expect("plan");
+    assert_eq!(
+        plan.scratch(1 << 47).map(|_| ()),
+        Err(HasseError::AllocationFailed {
+            context: "jet recursion slot",
+        })
+    );
 }
 
 /// Equal-degree factor-stack reservation grows with the polynomial degree:

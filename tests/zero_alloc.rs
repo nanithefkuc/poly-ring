@@ -1,12 +1,14 @@
 //! Steady-state zero allocation for every `*_into` / scratch-owning path,
 //! proven under a counting global allocator (U5).
 
+mod fields;
+use fgf::FieldBuffer;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use fgf::field::{Elem, Field};
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, mersenne31};
+use fgf::{Elem, FieldElem};
+use fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
 use poly_ring::{
     BinaryRootScratch, ChienScratch, DomainScratch, EvaluationDomain, MultiplicityPlan,
     MultipointScratch, Polynomial, RemainderTree, RothRuckensteinLimits, RothRuckensteinScratch,
@@ -51,9 +53,9 @@ where
     ALLOCATIONS.load(Ordering::Relaxed)
 }
 
-fn noise<F: fgf::kernel::FieldKernels>(len: usize, seed: u64) -> Polynomial<F> {
+fn noise<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
     let mut state = seed;
-    let coefficients: Vec<F::Elem> = (0..len)
+    let coefficients: Vec<Elem<F>> = (0..len)
         .map(|_| {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
@@ -118,8 +120,8 @@ fn steady_state_paths_do_not_allocate() {
     );
 
     // Multipoint evaluation over a fixed point set.
-    let points: Vec<<Gf16 as Field>::Elem> = (1..=40)
-        .map(|exponent| <Gf16 as Field>::GENERATOR.pow(exponent as u64))
+    let points: Vec<Elem<Gf16>> = (1..=40)
+        .map(|exponent| Elem::<Gf16>::GENERATOR.pow(exponent as u128))
         .collect();
     let mut multipoint = MultipointScratch::new();
     let mut values = Vec::new();
@@ -250,7 +252,7 @@ fn truncated_eea_reports_its_cost_honestly() {
 // allocation-free across zero → dense → short coefficient transitions,
 // binary and prime fields, batch 1 and 8, scalar and packed paths.
 
-fn noise_values<F: fgf::kernel::FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn noise_values<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -263,12 +265,12 @@ fn noise_values<F: fgf::kernel::FieldKernels>(len: usize, seed: u64) -> Vec<F::E
         .collect()
 }
 
-fn multiplicity_points<F: fgf::kernel::FieldKernels>(count: usize) -> Vec<F::Elem> {
+fn multiplicity_points<F: fgf::FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
     (0..count)
         .map(|index| {
-            let mut value = F::Elem::ONE;
+            let mut value = Elem::<F>::ONE;
             for _ in 0..index {
-                value = value.add(F::Elem::ONE);
+                value = value.add(Elem::<F>::ONE);
             }
             value
         })
@@ -277,7 +279,7 @@ fn multiplicity_points<F: fgf::kernel::FieldKernels>(count: usize) -> Vec<F::Ele
 
 fn assert_zero_alloc<F>(plan: &MultiplicityPlan<F>, batch: usize, max_count: usize, seeds: [u64; 3])
 where
-    F: poly_ring::PolynomialField,
+    F: poly_ring::PolynomialField + fgf::HasGenerator,
 {
     let weight = plan.total_weight();
     let mut scratch = plan.scratch(batch).expect("scratch");
@@ -285,7 +287,7 @@ where
     let mut packed = vec![0_u8; max_count * row_bytes];
     let mut output = vec![0_u8; weight * row_bytes];
 
-    let write_input = |packed: &mut [u8], coefficients: &[F::Elem]| {
+    let write_input = |packed: &mut [u8], coefficients: &[Elem<F>]| {
         for (degree, value) in coefficients.iter().enumerate() {
             for lane in 0..batch {
                 let offset = (degree * batch + lane) * F::BYTES;
@@ -330,8 +332,8 @@ where
         // The scalar path must be equally allocation-free.
         if batch == 1 {
             let mut scalar_scratch = plan.scratch(1).expect("scalar scratch");
-            let mut scalar_output = vec![F::Elem::ZERO; weight];
-            let coefficients_vec: Vec<F::Elem> = coefficients.clone();
+            let mut scalar_output = vec![Elem::<F>::ZERO; weight];
+            let coefficients_vec: Vec<Elem<F>> = coefficients.clone();
             let allocations = count_allocations(|| {
                 plan.evaluate_into(&coefficients_vec, &mut scalar_scratch, &mut scalar_output)
                     .expect("scalar evaluation");
@@ -350,7 +352,7 @@ where
 
 #[test]
 fn weighted_evaluation_is_steady_state_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField>() {
+    fn run<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let plan = MultiplicityPlan::<F>::new(&multiplicity_points::<F>(4), &[1, 2, 4, 3], 97)
             .expect("plan");
         assert_zero_alloc::<F>(&plan, 1, 97, [0x5EED_1000, 0x5EED_1001, 0x5EED_1002]);
@@ -370,14 +372,14 @@ fn assert_first_call_zero_alloc<F>(
     max_count: usize,
     seeds: [u64; 2],
 ) where
-    F: poly_ring::PolynomialField,
+    F: poly_ring::PolynomialField + fgf::HasGenerator,
 {
     let weight = plan.total_weight();
     let row_bytes = batch * F::BYTES;
     let mut packed = vec![0_u8; max_count * row_bytes];
     let mut output = vec![0_u8; weight * row_bytes];
 
-    let write_input = |packed: &mut [u8], coefficients: &[F::Elem]| {
+    let write_input = |packed: &mut [u8], coefficients: &[Elem<F>]| {
         for (degree, value) in coefficients.iter().enumerate() {
             for lane in 0..batch {
                 let offset = (degree * batch + lane) * F::BYTES;
@@ -387,7 +389,7 @@ fn assert_first_call_zero_alloc<F>(
     };
 
     // zero → dense → short, each from its own fresh scratch.
-    let zero = vec![F::Elem::ZERO; max_count];
+    let zero = vec![Elem::<F>::ZERO; max_count];
     let dense = noise_values::<F>(max_count, seeds[0]);
     let short = noise_values::<F>(1, seeds[1]);
     for (label, coefficients) in [("zero", &zero), ("dense", &dense), ("short", &short)] {
@@ -418,7 +420,7 @@ fn assert_first_call_zero_alloc<F>(
 
         let mut scalar_scratch = plan.scratch(1).expect("scalar scratch");
         let coefficients_vec = coefficients.clone();
-        let mut scalar_output = vec![F::Elem::ZERO; weight];
+        let mut scalar_output = vec![Elem::<F>::ZERO; weight];
         let allocations = count_allocations(|| {
             plan.evaluate_into(&coefficients_vec, &mut scalar_scratch, &mut scalar_output)
                 .expect("first scalar evaluation");
@@ -440,7 +442,7 @@ fn assert_first_call_zero_alloc<F>(
 
 #[test]
 fn first_call_from_a_fresh_scratch_is_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField>() {
+    fn run<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let plan = MultiplicityPlan::<F>::new(&multiplicity_points::<F>(4), &[1, 2, 4, 3], 97)
             .expect("plan");
         assert_first_call_zero_alloc::<F>(&plan, 1, 97, [0x5EED_3000, 0x5EED_3001]);
@@ -457,7 +459,7 @@ fn first_call_from_a_fresh_scratch_is_zero_alloc() {
 /// the counted calls allocate nothing.
 #[test]
 fn lane_routes_are_steady_state_zero_alloc() {
-    fn check_multipoint<F: fgf::kernel::FieldKernels>() {
+    fn check_multipoint<F: fgf::FieldBuffer + fgf::HasGenerator>() {
         let points = multiplicity_points::<F>(40);
         let polynomial = noise::<F>(20, 0x5EED_5000);
         let mut scratch = MultipointScratch::new();
@@ -481,12 +483,12 @@ fn lane_routes_are_steady_state_zero_alloc() {
     check_multipoint::<Gf8B>();
     check_multipoint::<Goldilocks>();
 
-    fn check_weighted<F: poly_ring::PolynomialField>() {
+    fn check_weighted<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let points = multiplicity_points::<F>(4);
         let plan = MultiplicityPlan::<F>::new(&points, &[1, 1, 1, 1], 97).expect("plan");
         let mut scratch = plan.scratch(1).expect("scratch");
         let coefficients = noise_values::<F>(12, 0x5EED_5100);
-        let mut output = vec![<F as Field>::Elem::ZERO; plan.total_weight()];
+        let mut output = vec![Elem::<F>::ZERO; plan.total_weight()];
         plan.evaluate_into(&coefficients, &mut scratch, &mut output)
             .expect("warm-up evaluation");
         assert_eq!(
@@ -516,7 +518,7 @@ fn packed_row_assignment_reuses_row_buffers() {
     for lane in 0..2 {
         for coefficient in 0..3 {
             let offset = lane * row_bytes + coefficient * element;
-            <Mersenne31 as fgf::field::Field>::encode(
+            <Mersenne31 as fgf::FieldBuffer>::encode(
                 &mut packed[offset..offset + element],
                 m31_from(coefficient as u64 + 1),
             );
@@ -540,15 +542,15 @@ fn packed_row_assignment_reuses_row_buffers() {
 /// plan and scratch are built.
 #[test]
 fn short_dividend_descents_do_not_allocate() {
-    fn run<F: poly_ring::PolynomialField>() {
+    fn run<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let short = noise_values::<F>(5, 0x5EED_D000);
         let mut heavy_small = noise_values::<F>(33, 0x5EED_D001);
-        heavy_small.push(F::Elem::ONE);
+        heavy_small.push(Elem::<F>::ONE);
         let mut heavy_large = noise_values::<F>(40, 0x5EED_D002);
-        heavy_large.push(F::Elem::ONE);
-        let quadratic = [F::Elem::ZERO, F::Elem::ZERO, F::Elem::ONE];
-        let linear = [F::Elem::ZERO, F::Elem::ONE];
-        let constant = [F::Elem::ONE];
+        heavy_large.push(Elem::<F>::ONE);
+        let quadratic = [Elem::<F>::ZERO, Elem::<F>::ZERO, Elem::<F>::ONE];
+        let linear = [Elem::<F>::ZERO, Elem::<F>::ONE];
+        let constant = [Elem::<F>::ONE];
 
         let mut moduli: Vec<Polynomial<F>> = vec![
             Polynomial::from_coefficients(&heavy_small).expect("modulus"),
@@ -561,7 +563,8 @@ fn short_dividend_descents_do_not_allocate() {
         // dividend is shorter than the tree itself, level by level.
         for index in 0..64 {
             let point = noise_values::<F>(1, 0x5EED_D100 + index as u64);
-            moduli.push(Polynomial::from_coefficients(&[point[0], F::Elem::ONE]).expect("modulus"));
+            moduli
+                .push(Polynomial::from_coefficients(&[point[0], Elem::<F>::ONE]).expect("modulus"));
         }
         let capacity = 512_usize;
         let tree = RemainderTree::new(&moduli, capacity).expect("tree");
@@ -573,7 +576,7 @@ fn short_dividend_descents_do_not_allocate() {
             let mut packed = vec![0_u8; count * row_bytes];
             let mut output =
                 vec![0_u8; tree.leaf_offsets().last().copied().unwrap_or(0) * row_bytes];
-            let fill = |packed: &mut [u8], lanes: &[Vec<F::Elem>]| {
+            let fill = |packed: &mut [u8], lanes: &[Vec<Elem<F>>]| {
                 for (lane, coefficients) in lanes.iter().enumerate() {
                     for (degree, value) in coefficients.iter().enumerate() {
                         let offset = (degree * batch + lane) * F::BYTES;
@@ -584,14 +587,14 @@ fn short_dividend_descents_do_not_allocate() {
 
             // Warm-up outside the counted region, same shape as the counted
             // calls. Distinct lane contents per run.
-            let lanes: Vec<Vec<F::Elem>> = (0..batch)
+            let lanes: Vec<Vec<Elem<F>>> = (0..batch)
                 .map(|lane| noise_values::<F>(count, 0x5EED_D200 + lane as u64))
                 .collect();
             fill(&mut packed, &lanes);
             tree.remainders_into(&packed, count, batch, &mut scratch, &mut output)
                 .expect("warm-up");
 
-            let lanes: Vec<Vec<F::Elem>> = (0..batch)
+            let lanes: Vec<Vec<Elem<F>>> = (0..batch)
                 .map(|lane| noise_values::<F>(count, 0x5EED_D300 + lane as u64))
                 .collect();
             fill(&mut packed, &lanes);
@@ -610,6 +613,6 @@ fn short_dividend_descents_do_not_allocate() {
 }
 
 /// Wrap `value` in the M31 element type.
-fn m31_from(value: u64) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value as u32)
+fn m31_from(value: u64) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value as u32)
 }

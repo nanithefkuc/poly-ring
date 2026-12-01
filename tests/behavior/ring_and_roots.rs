@@ -1,8 +1,8 @@
 //! Ring and roots behavior and error boundaries.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, Field, FieldElem};
 use poly_ring::{
     BaseFieldRoots, Polynomial, RootError, base_field_roots, chien_roots, linearized_roots,
 };
@@ -10,19 +10,19 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 /// `BaseFieldRoots` accessors distinguish the zero polynomial from a finite
 /// set, and ordering is the frozen canonical key order.
 #[test]
 fn base_field_roots_accessors_distinguish_all_from_finite() {
-    let all = BaseFieldRoots::<gf8b::Elem>::All;
+    let all = BaseFieldRoots::<Elem<Gf8B>>::All;
     assert!(all.as_slice().is_none());
     assert!(all.clone().into_finite().is_none());
 
@@ -66,10 +66,10 @@ fn chien_into_reuses_scratch_and_matches_scan() {
     assert_eq!(first, third);
 }
 
-fn chien_roots_into_wrap<F: FieldKernels>(
+fn chien_roots_into_wrap<F: FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
     scratch: &mut poly_ring::ChienScratch<F>,
-    roots: &mut Vec<F::Elem>,
+    roots: &mut Vec<Elem<F>>,
 ) -> bool {
     poly_ring::chien_roots_into(roots, polynomial, scratch).expect("chien into")
 }
@@ -169,14 +169,14 @@ fn linearized_kernel_and_inconsistent_shift() {
 
     // A wider affine family: L(X) = X^4 + X over Gf16 still matches Chien.
     let wide = Polynomial::<Gf16>::from_coefficients(&[
-        <Gf16 as Field>::Elem::ZERO,
-        <Gf16 as Field>::Elem::ONE,
-        <Gf16 as Field>::Elem::ZERO,
-        <Gf16 as Field>::Elem::ZERO,
-        <Gf16 as Field>::Elem::ONE,
+        Elem::<Gf16>::ZERO,
+        Elem::<Gf16>::ONE,
+        Elem::<Gf16>::ZERO,
+        Elem::<Gf16>::ZERO,
+        Elem::<Gf16>::ONE,
     ])
     .expect("wide");
-    let wide_roots = linearized_roots(&wide, <Gf16 as Field>::Elem::ZERO).expect("wide roots");
+    let wide_roots = linearized_roots(&wide, Elem::<Gf16>::ZERO).expect("wide roots");
     let ordinary = wide.clone();
     let chien = chien_roots(&ordinary)
         .expect("chien")
@@ -235,7 +235,7 @@ fn dense_truncation_preserves_retained_coefficients() {
 /// packed-kernel scale path agrees with the scalar one.
 #[test]
 fn square_and_scale_match_the_oracles() {
-    fn check<F: FieldKernels>() {
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
         let polynomial = noise_poly::<F>(9, 0xC104);
         // square == multiply by self exactly.
         assert_eq!(
@@ -246,7 +246,11 @@ fn square_and_scale_match_the_oracles() {
         polynomial.square_into(&mut into).expect("square into");
         assert_eq!(into, polynomial.square().expect("square"));
         // Scaling by zero/one/two matches scalar evaluation everywhere.
-        for raw in [F::Elem::ZERO, F::Elem::ONE, F::Elem::ONE.add(F::Elem::ONE)] {
+        for raw in [
+            Elem::<F>::ZERO,
+            Elem::<F>::ONE,
+            Elem::<F>::ONE.add(Elem::<F>::ONE),
+        ] {
             let scaled = polynomial.scaled(raw);
             for seed in 0..3 {
                 let point = noise::<F>(1, 0xC105 + seed)[0];

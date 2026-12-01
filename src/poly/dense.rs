@@ -4,11 +4,11 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
 use fgf::ops;
+use fgf::{Elem, FieldBuffer, FieldElem};
 
 use crate::error::{ConfigError, PolynomialError};
+use crate::fields::characteristic;
 use crate::geometry::{checked_product, try_zeroed};
 
 /// A normalized dense monomial-basis polynomial.
@@ -25,12 +25,12 @@ use crate::geometry::{checked_product, try_zeroed};
 /// - No trailing zero coefficient survives any constructor or mutating
 ///   operation; the zero polynomial is the empty buffer and [`Self::degree`]
 ///   of it is `None`, so a nonzero constant stays distinguishable from zero.
-pub struct Polynomial<F: FieldKernels> {
+pub struct Polynomial<F: FieldBuffer> {
     pub(crate) coefficients: Vec<u8>,
     field: PhantomData<F>,
 }
 
-impl<F: FieldKernels> Clone for Polynomial<F> {
+impl<F: FieldBuffer> Clone for Polynomial<F> {
     fn clone(&self) -> Self {
         Self {
             coefficients: self.coefficients.clone(),
@@ -43,7 +43,7 @@ impl<F: FieldKernels> Clone for Polynomial<F> {
     }
 }
 
-impl<F: FieldKernels> Polynomial<F> {
+impl<F: FieldBuffer> Polynomial<F> {
     /// The zero polynomial.
     #[must_use]
     pub const fn zero() -> Self {
@@ -59,7 +59,7 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when the packed coefficient buffer
     /// length would overflow `usize` or fail to reserve.
-    pub fn from_coefficients(coefficients: &[F::Elem]) -> Result<Self, PolynomialError> {
+    pub fn from_coefficients(coefficients: &[Elem<F>]) -> Result<Self, PolynomialError> {
         let byte_len =
             checked_product("polynomial coefficient bytes", coefficients.len(), F::BYTES)?;
         let mut packed = try_zeroed::<u8>("polynomial coefficients", byte_len)?;
@@ -79,7 +79,7 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when construction of the packed
     /// constant fails.
-    pub fn constant(value: F::Elem) -> Result<Self, PolynomialError> {
+    pub fn constant(value: Elem<F>) -> Result<Self, PolynomialError> {
         Self::from_coefficients(&[value])
     }
 
@@ -89,7 +89,7 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when construction fails.
     pub fn one() -> Result<Self, PolynomialError> {
-        Self::constant(F::Elem::ONE)
+        Self::constant(Elem::<F>::ONE)
     }
 
     /// Construct from packed field elements, or return `None` for a partial
@@ -160,24 +160,24 @@ impl<F: FieldKernels> Polynomial<F> {
 
     /// Coefficient of `X^degree`, returning zero beyond the stored degree.
     #[must_use]
-    pub fn coefficient(&self, degree: usize) -> F::Elem {
+    pub fn coefficient(&self, degree: usize) -> Elem<F> {
         let Some((start, end)) = degree
             .checked_mul(F::BYTES)
             .and_then(|start| start.checked_add(F::BYTES).map(|end| (start, end)))
         else {
-            return F::Elem::ZERO;
+            return Elem::<F>::ZERO;
         };
         let Some(bytes) = self.coefficients.get(start..end) else {
-            return F::Elem::ZERO;
+            return Elem::<F>::ZERO;
         };
         F::decode(bytes)
     }
 
     /// Stored coefficients in low-to-high order.
-    #[must_use]
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn coefficients(
         &self,
-    ) -> impl DoubleEndedIterator<Item = F::Elem> + ExactSizeIterator + '_ {
+    ) -> impl DoubleEndedIterator<Item = Elem<F>> + ExactSizeIterator + '_ {
         (0..self.coefficients.len())
             .step_by(F::BYTES)
             .map(|start| F::decode(&self.coefficients[start..start + F::BYTES]))
@@ -185,7 +185,7 @@ impl<F: FieldKernels> Polynomial<F> {
 
     /// Leading coefficient of a nonzero polynomial.
     #[must_use]
-    pub fn leading_coefficient(&self) -> Option<F::Elem> {
+    pub fn leading_coefficient(&self) -> Option<Elem<F>> {
         self.coefficients().next_back()
     }
 
@@ -198,7 +198,7 @@ impl<F: FieldKernels> Polynomial<F> {
     pub fn set_coefficient(
         &mut self,
         degree: usize,
-        value: F::Elem,
+        value: Elem<F>,
     ) -> Result<(), PolynomialError> {
         let required = degree.checked_add(1).ok_or(ConfigError::GeometryOverflow {
             context: "polynomial coefficient count",
@@ -255,21 +255,21 @@ impl<F: FieldKernels> Polynomial<F> {
     }
 }
 
-impl<F: FieldKernels> Default for Polynomial<F> {
+impl<F: FieldBuffer> Default for Polynomial<F> {
     fn default() -> Self {
         Self::zero()
     }
 }
 
-impl<F: FieldKernels> PartialEq for Polynomial<F> {
+impl<F: FieldBuffer> PartialEq for Polynomial<F> {
     fn eq(&self, other: &Self) -> bool {
         self.coefficients == other.coefficients
     }
 }
 
-impl<F: FieldKernels> Eq for Polynomial<F> {}
+impl<F: FieldBuffer> Eq for Polynomial<F> {}
 
-impl<F: FieldKernels> fmt::Debug for Polynomial<F> {
+impl<F: FieldBuffer> fmt::Debug for Polynomial<F> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_tuple("Polynomial")
@@ -278,7 +278,7 @@ impl<F: FieldKernels> fmt::Debug for Polynomial<F> {
     }
 }
 
-fn normalize_bytes<F: Field>(coefficients: &mut Vec<u8>) {
+fn normalize_bytes<F: FieldBuffer>(coefficients: &mut Vec<u8>) {
     while !coefficients.is_empty()
         && coefficients[coefficients.len() - F::BYTES..]
             .iter()
@@ -297,12 +297,12 @@ fn normalize_bytes<F: Field>(coefficients: &mut Vec<u8>) {
 /// arithmetic below it never has to. Characteristic two has exactly one
 /// representation per value, so the pass is skipped there entirely — that is
 /// also what keeps binary results and binary cost unchanged.
-pub(crate) fn canonicalize<F: Field>(coefficients: &mut [u8]) {
-    if F::CHARACTERISTIC == 2 {
+pub(crate) fn canonicalize<F: FieldBuffer>(coefficients: &mut [u8]) {
+    if characteristic::<F>() == 2 {
         return;
     }
     for start in (0..coefficients.len()).step_by(F::BYTES) {
         let slot = &mut coefficients[start..start + F::BYTES];
-        F::encode(slot, F::decode(slot).add(F::Elem::ZERO));
+        F::encode(slot, F::decode(slot).add(Elem::<F>::ZERO));
     }
 }

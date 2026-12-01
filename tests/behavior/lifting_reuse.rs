@@ -1,8 +1,8 @@
 //! Lifting reuse behavior and error boundaries.
 
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, gf8b};
+use crate::fields::{Gf8B, Gf16};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{
     Polynomial, RootError, RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots,
     roth_ruckenstein_roots_into,
@@ -11,12 +11,14 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{noise, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// Build `Q(X,Y) = prod_k (Y + f_k(X))` in row form for planted roots.
-fn bivariate_with_roots<F: FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial<F>> {
+fn bivariate_with_roots<F: FieldBuffer + fgf::HasGenerator>(
+    roots: &[&[Elem<F>]],
+) -> Vec<Polynomial<F>> {
     let width = roots.len() + 1;
     let mut rows = vec![Polynomial::one().expect("one")];
     rows.resize_with(width, Polynomial::zero);
@@ -34,7 +36,10 @@ fn bivariate_with_roots<F: FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial
     rows
 }
 
-fn check_composition<F: FieldKernels>(rows: &[Polynomial<F>], candidate: &Polynomial<F>) -> bool {
+fn check_composition<F: FieldBuffer + fgf::HasGenerator>(
+    rows: &[Polynomial<F>],
+    candidate: &Polynomial<F>,
+) -> bool {
     let mut composition = Polynomial::<F>::zero();
     for row in rows.iter().rev() {
         composition = composition.multiply(candidate).expect("multiply");
@@ -54,7 +59,7 @@ fn three_planted_roots_come_back_sorted_and_verified() {
     let limits = RothRuckensteinLimits::new(100_000, 64);
     let found = roth_ruckenstein_roots(&rows, 5, limits).expect("roots");
     assert_eq!(found.len(), 3);
-    let to_poly = |coefficients: &[<Gf16 as Field>::Elem]| {
+    let to_poly = |coefficients: &[Elem<Gf16>]| {
         Polynomial::<Gf16>::from_coefficients(coefficients).expect("planted")
     };
     assert!(found.contains(&to_poly(&root_a)));

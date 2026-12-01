@@ -8,23 +8,23 @@
 //! Every rejection asserts the documented variant with its payload, and
 //! every failing call leaves the caller's output untouched.
 
-use fgf::field::Field;
-use fgf::{Gf8B, gf8b};
+use crate::fields::Gf8B;
+use fgf::Elem;
 use poly_ring::{HasseError, JetPlan};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 fn make_plan(point: u8, multiplicity: usize, max: usize) -> JetPlan<Gf8B> {
-    JetPlan::<Gf8B>::new(gf8b::Elem::from_raw(point), multiplicity, max).expect("plan")
+    JetPlan::<Gf8B>::new(Elem::<Gf8B>::from_raw(point), multiplicity, max).expect("plan")
 }
 
 /// Accessors round-trip the construction arguments.
 #[test]
 fn accessors_report_the_prepared_geometry() {
     let plan = make_plan(3, 5, 16);
-    assert_eq!(plan.point(), gf8b::Elem::from_raw(3));
+    assert_eq!(plan.point(), Elem::<Gf8B>::from_raw(3));
     assert_eq!(plan.multiplicity(), 5);
     assert_eq!(plan.max_coefficients(), 16);
 }
@@ -34,8 +34,8 @@ fn accessors_report_the_prepared_geometry() {
 fn scalar_output_length_is_checked_first() {
     let plan = make_plan(1, 3, 8);
     let mut scratch = plan.scratch(1).expect("scratch");
-    let coefficients = [gf8b::Elem::from_raw(1); 4];
-    let mut output = [gf8b::Elem::from_raw(9); 2];
+    let coefficients = [Elem::<Gf8B>::from_raw(1); 4];
+    let mut output = [Elem::<Gf8B>::from_raw(9); 2];
     assert_eq!(
         plan.evaluate_into(&coefficients, &mut scratch, &mut output)
             .map(|_| ()),
@@ -45,7 +45,7 @@ fn scalar_output_length_is_checked_first() {
             actual: 2
         })
     );
-    assert_eq!(output, [gf8b::Elem::from_raw(9); 2]);
+    assert_eq!(output, [Elem::<Gf8B>::from_raw(9); 2]);
 }
 
 /// Scalar staging is sized to the plan: four coefficients do not fit a
@@ -55,8 +55,8 @@ fn scalar_staging_rejects_an_oversized_input() {
     let plan = make_plan(1, 3, 8);
     let narrow = make_plan(2, 3, 2);
     let mut scratch = narrow.scratch(1).expect("scratch");
-    let coefficients = [gf8b::Elem::from_raw(1); 4];
-    let mut output = [gf8b::Elem::from_raw(0); 3];
+    let coefficients = [Elem::<Gf8B>::from_raw(1); 4];
+    let mut output = [Elem::<Gf8B>::from_raw(0); 3];
     assert_eq!(
         plan.evaluate_into(&coefficients, &mut scratch, &mut output)
             .map(|_| ()),
@@ -71,14 +71,14 @@ fn scalar_call_writes_nothing_on_a_scratch_mismatch() {
     let plan = make_plan(1, 3, 8);
     let other = make_plan(1, 4, 8);
     let mut scratch = other.scratch(1).expect("scratch");
-    let coefficients = [gf8b::Elem::from_raw(1); 2];
-    let mut output = [gf8b::Elem::from_raw(7); 3];
+    let coefficients = [Elem::<Gf8B>::from_raw(1); 2];
+    let mut output = [Elem::<Gf8B>::from_raw(7); 3];
     assert_eq!(
         plan.evaluate_into(&coefficients, &mut scratch, &mut output)
             .map(|_| ()),
         Err(HasseError::ScratchMismatch)
     );
-    assert_eq!(output, [gf8b::Elem::from_raw(7); 3]);
+    assert_eq!(output, [Elem::<Gf8B>::from_raw(7); 3]);
 }
 
 /// Batch validation order: lane capacity, scratch geometry, input length,
@@ -192,7 +192,7 @@ fn batch_scratch_multiplicity_mismatch_is_caught_first() {
 /// exist on a 64-bit host.
 #[test]
 fn unrepresentable_staging_is_an_allocation_failure() {
-    let plan = JetPlan::<Gf8B>::new(gf8b::Elem::from_raw(1), 3, 1 << 63).expect("plan");
+    let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::from_raw(1), 3, 1 << 63).expect("plan");
     assert_eq!(
         plan.scratch(1).map(|_| ()).map_err(|error| match error {
             HasseError::AllocationFailed { context } => context,
@@ -220,7 +220,7 @@ fn batch_lanes_agree_with_the_scalar_translation() {
     let lane_polys = [[1_u8, 0, 1], [1, 1, 1]];
     for (degree, slot) in packed.chunks_exact_mut(2).enumerate() {
         for (lane, poly) in lane_polys.iter().enumerate() {
-            <Gf8B as Field>::encode(&mut slot[lane..lane + 1], b(poly[degree]));
+            <Gf8B as fgf::FieldBuffer>::encode(&mut slot[lane..lane + 1], b(poly[degree]));
         }
     }
     let mut output = [0_u8; 6];
@@ -230,7 +230,7 @@ fn batch_lanes_agree_with_the_scalar_translation() {
     for (degree, slot) in output.as_chunks::<2>().0.iter().enumerate() {
         for (lane, row) in expected.iter().enumerate() {
             assert_eq!(
-                <Gf8B as Field>::decode(&slot[lane..lane + 1]),
+                <Gf8B as fgf::FieldBuffer>::decode(&slot[lane..lane + 1]),
                 b(row[degree])
             );
         }

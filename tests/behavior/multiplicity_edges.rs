@@ -5,11 +5,12 @@
 //! `multiplicity.rs`; every rejection here asserts the documented variant
 //! with its payload, and every failing call leaves the output untouched.
 
-use fgf::{Gf8B, gf8b};
+use crate::fields::Gf8B;
+use fgf::Elem;
 use poly_ring::{HasseError, MultiplicityPlan};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 fn two_point_plan() -> MultiplicityPlan<Gf8B> {

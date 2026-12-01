@@ -1,15 +1,15 @@
 //! Property tests: randomized inputs, fixed seed, across representative
 //! fields.
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16};
+use crate::fields::{Gf8B, Gf16};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::Polynomial;
 use proptest::prelude::*;
 
-fn noise<F: FieldKernels>(len: usize, seed: u64) -> Polynomial<F> {
+fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
     let mut state = seed;
-    let coefficients: Vec<F::Elem> = (0..len)
+    let coefficients: Vec<Elem<F>> = (0..len)
         .map(|_| {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
@@ -25,8 +25,11 @@ fn coefficients_strategy(max_len: usize) -> impl Strategy<Value = Vec<u8>> {
     (1..max_len).prop_flat_map(|len| proptest::collection::vec(any::<u8>(), len))
 }
 
-fn poly_from_bytes<F: FieldKernels>(bytes: &[u8], width: usize) -> Polynomial<F> {
-    let coefficients: Vec<F::Elem> = bytes
+fn poly_from_bytes<F: FieldBuffer + fgf::HasGenerator>(
+    bytes: &[u8],
+    width: usize,
+) -> Polynomial<F> {
+    let coefficients: Vec<Elem<F>> = bytes
         .chunks(width)
         .map(|chunk| {
             let mut buffer = [0_u8; 16];
@@ -107,8 +110,8 @@ proptest! {
     #[test]
     fn newton_and_lagrange_interpolation_agree_gf16(points_seed in any::<u64>()) {
         // Distinct points drawn from generator powers.
-        let points: Vec<<Gf16 as fgf::field::Field>::Elem> = (1..=9)
-            .map(|exponent| <Gf16 as fgf::field::Field>::GENERATOR.pow(exponent + (points_seed % 7)))
+        let points: Vec<Elem::<Gf16>> = (1..=9)
+            .map(|exponent| Elem::<Gf16>::GENERATOR.pow((exponent + (points_seed % 7)) as u128))
             .collect();
         let values = noise::<Gf16>(9, points_seed).coefficients().take(9).collect::<Vec<_>>();
         let newton = poly_ring::interpolate_newton::<Gf16>(&points, &values).unwrap();

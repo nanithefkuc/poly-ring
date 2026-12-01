@@ -6,23 +6,44 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
-- **Breaking:** The crate pins `fgf =2.1.0` and `butterfly-fft =2.0.0`, and
+- **Breaking:** The crate pins `fgf =4.1.0` and `butterfly-fft =2.0.0`, and
   the crate version moves to 2.0.0 because `fgf` field types are part of the
-  public API. Migration: pin `fgf =2.1.0`, `butterfly-fft =2.0.0`, and
-  `poly-ring =2.0.0` together, so one `fgf` resolves across the graph.
-  `fgf` 2.x renames its backend ladder (`V4x` joins it) and requires
-  canonical element lanes on some packed Mersenne31 kernels; no `poly-ring`
-  signature changes.
+  public API. Migration: pin `fgf =4.1.0`, `butterfly-fft =2.0.0`, and
+  `poly-ring =2.0.0` together, and spell fields as `FiniteField<…>` and
+  elements as `Elem<F>`. See poly-ring
+  [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
+- **Breaking:** `Polynomial::factor`,
+  `Polynomial::equal_degree_factorization`, `chien_roots`,
+  `chien_roots_into`, `base_field_roots`, `binary_field_roots_into`,
+  `linearized_roots`, `roth_ruckenstein_roots`,
+  `roth_ruckenstein_roots_into`, `alekhnovich_roots`, and
+  `alekhnovich_roots_into` now require `F: fgf::HasGenerator` because they
+  read the field's multiplicative generator. Every concrete field the crate
+  serves implements the trait, so no call on a concrete type needs a change;
+  a caller generic over the old bound must add `F: fgf::HasGenerator` at those
+  entry points and switch to `F: fgf::FieldBuffer`
+  (`BinaryField + FieldBuffer` where `ButterflyKernels` was used).
+  `PolynomialField` does not require it.
+- **Breaking:** `ProductError::Plan` and `DomainError::TransformPlan` carry
+  the rejected size and the field's plan cap (`{ size, cap }`).
+  `DomainError` no longer implements `From<PlanError>`, and `ProductError`
+  no longer implements `From<PlanError>`, `From<TransformError>`, or
+  `From<NttError>`. `ProductError::Transform` and `ProductError::Ntt` are
+  reserved and not produced.
+- `additive_subspace_with_basis` and `affine_coset_with_basis` return
+  `DomainError::NotSubspace` when `size` is not a power of two.
+- **Breaking:** A transform whose plan table cannot be allocated no longer
+  degrades to "no transform route". `butterfly-fft` 2.0 panics when an NTT
+  plan table cannot be allocated and aborts when an additive-FFT plan table
+  cannot be allocated.
 
 ### Fixed
 
 - Prepared products canonicalize prime-field input lanes before the packed
-  kernels. `fgf` 2.1.0's packed Mersenne31 multiply requires canonical
-  (`0..p`) input lanes — 1.2.1 folded them on entry — and the raw-byte
-  entry point `multiply_rows_into` fed caller encodings through unmodified,
-  so noncanonical Mersenne31 lanes produced misreduced coefficients on the
-  schoolbook and Karatsuba routes. The lane gather and the NTT packing both
-  read through the scalar element; binary results are bit-identical.
+  kernels: every lane is read through the scalar element on its way into
+  the lane gather and the transform packing, so a noncanonical Mersenne31
+  encoding cannot produce misreduced coefficients. Binary results are
+  bit-identical.
 - Newton interpolation built its basis over `X + α` and folded the
   discrepancy with an addition, which is exact only in characteristic two.
   Over odd-characteristic fields the denominators, the duplicate-point
@@ -34,13 +55,13 @@ All notable changes to this project are documented in this file.
   stated. The lifted `Y` substitution selects terms by binomial parity,
   which silently drops nonzero terms in every other characteristic;
   Alekhnovich lifting is restricted to binary fields through the
-  `butterfly-fft` kernel bound.
+  `BinaryField + FieldBuffer` transform bound.
 - Additive-subspace and affine-coset domains reject a field whose
   characteristic is not two with the new `DomainError::FieldNotBinary`.
   Subspace geometry combines basis elements with characteristic-two
   addition; without `fft`, the constructors accepted any field and
-  enumerated a meaningless point set. Under `fft` the `TransformPlan` bound
-  rejects the same fields at compile time.
+  enumerated a meaningless point set. Under `fft` the `TransformPlan`
+  `BinaryField + FieldBuffer` bound rejects the same fields at compile time.
 
 ## [1.0.0] - 2026-09-26
 

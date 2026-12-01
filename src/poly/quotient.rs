@@ -1,7 +1,7 @@
 //! Prepared arithmetic in polynomial quotient rings.
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 use crate::error::PolynomialError;
 
@@ -16,7 +16,7 @@ use super::Polynomial;
 /// precomputes nothing else; every operation reduces through ordinary
 /// division by the stored modulus.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModulusPlan<F: FieldKernels> {
+pub struct ModulusPlan<F: FieldBuffer> {
     modulus: Polynomial<F>,
 }
 
@@ -25,7 +25,7 @@ pub struct ModulusPlan<F: FieldKernels> {
 /// Scratch carries no semantics between calls. Repeating an operation with
 /// warmed buffers reuses their retained polynomial storage.
 #[derive(Debug)]
-pub struct ModulusScratch<F: FieldKernels> {
+pub struct ModulusScratch<F: FieldBuffer> {
     quotient: Polynomial<F>,
     product: Polynomial<F>,
     accumulator: Polynomial<F>,
@@ -40,7 +40,7 @@ pub struct ModulusScratch<F: FieldKernels> {
     cofactor_next: Polynomial<F>,
 }
 
-impl<F: FieldKernels> ModulusPlan<F> {
+impl<F: FieldBuffer> ModulusPlan<F> {
     /// Prepare arithmetic modulo `modulus`.
     ///
     /// Multiplying a modulus by a nonzero field element does not change its
@@ -191,7 +191,7 @@ impl<F: FieldKernels> ModulusPlan<F> {
         scratch: &mut ModulusScratch<F>,
         output: &mut Polynomial<F>,
     ) -> Result<(), PolynomialError> {
-        scratch.accumulator.assign_coefficients(&[F::Elem::ONE])?;
+        scratch.accumulator.assign_coefficients(&[Elem::<F>::ONE])?;
         value.div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.base)?;
         while exponent != 0 {
             if exponent & 1 != 0 {
@@ -250,7 +250,7 @@ impl<F: FieldKernels> ModulusPlan<F> {
         scratch.r_old.assign_from(&self.modulus);
         value.div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.r)?;
         scratch.s_old.set_zero();
-        scratch.s.assign_coefficients(&[F::Elem::ONE])?;
+        scratch.s.assign_coefficients(&[Elem::<F>::ONE])?;
 
         while !scratch.r.is_zero() {
             scratch.r_old.div_rem_into(
@@ -332,7 +332,7 @@ impl<F: FieldKernels> ModulusPlan<F> {
     }
 }
 
-impl<F: FieldKernels> ModulusScratch<F> {
+impl<F: FieldBuffer> ModulusScratch<F> {
     /// Construct empty reusable quotient-ring workspace.
     #[must_use]
     pub const fn new() -> Self {
@@ -353,13 +353,13 @@ impl<F: FieldKernels> ModulusScratch<F> {
     }
 }
 
-impl<F: FieldKernels> Default for ModulusScratch<F> {
+impl<F: FieldBuffer> Default for ModulusScratch<F> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-fn multiply_reduce<F: FieldKernels>(
+fn multiply_reduce<F: FieldBuffer>(
     modulus: &Polynomial<F>,
     output: &mut Polynomial<F>,
     left: &Polynomial<F>,

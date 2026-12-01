@@ -15,8 +15,9 @@
 //! paths are exercised by the agreement suites; the error arms are
 //! documented as gated invariants.
 
-use fgf::field::Field;
-use fgf::{Gf8B, Gf16, gf8b};
+use crate::fields::{Gf8B, Gf16};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{
     Polynomial, RootError, RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots,
     roth_ruckenstein_roots_into,
@@ -25,11 +26,11 @@ use poly_ring::{
 use crate::oracles;
 use oracles::noise;
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn compose<F: fgf::kernel::FieldKernels>(
+fn compose<F: fgf::FieldBuffer + fgf::HasGenerator>(
     rows: &[Polynomial<F>],
     candidate: &Polynomial<F>,
 ) -> bool {
@@ -41,7 +42,9 @@ fn compose<F: fgf::kernel::FieldKernels>(
     result.is_zero()
 }
 
-fn bivariate_with_roots<F: fgf::kernel::FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial<F>> {
+fn bivariate_with_roots<F: fgf::FieldBuffer + fgf::HasGenerator>(
+    roots: &[&[Elem<F>]],
+) -> Vec<Polynomial<F>> {
     let width = roots.len() + 1;
     let mut rows = vec![Polynomial::one().expect("one")];
     rows.resize_with(width, Polynomial::zero);
@@ -130,7 +133,7 @@ fn mixed_depth_roots_sort_stably() {
 
 #[test]
 fn constant_x_irreducible_yields_empty_extraction() {
-    let a = <Gf8B as Field>::Elem::ONE;
+    let a = Elem::<Gf8B>::ONE;
     let mut trace_one = None;
     'outer: for key in 1u128..256 {
         let candidate = Gf8B::decode(&key.to_le_bytes()[..1]);
@@ -140,14 +143,14 @@ fn constant_x_irreducible_yields_empty_extraction() {
             acc = acc.square();
             tr = tr.add(acc);
         }
-        if tr == <Gf8B as Field>::Elem::ONE {
+        if tr == Elem::<Gf8B>::ONE {
             trace_one = Some(candidate);
             break 'outer;
         }
     }
     let b_el = trace_one.expect("find trace-1 element");
     let q0 = Polynomial::<Gf8B>::from_coefficients(&[b_el]).expect("b");
-    let q1 = Polynomial::<Gf8B>::from_coefficients(&[a, <Gf8B as Field>::Elem::ONE]).expect("a+X");
+    let q1 = Polynomial::<Gf8B>::from_coefficients(&[a, Elem::<Gf8B>::ONE]).expect("a+X");
     let q2 = Polynomial::<Gf8B>::one().expect("1");
     let rows = vec![q0, q1, q2];
     let found = roth_ruckenstein_roots(&rows, 2, limits()).expect("roots");

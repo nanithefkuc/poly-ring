@@ -1,11 +1,11 @@
 //! Recursive lifting behavior and error boundaries.
 
 #[cfg(feature = "fft")]
-use fgf::field::Field;
+use crate::fields::{Gf8B, Gf16};
 #[cfg(feature = "fft")]
-use fgf::kernel::FieldKernels;
+use fgf::Elem;
 #[cfg(feature = "fft")]
-use fgf::{Gf8B, Gf16, gf8b};
+use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
 use poly_ring::{
     AlekhnovichLimits, AlekhnovichScratch, Polynomial, RootError, RothRuckensteinLimits,
@@ -19,7 +19,9 @@ use oracles::{noise, noise_poly};
 
 /// Build `Q(X,Y) = prod_k (Y + f_k(X))` in row form for planted roots.
 #[cfg(feature = "fft")]
-fn bivariate_with_roots<F: FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial<F>> {
+fn bivariate_with_roots<F: FieldBuffer + fgf::HasGenerator>(
+    roots: &[&[Elem<F>]],
+) -> Vec<Polynomial<F>> {
     let width = roots.len() + 1;
     let mut rows = vec![Polynomial::one().expect("one")];
     rows.resize_with(width, Polynomial::zero);
@@ -38,7 +40,10 @@ fn bivariate_with_roots<F: FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial
 }
 
 #[cfg(feature = "fft")]
-fn check_composition<F: FieldKernels>(rows: &[Polynomial<F>], candidate: &Polynomial<F>) -> bool {
+fn check_composition<F: FieldBuffer + fgf::HasGenerator>(
+    rows: &[Polynomial<F>],
+    candidate: &Polynomial<F>,
+) -> bool {
     let mut composition = Polynomial::<F>::zero();
     for row in rows.iter().rev() {
         composition = composition.multiply(candidate).expect("multiply");
@@ -61,7 +66,7 @@ fn deep_divide_and_conquer_recovers_planted_roots() {
     let mut scratch = AlekhnovichScratch::<Gf16>::new();
     let lifted = alekhnovich_roots(&rows, 8, limits, &mut scratch).expect("alekhnovich");
     assert_eq!(lifted.len(), 2);
-    let to_poly = |coefficients: &[<Gf16 as Field>::Elem]| {
+    let to_poly = |coefficients: &[Elem<Gf16>]| {
         Polynomial::<Gf16>::from_coefficients(coefficients).expect("planted")
     };
     assert!(lifted.contains(&to_poly(&root_a)));
@@ -224,5 +229,5 @@ fn crossover_accessor_and_default_routing() {
     }
     // Affine families expose their prefix and tail degree.
     let _ = noise_poly::<Gf8B>(3, 0xE709);
-    let _ = gf8b::Elem::from_raw(1);
+    let _ = Elem::<Gf8B>::from_raw(1);
 }

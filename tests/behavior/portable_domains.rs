@@ -1,16 +1,16 @@
 //! Portable domains behavior and error boundaries.
 
 #[cfg(feature = "fft")]
-use fgf::Gf16;
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31};
+use crate::fields::Gf16;
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{DomainScratch, EvaluationBackend, EvaluationDomain};
 
 use crate::oracles;
 use oracles::{noise, noise_poly};
 
-fn distinct_points<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -30,14 +30,14 @@ fn distinct_points<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
 #[cfg(not(feature = "fft"))]
 #[test]
 fn transform_free_subspaces_enumerate_and_evaluate() {
-    let one = <Gf8B as Field>::Elem::ONE;
-    let generator = <Gf8B as Field>::GENERATOR;
+    let one = Elem::<Gf8B>::ONE;
+    let generator = Elem::<Gf8B>::GENERATOR;
     let basis = [one, generator];
     let domain = EvaluationDomain::<Gf8B>::additive_subspace_with_basis(4, &basis).expect("domain");
     assert_eq!(domain.len(), 4);
     assert!(!domain.is_empty());
     // Index order: point i is the XOR of basis[j] over set bits j of i.
-    assert_eq!(domain.points()[0], <Gf8B as Field>::Elem::ZERO);
+    assert_eq!(domain.points()[0], Elem::<Gf8B>::ZERO);
     assert_eq!(domain.points()[1], one);
     assert_eq!(domain.points()[2], generator);
     assert_eq!(domain.points()[3], one.add(generator));
@@ -45,7 +45,7 @@ fn transform_free_subspaces_enumerate_and_evaluate() {
     let big = EvaluationDomain::<Gf8B>::additive_subspace(32).expect("big");
     assert_eq!(big.len(), 32);
     assert_eq!(big.backend(), EvaluationBackend::SubproductTree);
-    assert_eq!(big.points()[0], <Gf8B as Field>::Elem::ZERO);
+    assert_eq!(big.points()[0], Elem::<Gf8B>::ZERO);
 
     let polynomial = noise_poly::<Gf8B>(9, 0xE100);
     let mut scratch = DomainScratch::<Gf8B>::new();
@@ -68,8 +68,8 @@ fn transform_free_subspaces_enumerate_and_evaluate() {
 #[cfg(not(feature = "fft"))]
 #[test]
 fn transform_free_cosets_shift_the_span() {
-    let one = <Gf8B as Field>::Elem::ONE;
-    let generator = <Gf8B as Field>::GENERATOR;
+    let one = Elem::<Gf8B>::ONE;
+    let generator = Elem::<Gf8B>::GENERATOR;
     let basis = [one, generator];
     let shift = generator.mul(generator);
     let coset = EvaluationDomain::<Gf8B>::affine_coset_with_basis(4, &basis, shift).expect("coset");
@@ -104,7 +104,7 @@ fn transform_free_subspace_validation() {
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short).map(|_| ()),
         Err(DomainError::NotSubspace { size: 8, limit: 8 })
     );
-    let generator = <Gf8B as Field>::GENERATOR;
+    let generator = Elem::<Gf8B>::GENERATOR;
     assert_eq!(
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(4, &[generator, generator])
             .map(|_| ()),
@@ -151,8 +151,8 @@ fn structured_domains_evaluate_and_reject_length_mismatch() {
     assert!(subspace.interpolate(&short, &mut scratch).is_err());
     assert!(coset.interpolate(&short, &mut scratch).is_err());
     // Explicit-basis forms enumerate the same points as the defaults.
-    let one = <Gf16 as Field>::Elem::ONE;
-    let generator = <Gf16 as Field>::GENERATOR;
+    let one = Elem::<Gf16>::ONE;
+    let generator = Elem::<Gf16>::GENERATOR;
     let explicit = EvaluationDomain::<Gf16>::additive_subspace_with_basis(4, &[one, generator])
         .expect("basis");
     assert_eq!(explicit.len(), 4);

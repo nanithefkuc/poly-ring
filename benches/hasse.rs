@@ -9,14 +9,17 @@
 //! [1, 2, 4, 8]-repeat panel and a single heavy leaf. Inputs use every
 //! coefficient; outputs are consumed through Criterion's black_box.
 
+#[path = "../tests/fields/mod.rs"]
+mod fields;
+
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
+use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::MultiplicityPlan;
 use std::hint::black_box;
 
-fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -29,7 +32,7 @@ fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
         .collect()
 }
 
-fn points<F: FieldKernels>(count: usize) -> Vec<F::Elem> {
+fn points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
     // Deterministic distinct points from the fixed LCG, canonicalized; the
     // stream is extended until `count` distinct values are gathered, so
     // every labelled count is the count actually measured.
@@ -40,7 +43,7 @@ fn points<F: FieldKernels>(count: usize) -> Vec<F::Elem> {
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         let bytes = state.to_le_bytes();
-        let value = F::decode(&bytes[..F::BYTES]).add(F::Elem::ZERO);
+        let value = F::decode(&bytes[..F::BYTES]).add(Elem::<F>::ZERO);
         if !distinct.contains(&value) {
             distinct.push(value);
         }
@@ -48,7 +51,7 @@ fn points<F: FieldKernels>(count: usize) -> Vec<F::Elem> {
     distinct
 }
 
-fn panel<F: poly_ring::PolynomialField>(criterion: &mut Criterion, name: &str) {
+fn panel<F: poly_ring::PolynomialField + fgf::HasGenerator>(criterion: &mut Criterion, name: &str) {
     let mut group = criterion.benchmark_group(format!("hasse/{name}"));
 
     for point_count in [16_usize, 64, 256, 1024] {

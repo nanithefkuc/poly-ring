@@ -8,8 +8,8 @@
 
 use core::cmp::Ordering;
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, Field, FieldElem};
 
 use crate::error::ConfigError;
 
@@ -72,11 +72,11 @@ impl<const N: usize> MultiIndex<N> {
 
 /// One monomial term: an exponent vector and its field coefficient.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Term<F: FieldKernels, const N: usize> {
+pub struct Term<F: FieldBuffer, const N: usize> {
     /// Exponent of each variable, variable 0 first.
     pub exponents: MultiIndex<N>,
     /// Field coefficient. Zero terms never survive a constructor.
-    pub coefficient: F::Elem,
+    pub coefficient: Elem<F>,
 }
 
 /// A monomial ranking.
@@ -151,9 +151,9 @@ fn weighted_degree<const N: usize>(
 /// The only portable integer embedding: a raw byte pattern is an integer in
 /// a prime field but *not* in a binary extension field, where `3` is
 /// `X + 1`, not the value three.
-pub(crate) fn embed_integer<F: Field>(mut n: u64) -> F::Elem {
-    let mut term = F::Elem::ONE;
-    let mut total = F::Elem::ZERO;
+pub(crate) fn embed_integer<F: Field>(mut n: u64) -> Elem<F> {
+    let mut term = Elem::<F>::ONE;
+    let mut total = Elem::<F>::ZERO;
     while n != 0 {
         if n & 1 != 0 {
             total = total.add(term);

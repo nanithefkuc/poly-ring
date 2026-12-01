@@ -7,15 +7,15 @@
 //! GF(2^m).  The branch exists as a defensive invariant — no input produces
 //! it, and we document it here as unreachable.
 
-use fgf::field::Elem;
-use fgf::{Gf8B, gf8b};
+use crate::fields::Gf8B;
+use fgf::Elem;
 use poly_ring::{ChienScratch, Polynomial, base_field_roots};
 
 use crate::oracles;
 use oracles::{naive_evaluate, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// A full-degree polynomial with few roots exercises the degree-bound

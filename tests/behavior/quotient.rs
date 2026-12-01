@@ -1,10 +1,11 @@
 //! Prepared polynomial quotient-ring behavior.
 
-use fgf::{Mersenne31, mersenne31};
+use crate::fields::Mersenne31;
+use fgf::Elem;
 use poly_ring::{ModulusPlan, ModulusScratch, Polynomial, PolynomialError};
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 fn polynomial(coefficients: &[u32]) -> Polynomial<Mersenne31> {

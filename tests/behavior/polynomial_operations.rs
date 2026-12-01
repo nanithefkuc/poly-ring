@@ -4,9 +4,9 @@
 
 //! Polynomial operations behavior and error boundaries.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::{
     BivariatePolynomial, ConfigError, Polynomial, PolynomialError, ProductError, RootError,
 };
@@ -16,15 +16,15 @@ use crate::oracles;
 use oracles::naive_multiply;
 use oracles::{naive_evaluate, noise, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn rows<F: FieldKernels>(rows: &[&[F::Elem]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -35,11 +35,11 @@ fn rows<F: FieldKernels>(rows: &[&[F::Elem]]) -> BivariatePolynomial<F> {
 /// Bivariate add/sub/scale agree with evaluation, and zero scales to zero.
 #[test]
 fn bivariate_sums_differences_and_scales_evaluate() {
-    fn check<F: FieldKernels>() {
-        let left = rows::<F>(&[&[F::Elem::ONE, F::Elem::ONE], &[F::Elem::ONE]]);
-        let right = rows::<F>(&[&[F::Elem::ONE], &[F::Elem::ONE, F::Elem::ONE]]);
-        let x = F::GENERATOR;
-        let y = F::GENERATOR.pow(3);
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+        let left = rows::<F>(&[&[Elem::<F>::ONE, Elem::<F>::ONE], &[Elem::<F>::ONE]]);
+        let right = rows::<F>(&[&[Elem::<F>::ONE], &[Elem::<F>::ONE, Elem::<F>::ONE]]);
+        let x = Elem::<F>::GENERATOR;
+        let y = Elem::<F>::GENERATOR.pow(3);
         assert_eq!(
             left.add(&right).expect("add").evaluate(x, y),
             left.evaluate(x, y).add(right.evaluate(x, y))
@@ -48,12 +48,12 @@ fn bivariate_sums_differences_and_scales_evaluate() {
             left.sub(&right).expect("sub").evaluate(x, y),
             left.evaluate(x, y).add(right.evaluate(x, y).neg())
         );
-        let scale = F::GENERATOR.pow(5);
+        let scale = Elem::<F>::GENERATOR.pow(5);
         assert_eq!(
             left.scaled(scale).expect("scaled").evaluate(x, y),
             left.evaluate(x, y).mul(scale)
         );
-        assert!(left.scaled(F::Elem::ZERO).expect("zero").is_zero());
+        assert!(left.scaled(Elem::<F>::ZERO).expect("zero").is_zero());
     }
     check::<Gf8B>();
     check::<Mersenne31>();
@@ -63,11 +63,11 @@ fn bivariate_sums_differences_and_scales_evaluate() {
 /// the Hasse derivative carries the characteristic-exact binomial factor.
 #[test]
 fn bivariate_products_and_derivatives_evaluate() {
-    fn check<F: FieldKernels>() {
-        let left = rows::<F>(&[&[F::Elem::ONE, F::Elem::ONE], &[F::Elem::ONE]]);
-        let right = rows::<F>(&[&[F::Elem::ONE], &[], &[F::Elem::ONE]]);
-        let x = F::GENERATOR;
-        let y = F::GENERATOR.pow(3);
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+        let left = rows::<F>(&[&[Elem::<F>::ONE, Elem::<F>::ONE], &[Elem::<F>::ONE]]);
+        let right = rows::<F>(&[&[Elem::<F>::ONE], &[], &[Elem::<F>::ONE]]);
+        let x = Elem::<F>::GENERATOR;
+        let y = Elem::<F>::GENERATOR.pow(3);
         let product = left.multiply(&right).expect("product");
         assert_eq!(
             product.evaluate(x, y),
@@ -75,7 +75,7 @@ fn bivariate_products_and_derivatives_evaluate() {
         );
         // Hasse derivative against the defining binomial sum.
         let derived = left.hasse_derivative(1, 1).expect("derivative");
-        let mut expected = F::Elem::ZERO;
+        let mut expected = Elem::<F>::ZERO;
         for (y_degree, row) in left.y_coefficients().iter().enumerate() {
             if y_degree < 1 {
                 continue;
@@ -88,8 +88,8 @@ fn bivariate_products_and_derivatives_evaluate() {
                     coefficient
                         .mul(poly_ring::binomial::<F>(x_degree, 1))
                         .mul(poly_ring::binomial::<F>(y_degree, 1))
-                        .mul(x.pow((x_degree - 1) as u64))
-                        .mul(y.pow((y_degree - 1) as u64)),
+                        .mul(x.pow((x_degree - 1) as u128))
+                        .mul(y.pow((y_degree - 1) as u128)),
                 );
             }
         }
@@ -135,7 +135,7 @@ fn bivariate_packed_assignment_validates_and_normalizes() {
     // against a 3-byte claim via Gf16 rows of mismatched parity instead.
     let bad16 = [vec![0_u8; 3]];
     let bad16_refs: Vec<&[u8]> = bad16.iter().map(Vec::as_slice).collect();
-    let mut q16 = rows::<Gf16>(&[&[<Gf16 as Field>::Elem::ONE]]);
+    let mut q16 = rows::<Gf16>(&[&[Elem::<Gf16>::ONE]]);
     let before16 = q16.clone();
     assert_eq!(
         q16.assign_y_coefficients_packed(bad16_refs.iter().copied())
@@ -173,9 +173,9 @@ fn bivariate_packed_assignment_validates_and_normalizes() {
 fn sparse_products_derivatives_and_evaluations_match() {
     use poly_ring::{MonomialOrder, MultiIndex, SparsePolynomial, Term};
 
-    fn term<F: FieldKernels, const N: usize>(
+    fn term<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
         exponents: [usize; N],
-        coefficient: F::Elem,
+        coefficient: Elem<F>,
     ) -> Term<F, N> {
         Term {
             exponents: MultiIndex::new(exponents),
@@ -292,7 +292,7 @@ fn sparse_dense_conversions_round_trip() {
 fn series_inversion_division_and_reversal_hold() {
     use oracles::{naive_series_inverse, noise_unit};
 
-    fn check<F: FieldKernels>() {
+    fn check<F: FieldBuffer + fgf::HasGenerator>() {
         let unit = noise_unit::<F>(9, 0xC303);
         let newton = unit.inverse_mod_x_power(9).expect("newton");
         let naive = naive_series_inverse(&unit, 9);
@@ -322,7 +322,7 @@ fn series_inversion_division_and_reversal_hold() {
         assert!(Polynomial::<F>::zero().reverse().is_zero());
         // A zero constant term is not invertible by either path.
         let mut coefficients = noise::<F>(5, 0xC306);
-        coefficients[0] = F::Elem::ZERO;
+        coefficients[0] = Elem::<F>::ZERO;
         let singular = Polynomial::<F>::from_coefficients(&coefficients).expect("singular");
         assert_eq!(
             singular.inverse_mod_x_power(5).map(|_| ()),
@@ -357,7 +357,7 @@ fn truncated_eea_satisfies_the_identity() {
 fn roth_ruckenstein_limits_and_scratch_reuse() {
     use poly_ring::{RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots_into};
 
-    fn planted<F: FieldKernels>(seed: u64) -> Vec<Polynomial<F>> {
+    fn planted<F: FieldBuffer + fgf::HasGenerator>(seed: u64) -> Vec<Polynomial<F>> {
         let root = Polynomial::<F>::from_coefficients(&noise::<F>(2, seed)).expect("root");
         let doubled = root.add(&root).expect("doubled root coefficients");
         vec![
@@ -512,14 +512,17 @@ fn odd_characteristic_derivatives_match_binomial_sums() {
     let batch_plan = DerivativePlan::<Mersenne31>::new(31, 33).expect("plan");
     let mut packed = vec![0_u8; 33 * 4];
     for (degree, slot) in packed.chunks_exact_mut(4).enumerate() {
-        <Mersenne31 as Field>::encode(slot, m31(degree as u32 + 1));
+        <Mersenne31 as fgf::FieldBuffer>::encode(slot, m31(degree as u32 + 1));
     }
     let mut batch_out = vec![0_u8; 2 * 4];
     batch_plan
         .apply_batch_into(&packed, 33, 1, &mut batch_out)
         .expect("batch");
     // Output row 0 is C(31,31)·a_31 = a_31; row 1 is C(32,31)·a_32 = 32·a_32 mod p.
-    assert_eq!(<Mersenne31 as Field>::decode(&batch_out[..4]), m31(32));
+    assert_eq!(
+        <Mersenne31 as fgf::FieldBuffer>::decode(&batch_out[..4]),
+        m31(32)
+    );
 }
 
 /// Binomial helpers follow the field characteristic, not a parity shortcut.
@@ -538,7 +541,7 @@ fn binomial_helpers_follow_the_characteristic() {
             expected = expected.add(
                 coefficient
                     .mul(poly_ring::binomial::<Mersenne31>(degree, 2))
-                    .mul(point.pow((degree - 2) as u64)),
+                    .mul(point.pow((degree - 2) as u128)),
             );
         }
     }
@@ -613,8 +616,8 @@ fn row_slice_affine_substitution_matches_bivariate() {
     use poly_ring::internals::substitute_y_affine_rows_truncated_into;
 
     let q = rows::<Gf16>(&[
-        &[<Gf16 as Field>::Elem::ONE],
-        &[<Gf16 as Field>::Elem::ONE, <Gf16 as Field>::Elem::ONE],
+        &[Elem::<Gf16>::ONE],
+        &[Elem::<Gf16>::ONE, Elem::<Gf16>::ONE],
     ]);
     let prefix = noise_poly::<Gf16>(3, 0xC315);
     let expected = q
@@ -668,7 +671,7 @@ fn row_slice_affine_substitution_matches_bivariate() {
 fn prepared_convolution_matches_naive_and_validates() {
     use poly_ring::{ConvolutionScratch, multiply_rows_into};
 
-    fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
+    fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
         let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
         for (slot, value) in packed.chunks_exact_mut(F::BYTES).zip(coefficients) {
             F::encode(slot, *value);
@@ -676,7 +679,7 @@ fn prepared_convolution_matches_naive_and_validates() {
         packed
     }
 
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let left = noise::<F>(17, 0xC316);
         let right = noise::<F>(11, 0xC317);
         let full = left.len() + right.len() - 1;
@@ -694,7 +697,7 @@ fn prepared_convolution_matches_naive_and_validates() {
         )
         .expect("product");
         // Independent scalar convolution oracle.
-        let mut expected = vec![F::Elem::ZERO; full];
+        let mut expected = vec![Elem::<F>::ZERO; full];
         for (i, a) in left.iter().enumerate() {
             for (j, b) in right.iter().enumerate() {
                 expected[i + j] = expected[i + j].add(a.mul(*b));
@@ -801,7 +804,10 @@ fn alekhnovich_accessors_rejections_and_agreement() {
 }
 
 #[cfg(feature = "fft")]
-fn planted_rows<F: FieldKernels>(a: &[F::Elem], b: &[F::Elem]) -> Vec<Polynomial<F>> {
+fn planted_rows<F: FieldBuffer + fgf::HasGenerator>(
+    a: &[Elem<F>],
+    b: &[Elem<F>],
+) -> Vec<Polynomial<F>> {
     let mut rows = vec![
         Polynomial::one().expect("one"),
         Polynomial::zero(),

@@ -4,40 +4,40 @@
 //! `f(a + T) = Σ_j D^[j]f(a) T^j` is the definition every test here checks,
 //! at and above the characteristic, over binary and prime fields.
 
-use fgf::field::Elem as _;
-use fgf::field::Field;
-use fgf::{Gf8B, Goldilocks, Mersenne31, gf8b, goldilocks, mersenne31};
+use crate::fields::{Gf8B, Goldilocks, Mersenne31};
+use fgf::Elem;
+use fgf::FieldElem as _;
 use poly_ring::{DerivativePlan, JetPlan, MultiplicityPlan};
 
-fn m31(n: u64) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(n as u32)
+fn m31(n: u64) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(n as u32)
 }
 
-fn goldi(n: u64) -> goldilocks::Elem {
-    goldilocks::Elem::from_raw(n)
+fn goldi(n: u64) -> Elem<Goldilocks> {
+    Elem::<Goldilocks>::from_raw(n)
 }
 
 #[test]
 fn binary_fixture_matches_the_taylor_definition() {
     // f = 1 + X^2 over GF(2^8): f(T) = 1 + T^2 and
     // f(1 + T) = 1 + (1 + T)^2 = T^2 in characteristic two.
-    let f = [gf8b::Elem::ONE, gf8b::Elem::ZERO, gf8b::Elem::ONE];
-    let points = [gf8b::Elem::ZERO, gf8b::Elem::ONE];
+    let f = [Elem::<Gf8B>::ONE, Elem::<Gf8B>::ZERO, Elem::<Gf8B>::ONE];
+    let points = [Elem::<Gf8B>::ZERO, Elem::<Gf8B>::ONE];
     let plan = MultiplicityPlan::<Gf8B>::new(&points, &[3, 4], 8).expect("plan");
     let mut scratch = plan.scratch(1).expect("scratch");
-    let mut output = [gf8b::Elem::ZERO; 7];
+    let mut output = [Elem::<Gf8B>::ZERO; 7];
     plan.evaluate_into(&f, &mut scratch, &mut output)
         .expect("evaluate");
     assert_eq!(
         output,
         [
-            gf8b::Elem::ONE,  // D^[0]f(0)
-            gf8b::Elem::ZERO, // D^[1]f(0)
-            gf8b::Elem::ONE,  // D^[2]f(0)
-            gf8b::Elem::ZERO, // D^[0]f(1)
-            gf8b::Elem::ZERO, // D^[1]f(1)
-            gf8b::Elem::ONE,  // D^[2]f(1)
-            gf8b::Elem::ZERO, // D^[3]f(1)
+            Elem::<Gf8B>::ONE,  // D^[0]f(0)
+            Elem::<Gf8B>::ZERO, // D^[1]f(0)
+            Elem::<Gf8B>::ONE,  // D^[2]f(0)
+            Elem::<Gf8B>::ZERO, // D^[0]f(1)
+            Elem::<Gf8B>::ZERO, // D^[1]f(1)
+            Elem::<Gf8B>::ONE,  // D^[2]f(1)
+            Elem::<Gf8B>::ZERO, // D^[3]f(1)
         ]
     );
 }
@@ -99,7 +99,7 @@ fn order_two_derivative_is_three_twelve_not_six_twentyfour() {
         for lane in 0..3 {
             let value = m31((degree as u64 + lane as u64 + 1) % 7 + 1);
             let offset = (degree * 3 + lane) * 4;
-            <Mersenne31 as Field>::encode(&mut packed[offset..offset + 4], value);
+            <Mersenne31 as fgf::FieldBuffer>::encode(&mut packed[offset..offset + 4], value);
         }
     }
     let mut batch_output = [0_u8; 2 * 3 * 4];
@@ -109,14 +109,14 @@ fn order_two_derivative_is_three_twelve_not_six_twentyfour() {
         let mut scalar = [m31(0); 4];
         for (degree, slot) in scalar.iter_mut().enumerate() {
             let offset = (degree * 3 + lane) * 4;
-            *slot = <Mersenne31 as Field>::decode(&packed[offset..offset + 4]);
+            *slot = <Mersenne31 as fgf::FieldBuffer>::decode(&packed[offset..offset + 4]);
         }
         let mut scalar_output = [m31(0); 2];
         plan.apply_into(&scalar, &mut scalar_output).expect("apply");
         for (degree, expected) in scalar_output.iter().enumerate() {
             let offset = (degree * 3 + lane) * 4;
             assert_eq!(
-                <Mersenne31 as Field>::decode(&batch_output[offset..offset + 4]),
+                <Mersenne31 as fgf::FieldBuffer>::decode(&batch_output[offset..offset + 4]),
                 *expected
             );
         }
@@ -128,26 +128,26 @@ fn small_characteristic_orders_survive_the_binomial() {
     // Over GF(2^8), (1 + T)^4 = 1 + T^4: every middle binomial of the
     // fourth row is even. An implementation that substitutes ordinary
     // derivatives would divide by 2! or 4! and diverge here.
-    let plan = JetPlan::<Gf8B>::new(gf8b::Elem::ONE, 5, 5).expect("jet");
+    let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::ONE, 5, 5).expect("jet");
     let mut scratch = plan.scratch(1).expect("scratch");
     let f = [
-        gf8b::Elem::ZERO,
-        gf8b::Elem::ZERO,
-        gf8b::Elem::ZERO,
-        gf8b::Elem::ZERO,
-        gf8b::Elem::ONE,
+        Elem::<Gf8B>::ZERO,
+        Elem::<Gf8B>::ZERO,
+        Elem::<Gf8B>::ZERO,
+        Elem::<Gf8B>::ZERO,
+        Elem::<Gf8B>::ONE,
     ];
-    let mut output = [gf8b::Elem::ZERO; 5];
+    let mut output = [Elem::<Gf8B>::ZERO; 5];
     plan.evaluate_into(&f, &mut scratch, &mut output)
         .expect("jet");
     assert_eq!(
         output,
         [
-            gf8b::Elem::ONE,
-            gf8b::Elem::ZERO,
-            gf8b::Elem::ZERO,
-            gf8b::Elem::ZERO,
-            gf8b::Elem::ONE,
+            Elem::<Gf8B>::ONE,
+            Elem::<Gf8B>::ZERO,
+            Elem::<Gf8B>::ZERO,
+            Elem::<Gf8B>::ZERO,
+            Elem::<Gf8B>::ONE,
         ]
     );
 }
@@ -157,7 +157,7 @@ fn truncated_translation_matches_the_oracle_across_the_recursion() {
     // Sizes crossing the Horner base in every direction: multiplicities
     // below, at, and above the coefficient count, so every divide-and-
     // conquer combine runs with truncated live orders.
-    fn noise<F: fgf::kernel::FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+    fn noise<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
         let mut state = seed;
         (0..len)
             .map(|_| {
@@ -165,28 +165,28 @@ fn truncated_translation_matches_the_oracle_across_the_recursion() {
                     .wrapping_mul(6_364_136_223_846_793_005)
                     .wrapping_add(1_442_695_040_888_963_407);
                 let bytes = state.to_le_bytes();
-                F::decode(&bytes[..F::BYTES]).add(F::Elem::ZERO)
+                F::decode(&bytes[..F::BYTES]).add(Elem::<F>::ZERO)
             })
             .collect()
     }
 
-    fn check<F: poly_ring::PolynomialField>(point: F::Elem) {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>(point: Elem<F>) {
         for count in [17_usize, 33, 64, 100] {
             let coefficients = noise::<F>(count, 0x5EED_1000 + count as u64);
             for multiplicity in [1_usize, 3, 16, 17, 40, count, count + 7] {
                 let plan = JetPlan::<F>::new(point, multiplicity, count + 7).expect("plan");
                 let mut scratch = plan.scratch(1).expect("scratch");
-                let mut output = vec![F::Elem::ZERO; multiplicity];
+                let mut output = vec![Elem::<F>::ZERO; multiplicity];
                 plan.evaluate_into(&coefficients, &mut scratch, &mut output)
                     .expect("jet");
-                let mut oracle = vec![F::Elem::ZERO; multiplicity];
+                let mut oracle = vec![Elem::<F>::ZERO; multiplicity];
                 horner_scalar(&coefficients, point, multiplicity, &mut oracle);
                 assert_eq!(output, oracle, "count={count} s={multiplicity}");
             }
         }
     }
 
-    fn horner_scalar<E: fgf::field::Elem>(
+    fn horner_scalar<E: fgf::FieldElem>(
         coefficients: &[E],
         point: E,
         multiplicity: usize,
@@ -201,20 +201,20 @@ fn truncated_translation_matches_the_oracle_across_the_recursion() {
         }
     }
 
-    check::<Gf8B>(gf8b::Elem::ONE);
+    check::<Gf8B>(Elem::<Gf8B>::ONE);
     check::<Mersenne31>(m31(2));
     check::<Goldilocks>(goldi(7));
     // The zero point runs the copy path with the same size spread.
-    check::<Gf8B>(gf8b::Elem::ZERO);
+    check::<Gf8B>(Elem::<Gf8B>::ZERO);
 }
 
 #[test]
 fn degenerate_jet_inputs_hold_their_contracts() {
     // The empty polynomial is the empty jet, at every point.
-    for point in [gf8b::Elem::ZERO, gf8b::Elem::ONE] {
+    for point in [Elem::<Gf8B>::ZERO, Elem::<Gf8B>::ONE] {
         let plan = JetPlan::<Gf8B>::new(point, 4, 8).expect("plan");
         let mut scratch = plan.scratch(1).expect("scratch");
-        let mut output = [gf8b::Elem::ONE; 4];
+        let mut output = [Elem::<Gf8B>::ONE; 4];
         plan.evaluate_into(&[], &mut scratch, &mut output)
             .expect("jet");
         assert!(output.iter().all(|value| value.is_zero()));

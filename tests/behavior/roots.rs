@@ -1,9 +1,9 @@
 //! Root-finding: Chien, equal-degree, linearized, and power-series lifting,
 //! each cross-checked against an independent oracle.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16};
+use crate::fields::{Gf8B, Gf16};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::internals::element_key;
 use poly_ring::{
     BaseFieldRoots, Polynomial, RootError, chien_roots, linearized_roots, roth_ruckenstein_roots,
@@ -15,13 +15,13 @@ use oracles::{naive_evaluate, noise, noise_poly};
 /// A random polynomial with a planted set of distinct roots.
 /// A polynomial with exactly `root_count` planted distinct roots (constant
 /// filler, so the root count is exact).
-fn with_roots<F: FieldKernels>(seed: u64, root_count: usize) -> Polynomial<F> {
+fn with_roots<F: FieldBuffer + fgf::HasGenerator>(seed: u64, root_count: usize) -> Polynomial<F> {
     let mut polynomial = Polynomial::one().expect("one");
     let mut roots = Vec::new();
     for index in 0..root_count {
         let mut root = noise::<F>(1, seed + 100 * index as u64 + 1)[0];
         while roots.contains(&root) || root.is_zero() {
-            root = root.mul(F::GENERATOR).add(F::Elem::ONE);
+            root = root.mul(Elem::<F>::GENERATOR).add(Elem::<F>::ONE);
         }
         roots.push(root);
         polynomial = polynomial.multiply_x_plus(root).expect("linear factor");
@@ -31,7 +31,7 @@ fn with_roots<F: FieldKernels>(seed: u64, root_count: usize) -> Polynomial<F> {
         .expect("constant filler")
 }
 
-fn assert_backend_agreement<F: FieldKernels>() {
+fn assert_backend_agreement<F: FieldBuffer + fgf::HasGenerator>() {
     for (seed, count) in [(0x11, 1), (0x22, 2), (0x33, 3), (0x44, 5), (0x55, 8)] {
         let polynomial = with_roots::<F>(seed, count);
         let chien = chien_roots(&polynomial).expect("chien");
@@ -81,8 +81,8 @@ fn assert_backend_agreement<F: FieldKernels>() {
         BaseFieldRoots::Finite(Vec::new())
     );
     // X itself has the single root 0, exercising the constant-term path.
-    let x = Polynomial::<F>::from_coefficients(&[F::Elem::ZERO, F::Elem::ONE]).expect("X");
-    let expected = BaseFieldRoots::Finite(vec![F::Elem::ZERO]);
+    let x = Polynomial::<F>::from_coefficients(&[Elem::<F>::ZERO, Elem::<F>::ONE]).expect("X");
+    let expected = BaseFieldRoots::Finite(vec![Elem::<F>::ZERO]);
     assert_eq!(chien_roots(&x).expect("chien"), expected);
     assert_eq!(
         poly_ring::base_field_roots(&x).expect("equal degree"),
@@ -110,7 +110,7 @@ fn chien_matches_naive_full_scan() {
     }
 }
 
-fn assert_linearized_agreement<F: FieldKernels>() {
+fn assert_linearized_agreement<F: FieldBuffer + fgf::HasGenerator>() {
     // L(X) = a·X + b·X² over the field: roots form a GF(2)-affine space and
     // must match both the Chien scan and independent Horner checks.
     let a = noise::<F>(1, 0xB001)[0];
@@ -118,7 +118,7 @@ fn assert_linearized_agreement<F: FieldKernels>() {
     if a.is_zero() && b.is_zero() {
         return;
     }
-    let mut coefficients = vec![F::Elem::ZERO; 3];
+    let mut coefficients = vec![Elem::<F>::ZERO; 3];
     coefficients[1] = a;
     coefficients[2] = b;
     let linearized = Polynomial::<F>::from_coefficients(&coefficients).expect("linearized");
@@ -147,14 +147,14 @@ fn assert_linearized_agreement<F: FieldKernels>() {
     // A coefficient at a non-power-of-two degree is rejected with the
     // offending degree.
     let bad = Polynomial::<F>::from_coefficients(&[
-        F::Elem::ZERO,
+        Elem::<F>::ZERO,
         noise::<F>(1, 0xB200)[0],
-        F::Elem::ZERO,
-        F::Elem::ONE,
+        Elem::<F>::ZERO,
+        Elem::<F>::ONE,
     ])
     .expect("degree 3");
     assert_eq!(
-        linearized_roots(&bad, F::Elem::ZERO),
+        linearized_roots(&bad, Elem::<F>::ZERO),
         Err(RootError::NotLinearized { degree: 3 })
     );
 }
@@ -168,17 +168,18 @@ fn linearized_solver_agrees_with_chien() {
 
 #[test]
 fn linearized_zero_polynomial_covers_the_field() {
-    let all = linearized_roots(&Polynomial::<Gf8B>::zero(), <Gf8B as Field>::Elem::ZERO)
-        .expect("all roots");
+    let all = linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::ZERO).expect("all roots");
     assert_eq!(all.len(), 256);
-    let none = linearized_roots(&Polynomial::<Gf8B>::zero(), <Gf8B as Field>::Elem::ONE)
-        .expect("no roots");
+    let none = linearized_roots(&Polynomial::<Gf8B>::zero(), Elem::<Gf8B>::ONE).expect("no roots");
     assert!(none.is_empty());
 }
 
 /// Build `Q(X, Y) = Q_0(X) + Q_1(X)·Y + Q_2(X)·Y²` with planted polynomial
 /// roots: for each planted root `f`, multiply `(Y + f(X))` into the product.
-fn bivariate_with_roots<F: FieldKernels>(seed: u64, roots: &[&[F::Elem]]) -> Vec<Polynomial<F>> {
+fn bivariate_with_roots<F: FieldBuffer + fgf::HasGenerator>(
+    seed: u64,
+    roots: &[&[Elem<F>]],
+) -> Vec<Polynomial<F>> {
     let mut rows = vec![
         Polynomial::one().expect("one"),
         Polynomial::zero(),
@@ -203,12 +204,12 @@ fn bivariate_with_roots<F: FieldKernels>(seed: u64, roots: &[&[F::Elem]]) -> Vec
 
 #[test]
 fn roth_ruckenstein_finds_planted_roots() {
-    let root_a: Vec<<Gf8B as Field>::Elem> = oracles::noise::<Gf8B>(3, 0xC001);
-    let root_b: Vec<<Gf8B as Field>::Elem> = oracles::noise::<Gf8B>(2, 0xC002);
+    let root_a: Vec<Elem<Gf8B>> = oracles::noise::<Gf8B>(3, 0xC001);
+    let root_b: Vec<Elem<Gf8B>> = oracles::noise::<Gf8B>(2, 0xC002);
     let rows = bivariate_with_roots::<Gf8B>(0xC000, &[&root_a, &root_b]);
     let found = roth_ruckenstein_roots(&rows, 4, poly_ring::RothRuckensteinLimits::new(10_000, 64))
         .expect("roots");
-    let to_poly = |coefficients: &[<Gf8B as Field>::Elem]| {
+    let to_poly = |coefficients: &[Elem<Gf8B>]| {
         Polynomial::<Gf8B>::from_coefficients(coefficients).expect("planted")
     };
     assert!(found.contains(&to_poly(&root_a)));
@@ -234,8 +235,8 @@ fn roth_ruckenstein_finds_planted_roots() {
 fn alekhnovich_and_roth_ruckenstein_return_the_same_roots() {
     use poly_ring::{AlekhnovichLimits, AlekhnovichScratch, alekhnovich_roots};
 
-    let root_a: Vec<<Gf16 as Field>::Elem> = oracles::noise::<Gf16>(3, 0xD001);
-    let root_b: Vec<<Gf16 as Field>::Elem> = oracles::noise::<Gf16>(2, 0xD002);
+    let root_a: Vec<Elem<Gf16>> = oracles::noise::<Gf16>(3, 0xD001);
+    let root_b: Vec<Elem<Gf16>> = oracles::noise::<Gf16>(2, 0xD002);
     let rows = bivariate_with_roots::<Gf16>(0xD000, &[&root_a, &root_b]);
     let limits = AlekhnovichLimits::new(1_000_000, 1_000_000, 1 << 22, 1 << 26, 256);
     let mut scratch = AlekhnovichScratch::new();

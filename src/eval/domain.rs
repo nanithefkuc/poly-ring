@@ -8,22 +8,23 @@
 //! identical points and every operation falls back to the arbitrary-point
 //! paths over them. Subspace and coset geometry is additive — point `i`
 //! combines basis elements with the characteristic-two addition — so those
-//! constructors exist only over `fgf`'s binary extension fields: the
-//! `fft` build enforces this through `TransformPlan`'s sealed
-//! `ButterflyKernels` bound, and every build rejects a non-binary field at
-//! construction with [`DomainError::FieldNotBinary`](crate::DomainError).
+//! constructors exist only over `fgf`'s binary extension fields: the `fft`
+//! build enforces this through `TransformPlan`'s `BinaryField + FieldBuffer`
+//! bound, and every build rejects a non-binary field at construction with
+//! [`DomainError::FieldNotBinary`](crate::DomainError).
 
 use alloc::vec::Vec;
 
-use fgf::kernel::FieldKernels;
+use fgf::{Elem, FieldBuffer};
 
 #[cfg(feature = "fft")]
-use butterfly_fft::kernel::ButterflyKernels;
-#[cfg(feature = "fft")]
 use butterfly_fft::transform::TransformPlan;
+#[cfg(feature = "fft")]
+use fgf::binary::BinaryField;
 
 use crate::error::{ConfigError, DomainError, EvalError};
 use crate::eval::multipoint::MultipointScratch;
+use crate::fields::characteristic;
 use crate::poly::Polynomial;
 
 #[cfg(feature = "fft")]
@@ -47,18 +48,18 @@ mod sealed {
     use super::EvaluationDomain;
     use alloc::vec::Vec;
 
-    use butterfly_fft::kernel::ButterflyKernels;
     use butterfly_fft::transform::TransformPlan;
+    use fgf::{Elem, FieldBuffer, binary::BinaryField};
 
     #[derive(Clone, Debug)]
-    pub(super) enum DomainKind<F: ButterflyKernels> {
+    pub(super) enum DomainKind<F: BinaryField + FieldBuffer> {
         Arbitrary,
         Subspace { plan: TransformPlan<F> },
         Affine { plan: TransformPlan<F> },
     }
 
-    impl<F: ButterflyKernels> EvaluationDomain<F> {
-        pub(super) fn from_parts(points: Vec<F::Elem>, kind: DomainKind<F>) -> Self {
+    impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
+        pub(super) fn from_parts(points: Vec<Elem<F>>, kind: DomainKind<F>) -> Self {
             Self { points, kind }
         }
 
@@ -73,25 +74,25 @@ mod sealed {
     use super::EvaluationDomain;
     use alloc::vec::Vec;
 
-    use fgf::kernel::FieldKernels;
+    use fgf::{Elem, FieldBuffer};
 
     #[derive(Clone, Debug)]
-    pub(super) enum DomainKind<F: FieldKernels> {
+    pub(super) enum DomainKind<F: FieldBuffer> {
         Arbitrary,
         Subspace {
             #[allow(dead_code)]
-            basis: Vec<F::Elem>,
+            basis: Vec<Elem<F>>,
         },
         Affine {
             #[cfg(feature = "fft")]
-            shift: F::Elem,
+            shift: Elem<F>,
             #[allow(dead_code)]
-            basis: Vec<F::Elem>,
+            basis: Vec<Elem<F>>,
         },
     }
 
-    impl<F: FieldKernels> EvaluationDomain<F> {
-        pub(super) fn from_parts(points: Vec<F::Elem>, kind: DomainKind<F>) -> Self {
+    impl<F: FieldBuffer> EvaluationDomain<F> {
+        pub(super) fn from_parts(points: Vec<Elem<F>>, kind: DomainKind<F>) -> Self {
             Self { points, kind }
         }
 
@@ -106,12 +107,12 @@ use sealed::DomainKind;
 /// Distinct evaluation points with an optional butterfly-fft execution plan.
 ///
 /// With the `fft` feature the field bound is the transform's
-/// `ButterflyKernels`; without it, any `FieldKernels` field works and every
-/// operation runs the arbitrary-point paths.
+/// `BinaryField + FieldBuffer`; without it, any `FieldBuffer` field works
+/// and every operation runs the arbitrary-point paths.
 #[cfg(feature = "fft")]
 #[derive(Clone, Debug)]
-pub struct EvaluationDomain<F: ButterflyKernels> {
-    points: Vec<F::Elem>,
+pub struct EvaluationDomain<F: BinaryField + FieldBuffer> {
+    points: Vec<Elem<F>>,
     kind: DomainKind<F>,
 }
 
@@ -119,27 +120,27 @@ pub struct EvaluationDomain<F: ButterflyKernels> {
 /// arbitrary-point paths.
 #[cfg(not(feature = "fft"))]
 #[derive(Clone, Debug)]
-pub struct EvaluationDomain<F: FieldKernels> {
-    points: Vec<F::Elem>,
+pub struct EvaluationDomain<F: FieldBuffer> {
+    points: Vec<Elem<F>>,
     kind: DomainKind<F>,
 }
 
 #[cfg(feature = "fft")]
-impl<F: ButterflyKernels> EvaluationDomain<F> {
+impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// Construct a domain from arbitrary distinct points.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError`] for an empty support, a support larger than
     /// the field, duplicate points, or a failed reservation.
-    pub fn arbitrary(points: Vec<F::Elem>) -> Result<Self, DomainError> {
+    pub fn arbitrary(points: Vec<Elem<F>>) -> Result<Self, DomainError> {
         validate_points::<F>(&points)?;
         Ok(Self::from_parts(points, DomainKind::Arbitrary))
     }
 
     /// Evaluation points in transform order.
     #[must_use]
-    pub fn points(&self) -> &[F::Elem] {
+    pub fn points(&self) -> &[Elem<F>] {
         &self.points
     }
 
@@ -164,7 +165,7 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
         &self,
         polynomial: &Polynomial<F>,
         scratch: &mut DomainScratch<F>,
-    ) -> Result<Vec<F::Elem>, EvalError> {
+    ) -> Result<Vec<Elem<F>>, EvalError> {
         let mut values = Vec::new();
         self.evaluate_into(polynomial, scratch, &mut values)?;
         Ok(values)
@@ -179,7 +180,7 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
     /// buffer cannot be reserved.
     pub fn interpolate(
         &self,
-        values: &[F::Elem],
+        values: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
     ) -> Result<Polynomial<F>, EvalError> {
         let mut output = Polynomial::zero();
@@ -199,7 +200,7 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
 
     fn interpolate_arbitrary(
         &self,
-        values: &[F::Elem],
+        values: &[Elem<F>],
         output: &mut Polynomial<F>,
     ) -> Result<(), EvalError> {
         if values.len() != self.len() {
@@ -219,21 +220,21 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
 }
 
 #[cfg(not(feature = "fft"))]
-impl<F: FieldKernels> EvaluationDomain<F> {
+impl<F: FieldBuffer> EvaluationDomain<F> {
     /// Construct a domain from arbitrary distinct points.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError`] for an empty support, a support larger than
     /// the field, duplicate points, or a failed reservation.
-    pub fn arbitrary(points: Vec<F::Elem>) -> Result<Self, DomainError> {
+    pub fn arbitrary(points: Vec<Elem<F>>) -> Result<Self, DomainError> {
         validate_points::<F>(&points)?;
         Ok(Self::from_parts(points, DomainKind::Arbitrary))
     }
 
     /// Evaluation points in transform order.
     #[must_use]
-    pub fn points(&self) -> &[F::Elem] {
+    pub fn points(&self) -> &[Elem<F>] {
         &self.points
     }
 
@@ -258,7 +259,7 @@ impl<F: FieldKernels> EvaluationDomain<F> {
         &self,
         polynomial: &Polynomial<F>,
         scratch: &mut DomainScratch<F>,
-    ) -> Result<Vec<F::Elem>, EvalError> {
+    ) -> Result<Vec<Elem<F>>, EvalError> {
         let mut values = Vec::new();
         self.evaluate_into(polynomial, scratch, &mut values)?;
         Ok(values)
@@ -273,7 +274,7 @@ impl<F: FieldKernels> EvaluationDomain<F> {
     /// buffer cannot be reserved.
     pub fn interpolate(
         &self,
-        values: &[F::Elem],
+        values: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
     ) -> Result<Polynomial<F>, EvalError> {
         let mut output = Polynomial::zero();
@@ -293,7 +294,7 @@ impl<F: FieldKernels> EvaluationDomain<F> {
 
     fn interpolate_arbitrary(
         &self,
-        values: &[F::Elem],
+        values: &[Elem<F>],
         output: &mut Polynomial<F>,
     ) -> Result<(), EvalError> {
         if values.len() != self.len() {
@@ -313,7 +314,7 @@ impl<F: FieldKernels> EvaluationDomain<F> {
 }
 
 #[cfg(feature = "fft")]
-impl<F: ButterflyKernels> EvaluationDomain<F> {
+impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// Construct the default bit-basis additive subspace of `size` points.
     ///
     /// Under the default basis, point `i` is the field element whose stable
@@ -322,7 +323,7 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
     /// # Errors
     ///
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or the plan cannot be built.
+    /// the field, or exceeds the field's plan cap.
     pub fn additive_subspace(size: usize) -> Result<Self, DomainError> {
         let log_size = validate_subspace_size::<F>(size)?;
         let basis = default_bit_basis::<F>(log_size);
@@ -338,13 +339,20 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
     ///
     /// Returns [`DomainError`] when the field's characteristic is not two,
     /// `size` is not a power of two, exceeds the field, the basis prefix is
-    /// too short or dependent, or the plan cannot be built.
+    /// too short or dependent, or exceeds the field's plan cap.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `butterfly-fft` rejects a basis that this crate's
+    /// independence check accepted.
     pub fn additive_subspace_with_basis(
         size: usize,
-        basis: &[F::Elem],
+        basis: &[Elem<F>],
     ) -> Result<Self, DomainError> {
         validate_basis::<F>(size, basis)?;
-        let plan = TransformPlan::<F>::with_basis(size, basis)?;
+        validate_plan_size::<F>(size)?;
+        let plan = TransformPlan::<F>::with_basis(size, basis)
+            .expect("validate_basis proved the basis independent");
         let points = enumerate_subspace::<F>(basis, size)?;
         Ok(Self::from_parts(points, DomainKind::Subspace { plan }))
     }
@@ -354,8 +362,8 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
     /// # Errors
     ///
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or the plan cannot be built.
-    pub fn affine_coset(size: usize, shift: F::Elem) -> Result<Self, DomainError> {
+    /// the field, or exceeds the field's plan cap.
+    pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, DomainError> {
         let log_size = validate_subspace_size::<F>(size)?;
         let basis = default_bit_basis::<F>(log_size);
         Self::affine_coset_with_basis(size, &basis, shift)
@@ -368,17 +376,24 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
     ///
     /// Returns [`DomainError`] when the field's characteristic is not two,
     /// `size` is not a power of two, exceeds the field, the basis prefix is
-    /// too short or dependent, or the plan cannot be built.
+    /// too short or dependent, or exceeds the field's plan cap.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `butterfly-fft` rejects a basis that this crate's
+    /// independence check accepted.
     pub fn affine_coset_with_basis(
         size: usize,
-        basis: &[F::Elem],
-        shift: F::Elem,
+        basis: &[Elem<F>],
+        shift: Elem<F>,
     ) -> Result<Self, DomainError> {
         validate_basis::<F>(size, basis)?;
-        let plan = TransformPlan::<F>::with_shift(size, basis, shift)?;
+        validate_plan_size::<F>(size)?;
+        let plan = TransformPlan::<F>::with_basis_and_shift(size, basis, shift)
+            .expect("validate_basis proved the basis independent");
         let mut points = enumerate_subspace::<F>(basis, size)?;
         for point in &mut points {
-            *point = fgf::field::Elem::add(shift, *point);
+            *point = fgf::FieldElem::add(shift, *point);
         }
         Ok(Self::from_parts(points, DomainKind::Affine { plan }))
     }
@@ -405,7 +420,7 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
         &self,
         polynomial: &Polynomial<F>,
         scratch: &mut DomainScratch<F>,
-        values: &mut Vec<F::Elem>,
+        values: &mut Vec<Elem<F>>,
     ) -> Result<(), EvalError> {
         match self.kind() {
             DomainKind::Arbitrary => {
@@ -437,7 +452,7 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
     /// buffer cannot be reserved.
     pub fn interpolate_into(
         &self,
-        values: &[F::Elem],
+        values: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
     ) -> Result<(), EvalError> {
@@ -457,7 +472,7 @@ impl<F: ButterflyKernels> EvaluationDomain<F> {
 }
 
 #[cfg(not(feature = "fft"))]
-impl<F: FieldKernels> EvaluationDomain<F> {
+impl<F: FieldBuffer> EvaluationDomain<F> {
     /// Construct the default bit-basis additive subspace of `size` points.
     ///
     /// Under the default basis, point `i` is the field element whose stable
@@ -485,7 +500,7 @@ impl<F: FieldKernels> EvaluationDomain<F> {
     /// is too short or dependent.
     pub fn additive_subspace_with_basis(
         size: usize,
-        basis: &[F::Elem],
+        basis: &[Elem<F>],
     ) -> Result<Self, DomainError> {
         validate_basis::<F>(size, basis)?;
         let points = enumerate_subspace::<F>(basis, size)?;
@@ -503,7 +518,7 @@ impl<F: FieldKernels> EvaluationDomain<F> {
     ///
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
     /// the field, or the basis is invalid.
-    pub fn affine_coset(size: usize, shift: F::Elem) -> Result<Self, DomainError> {
+    pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, DomainError> {
         let log_size = validate_subspace_size::<F>(size)?;
         let basis = default_bit_basis::<F>(log_size);
         Self::affine_coset_with_basis(size, &basis, shift)
@@ -519,13 +534,13 @@ impl<F: FieldKernels> EvaluationDomain<F> {
     /// is too short or dependent.
     pub fn affine_coset_with_basis(
         size: usize,
-        basis: &[F::Elem],
-        shift: F::Elem,
+        basis: &[Elem<F>],
+        shift: Elem<F>,
     ) -> Result<Self, DomainError> {
         validate_basis::<F>(size, basis)?;
         let mut points = enumerate_subspace::<F>(basis, size)?;
         for point in &mut points {
-            *point = fgf::field::Elem::add(shift, *point);
+            *point = fgf::FieldElem::add(shift, *point);
         }
         Ok(Self::from_parts(
             points,
@@ -545,7 +560,7 @@ impl<F: FieldKernels> EvaluationDomain<F> {
         &self,
         polynomial: &Polynomial<F>,
         scratch: &mut DomainScratch<F>,
-        values: &mut Vec<F::Elem>,
+        values: &mut Vec<Elem<F>>,
     ) -> Result<(), EvalError> {
         evaluate_arbitrary_into(polynomial, &self.points, &mut scratch.multipoint, values)
     }
@@ -559,7 +574,7 @@ impl<F: FieldKernels> EvaluationDomain<F> {
     /// buffer cannot be reserved.
     pub fn interpolate_into(
         &self,
-        values: &[F::Elem],
+        values: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
     ) -> Result<(), EvalError> {
@@ -570,13 +585,13 @@ impl<F: FieldKernels> EvaluationDomain<F> {
 
 /// Caller-owned reusable storage for domain evaluation and interpolation.
 #[derive(Debug)]
-pub struct DomainScratch<F: FieldKernels> {
+pub struct DomainScratch<F: FieldBuffer> {
     multipoint: MultipointScratch<F>,
     #[cfg(feature = "fft")]
     transform: TransformScratch,
 }
 
-impl<F: FieldKernels> DomainScratch<F> {
+impl<F: FieldBuffer> DomainScratch<F> {
     /// Construct empty reusable domain scratch.
     #[must_use]
     pub const fn new() -> Self {
@@ -588,7 +603,7 @@ impl<F: FieldKernels> DomainScratch<F> {
     }
 }
 
-impl<F: FieldKernels> Default for DomainScratch<F> {
+impl<F: FieldBuffer> Default for DomainScratch<F> {
     fn default() -> Self {
         Self::new()
     }
@@ -602,11 +617,11 @@ fn arbitrary_backend(points: usize) -> EvaluationBackend {
     }
 }
 
-fn evaluate_arbitrary_into<F: FieldKernels>(
+fn evaluate_arbitrary_into<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
-    points: &[F::Elem],
+    points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
-    values: &mut Vec<F::Elem>,
+    values: &mut Vec<Elem<F>>,
 ) -> Result<(), EvalError> {
     if points.len() < crate::eval::multipoint::MULTIPOINT_EVAL_CROSSOVER {
         values.clear();
@@ -625,7 +640,7 @@ fn evaluate_arbitrary_into<F: FieldKernels>(
 
 /// Validate an arbitrary support: nonempty, within field capacity,
 /// pairwise distinct.
-fn validate_points<F: FieldKernels>(points: &[F::Elem]) -> Result<(), DomainError> {
+fn validate_points<F: FieldBuffer>(points: &[Elem<F>]) -> Result<(), DomainError> {
     if points.is_empty() {
         return Err(DomainError::Config(ConfigError::ZeroParameter {
             parameter: "evaluation-domain length",
@@ -644,7 +659,7 @@ fn validate_points<F: FieldKernels>(points: &[F::Elem]) -> Result<(), DomainErro
 }
 
 /// Validate a subspace size: a power of two within the field capacity.
-fn validate_subspace_size<F: FieldKernels>(size: usize) -> Result<u32, DomainError> {
+fn validate_subspace_size<F: FieldBuffer>(size: usize) -> Result<u32, DomainError> {
     if size == 0 || !size.is_power_of_two() {
         return Err(DomainError::NotSubspace {
             size,
@@ -660,6 +675,19 @@ fn validate_subspace_size<F: FieldKernels>(size: usize) -> Result<u32, DomainErr
     Ok(size.trailing_zeros())
 }
 
+/// Reject a power-of-two size beyond the field's transform plan cap.
+///
+/// Sizes above `TransformPlan::MAX_SIZE` are rejected before plan
+/// construction, and the rejection is reported as a domain error.
+#[cfg(feature = "fft")]
+fn validate_plan_size<F: BinaryField + FieldBuffer>(size: usize) -> Result<(), DomainError> {
+    let cap = TransformPlan::<F>::MAX_SIZE;
+    if size > cap {
+        return Err(DomainError::TransformPlan { size, cap });
+    }
+    Ok(())
+}
+
 /// Validate an explicit basis prefix for a subspace of `size` points:
 /// a binary extension field, a long enough prefix, and GF(2)-independent
 /// elements.
@@ -667,14 +695,19 @@ fn validate_subspace_size<F: FieldKernels>(size: usize) -> Result<u32, DomainErr
 /// The subspace geometry is additive — point `i` combines basis elements
 /// with the characteristic-two addition — so non-binary fields are rejected
 /// rather than silently enumerated into a meaningless point set.
-fn validate_basis<F: FieldKernels>(size: usize, basis: &[F::Elem]) -> Result<(), DomainError> {
-    if F::CHARACTERISTIC != 2 {
+fn validate_basis<F: FieldBuffer>(size: usize, basis: &[Elem<F>]) -> Result<(), DomainError> {
+    if characteristic::<F>() != 2 {
         return Err(DomainError::FieldNotBinary {
-            characteristic: F::CHARACTERISTIC,
+            characteristic: characteristic::<F>(),
+        });
+    }
+    if size == 0 || !size.is_power_of_two() {
+        return Err(DomainError::NotSubspace {
+            size,
+            limit: F::ORDER.min(usize::MAX as u128) as usize,
         });
     }
     let log_size = size.trailing_zeros() as usize;
-    debug_assert!(size.is_power_of_two());
     if basis.len() < log_size {
         return Err(DomainError::NotSubspace {
             size,
@@ -711,7 +744,7 @@ fn validate_basis<F: FieldKernels>(size: usize, basis: &[F::Elem]) -> Result<(),
 }
 
 /// The default bit basis `β_j = element with stable value 1 << j`.
-fn default_bit_basis<F: FieldKernels>(log_size: u32) -> Vec<F::Elem> {
+fn default_bit_basis<F: FieldBuffer>(log_size: u32) -> Vec<Elem<F>> {
     (0..log_size)
         .map(|bit| {
             let bytes = (1_u128 << bit).to_le_bytes();
@@ -721,21 +754,21 @@ fn default_bit_basis<F: FieldKernels>(log_size: u32) -> Vec<F::Elem> {
 }
 
 /// The subspace points for `basis` in transform index order.
-fn enumerate_subspace<F: FieldKernels>(
-    basis: &[F::Elem],
+fn enumerate_subspace<F: FieldBuffer>(
+    basis: &[Elem<F>],
     size: usize,
-) -> Result<Vec<F::Elem>, DomainError> {
-    use fgf::field::Elem as _;
+) -> Result<Vec<Elem<F>>, DomainError> {
+    use fgf::{Elem, FieldElem as _};
     let mut points = Vec::new();
     points.try_reserve_exact(size).map_err(|_| {
         DomainError::Config(ConfigError::AllocationFailed {
             context: "subspace points",
             elements: size,
-            element_size: core::mem::size_of::<F::Elem>(),
+            element_size: core::mem::size_of::<Elem<F>>(),
         })
     })?;
     for index in 0..size {
-        let mut element = F::Elem::ZERO;
+        let mut element = Elem::<F>::ZERO;
         let mut remaining = index;
         while remaining != 0 {
             let bit = remaining.trailing_zeros() as usize;

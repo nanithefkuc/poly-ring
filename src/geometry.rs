@@ -4,6 +4,10 @@ use alloc::vec::Vec;
 
 use crate::error::ConfigError;
 
+/// Largest byte length a `Vec<u8>` can hold on this target.
+#[cfg(feature = "fft")]
+pub(crate) const MAX_VEC_BYTES: usize = isize::MAX as usize;
+
 /// Multiply two geometry dimensions, reporting an address-space overflow.
 pub(crate) fn checked_product(
     context: &'static str,
@@ -12,6 +16,23 @@ pub(crate) fn checked_product(
 ) -> Result<usize, ConfigError> {
     left.checked_mul(right)
         .ok_or(ConfigError::GeometryOverflow { context })
+}
+
+/// Require a byte length a `Vec<u8>` can actually reserve.
+///
+/// A length beyond [`MAX_VEC_BYTES`] is representable in `usize` but cannot
+/// be a `Vec` allocation, so it is an allocation failure rather than an
+/// arithmetic overflow.
+#[cfg(feature = "fft")]
+pub(crate) fn checked_buffer_len(context: &'static str, bytes: usize) -> Result<(), ConfigError> {
+    if bytes > MAX_VEC_BYTES {
+        return Err(ConfigError::AllocationFailed {
+            context,
+            elements: bytes,
+            element_size: 1,
+        });
+    }
+    Ok(())
 }
 
 /// Allocate `elements` default-initialized values without aborting on a

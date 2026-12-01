@@ -2,18 +2,19 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::{FieldKernels, backend_for};
 use fgf::ops;
+use fgf::{Elem, Field, FieldElem};
+use fgf::{FieldBuffer, backend_for};
 
 use crate::error::{ConfigError, PolynomialError};
+use crate::fields::characteristic;
 use crate::geometry::checked_product;
 
 use super::dense::Polynomial;
 use super::karatsuba::{KARATSUBA_CROSSOVER, karatsuba_multiply};
 use super::monomial::embed_integer;
 
-impl<F: FieldKernels> Polynomial<F> {
+impl<F: FieldBuffer> Polynomial<F> {
     /// Add `other` in place.
     ///
     /// # Errors
@@ -21,7 +22,7 @@ impl<F: FieldKernels> Polynomial<F> {
     /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
     /// reserved.
     pub fn add_assign(&mut self, other: &Self) -> Result<(), PolynomialError> {
-        self.add_scaled_assign(F::Elem::ONE, other)
+        self.add_scaled_assign(Elem::<F>::ONE, other)
     }
 
     /// Return `self + other`.
@@ -43,7 +44,7 @@ impl<F: FieldKernels> Polynomial<F> {
     /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
     /// reserved.
     pub fn sub_assign(&mut self, other: &Self) -> Result<(), PolynomialError> {
-        self.add_scaled_assign(F::Elem::ONE.neg(), other)
+        self.add_scaled_assign(Elem::<F>::ONE.neg(), other)
     }
 
     /// Return `self - other`.
@@ -66,7 +67,7 @@ impl<F: FieldKernels> Polynomial<F> {
     /// reserved.
     pub fn add_scaled_assign(
         &mut self,
-        scale: F::Elem,
+        scale: Elem<F>,
         other: &Self,
     ) -> Result<(), PolynomialError> {
         self.add_scaled_packed_at(scale, other.as_packed(), 0)
@@ -80,7 +81,7 @@ impl<F: FieldKernels> Polynomial<F> {
     /// reserved.
     pub fn add_scaled_shifted_assign(
         &mut self,
-        scale: F::Elem,
+        scale: Elem<F>,
         other: &Self,
         shift: usize,
     ) -> Result<(), PolynomialError> {
@@ -93,14 +94,14 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
     /// reserved.
-    pub fn add_scaled(&self, scale: F::Elem, other: &Self) -> Result<Self, PolynomialError> {
+    pub fn add_scaled(&self, scale: Elem<F>, other: &Self) -> Result<Self, PolynomialError> {
         let mut result = self.clone();
         result.add_scaled_assign(scale, other)?;
         Ok(result)
     }
 
     /// Multiply every coefficient by `scale` in place.
-    pub fn scale_assign(&mut self, scale: F::Elem) {
+    pub fn scale_assign(&mut self, scale: Elem<F>) {
         if self.is_zero() || scale.is_one() {
             return;
         }
@@ -121,7 +122,7 @@ impl<F: FieldKernels> Polynomial<F> {
 
     /// Return `scale * self`.
     #[must_use]
-    pub fn scaled(&self, scale: F::Elem) -> Self {
+    pub fn scaled(&self, scale: Elem<F>) -> Self {
         let mut result = self.clone();
         result.scale_assign(scale);
         result
@@ -129,13 +130,13 @@ impl<F: FieldKernels> Polynomial<F> {
 
     /// Replace every coefficient by its additive inverse.
     pub fn negate_assign(&mut self) {
-        self.scale_assign(F::Elem::ONE.neg());
+        self.scale_assign(Elem::<F>::ONE.neg());
     }
 
     /// Return the additive inverse.
     #[must_use]
     pub fn negated(&self) -> Self {
-        self.scaled(F::Elem::ONE.neg())
+        self.scaled(Elem::<F>::ONE.neg())
     }
 
     /// Return `X^amount * self`.
@@ -149,7 +150,7 @@ impl<F: FieldKernels> Polynomial<F> {
             return Ok(Self::zero());
         }
         let mut result = Self::zero();
-        result.add_scaled_packed_at(F::Elem::ONE, self.as_packed(), amount)?;
+        result.add_scaled_packed_at(Elem::<F>::ONE, self.as_packed(), amount)?;
         Ok(result)
     }
 
@@ -159,7 +160,7 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when the product buffer cannot be
     /// reserved.
-    pub fn multiply_x_plus(&self, constant: F::Elem) -> Result<Self, PolynomialError> {
+    pub fn multiply_x_plus(&self, constant: Elem<F>) -> Result<Self, PolynomialError> {
         let mut result = self.shifted(1)?;
         result.add_scaled_assign(constant, self)?;
         Ok(result)
@@ -221,10 +222,10 @@ impl<F: FieldKernels> Polynomial<F> {
 
     /// Evaluate at one field element with Horner's rule.
     #[must_use]
-    pub fn evaluate(&self, point: F::Elem) -> F::Elem {
+    pub fn evaluate(&self, point: Elem<F>) -> Elem<F> {
         self.coefficients()
             .rev()
-            .fold(F::Elem::ZERO, |value, coefficient| {
+            .fold(Elem::<F>::ZERO, |value, coefficient| {
                 value.mul(point).add(coefficient)
             })
     }
@@ -235,14 +236,14 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when the output vector cannot be
     /// reserved.
-    pub fn evaluate_many(&self, points: &[F::Elem]) -> Result<Vec<F::Elem>, PolynomialError> {
+    pub fn evaluate_many(&self, points: &[Elem<F>]) -> Result<Vec<Elem<F>>, PolynomialError> {
         let mut values = Vec::new();
         values
             .try_reserve_exact(points.len())
             .map_err(|_| ConfigError::AllocationFailed {
                 context: "polynomial evaluations",
                 elements: points.len(),
-                element_size: core::mem::size_of::<F::Elem>(),
+                element_size: core::mem::size_of::<Elem<F>>(),
             })?;
         values.extend(points.iter().copied().map(|point| self.evaluate(point)));
         Ok(values)
@@ -260,14 +261,14 @@ impl<F: FieldKernels> Polynomial<F> {
     /// factor sequence across the whole coefficient vector, is the `hasse`
     /// crate's object.
     #[must_use]
-    pub fn evaluate_hasse(&self, point: F::Elem, order: usize) -> F::Elem {
+    pub fn evaluate_hasse(&self, point: Elem<F>, order: usize) -> Elem<F> {
         if order >= self.coefficient_count() {
-            return F::Elem::ZERO;
+            return Elem::<F>::ZERO;
         }
-        let mut power = F::Elem::ONE;
-        let mut value = F::Elem::ZERO;
+        let mut power = Elem::<F>::ONE;
+        let mut value = Elem::<F>::ZERO;
         for degree in order..self.coefficient_count() {
-            if F::CHARACTERISTIC == 2 {
+            if characteristic::<F>() == 2 {
                 if binomial_odd(degree, order) {
                     value = value.add(self.coefficient(degree).mul(power));
                 }
@@ -297,9 +298,9 @@ impl<F: FieldKernels> Polynomial<F> {
         }
         let output_count = self.coefficient_count() - order;
         let mut coefficients =
-            crate::geometry::try_zeroed::<F::Elem>("Hasse derivative", output_count)?;
+            crate::geometry::try_zeroed::<Elem<F>>("Hasse derivative", output_count)?;
         for source_degree in order..self.coefficient_count() {
-            if F::CHARACTERISTIC == 2 {
+            if characteristic::<F>() == 2 {
                 if binomial_odd(source_degree, order) {
                     coefficients[source_degree - order] = self.coefficient(source_degree);
                 }
@@ -329,8 +330,8 @@ impl<F: FieldKernels> Polynomial<F> {
     /// buffer cannot be reserved.
     pub fn compose_linear(
         &self,
-        constant: F::Elem,
-        linear: F::Elem,
+        constant: Elem<F>,
+        linear: Elem<F>,
     ) -> Result<Self, PolynomialError> {
         let affine = Self::from_coefficients(&[constant, linear])?;
         let mut result = Self::zero();
@@ -401,7 +402,7 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when the packed buffer cannot be
     /// reserved.
-    pub fn assign_coefficients(&mut self, coefficients: &[F::Elem]) -> Result<(), PolynomialError> {
+    pub fn assign_coefficients(&mut self, coefficients: &[Elem<F>]) -> Result<(), PolynomialError> {
         self.set_zero();
         let byte_len =
             checked_product("polynomial coefficient bytes", coefficients.len(), F::BYTES)?;
@@ -452,7 +453,7 @@ impl<F: FieldKernels> Polynomial<F> {
     /// Returns [`PolynomialError::Config`] when the square buffer cannot be
     /// reserved.
     pub fn square_into(&self, out: &mut Self) -> Result<(), PolynomialError> {
-        if F::CHARACTERISTIC != 2 {
+        if characteristic::<F>() != 2 {
             return self.multiply_into(self, out);
         }
         out.set_zero();
@@ -524,7 +525,7 @@ impl<F: FieldKernels> Polynomial<F> {
     /// Add `scale * X^shift * source` and restore the canonical form.
     pub(crate) fn add_scaled_packed_at(
         &mut self,
-        scale: F::Elem,
+        scale: Elem<F>,
         source: &[u8],
         shift: usize,
     ) -> Result<(), PolynomialError> {
@@ -536,7 +537,7 @@ impl<F: FieldKernels> Polynomial<F> {
     #[inline]
     fn add_scaled_packed_at_raw(
         &mut self,
-        scale: F::Elem,
+        scale: Elem<F>,
         source: &[u8],
         shift: usize,
     ) -> Result<(), PolynomialError> {
@@ -589,17 +590,17 @@ pub const fn binomial_odd(upper: usize, lower: usize) -> bool {
 /// of the denominator in `1 ..= k`, so all of them are nonzero residues and
 /// the denominator is invertible: this never divides by a multiple of `p`.
 /// The symmetry `C(n, k) = C(n, n − k)` bounds the loop by `min(k, n − k)`.
-fn digit_binomial<F: Field>(n: u64, k: u64) -> F::Elem {
+fn digit_binomial<F: Field>(n: u64, k: u64) -> Elem<F> {
     let k = k.min(n - k);
-    let mut numerator = F::Elem::ONE;
-    let mut denominator = F::Elem::ONE;
+    let mut numerator = Elem::<F>::ONE;
+    let mut denominator = Elem::<F>::ONE;
     let mut top = embed_integer::<F>(n);
-    let mut bottom = F::Elem::ONE;
+    let mut bottom = Elem::<F>::ONE;
     for _ in 0..k {
         numerator = numerator.mul(top);
         denominator = denominator.mul(bottom);
-        top = top.sub(F::Elem::ONE);
-        bottom = bottom.add(F::Elem::ONE);
+        top = top.sub(Elem::<F>::ONE);
+        bottom = bottom.add(Elem::<F>::ONE);
     }
     numerator.mul(denominator.inv())
 }
@@ -607,41 +608,46 @@ fn digit_binomial<F: Field>(n: u64, k: u64) -> F::Elem {
 /// The binomial coefficient `C(upper, lower)` as a field element.
 ///
 /// This is the Hasse-derivative factor, and it is a *characteristic* fact:
-/// what survives is `C(upper, lower) mod p`, which is why
-/// [`Field::CHARACTERISTIC`] and never `Field::ORDER` drives it. In
-/// characteristic two the answer is [`binomial_odd`]; otherwise Lucas'
-/// theorem factors the coefficient over base-`p` digits, and a lower digit
-/// exceeding its upper digit makes the whole coefficient zero.
+/// what survives is `C(upper, lower) mod p`, which is why the
+/// [`Characteristic`](fgf::Field::Characteristic) identity and never
+/// [`ORDER`](fgf::Field::ORDER) drives it. In characteristic two the answer
+/// is [`binomial_odd`]; otherwise Lucas' theorem factors the coefficient over
+/// base-`p` digits, and a lower digit exceeding its upper digit makes the
+/// whole coefficient zero.
 ///
 /// ```
-/// use fgf::{Gf8B, Mersenne31, field::Elem as _};
+/// use fgf::binary::{AES, Polynomial};
+/// use fgf::prime::Mersenne31;
+/// use fgf::{Elem, FieldElem, FiniteField};
 /// use poly_ring::binomial;
+///
+/// type Gf8B = FiniteField<2, 8, Polynomial<{ AES }>>;
 ///
 /// // C(4, 2) = 6: even, so zero in characteristic two, six over M31.
 /// assert!(binomial::<Gf8B>(4, 2).is_zero());
-/// assert_eq!(binomial::<Mersenne31>(4, 2), fgf::mersenne31::Elem::from_raw(6));
+/// assert_eq!(binomial::<Mersenne31>(4, 2), Elem::<Mersenne31>::from_raw(6));
 /// ```
 #[must_use]
-pub fn binomial<F: Field>(upper: usize, lower: usize) -> F::Elem {
+pub fn binomial<F: Field>(upper: usize, lower: usize) -> Elem<F> {
     if lower > upper {
-        return F::Elem::ZERO;
+        return Elem::<F>::ZERO;
     }
-    if F::CHARACTERISTIC == 2 {
+    if characteristic::<F>() == 2 {
         return if binomial_odd(upper, lower) {
-            F::Elem::ONE
+            Elem::<F>::ONE
         } else {
-            F::Elem::ZERO
+            Elem::<F>::ZERO
         };
     }
-    let modulus = u128::from(F::CHARACTERISTIC);
+    let modulus = u128::from(characteristic::<F>());
     let mut upper = upper as u128;
     let mut lower = lower as u128;
-    let mut result = F::Elem::ONE;
+    let mut result = Elem::<F>::ONE;
     while upper != 0 || lower != 0 {
         let upper_digit = (upper % modulus) as u64;
         let lower_digit = (lower % modulus) as u64;
         if lower_digit > upper_digit {
-            return F::Elem::ZERO;
+            return Elem::<F>::ZERO;
         }
         result = result.mul(digit_binomial::<F>(upper_digit, lower_digit));
         upper /= modulus;
@@ -655,6 +661,6 @@ pub fn binomial<F: Field>(upper: usize, lower: usize) -> F::Elem {
 /// The lane-bytes crossover below which the scalar element loop wins is
 /// measured, not guessed; see `BENCHMARKS.md` for the measurement that set it.
 #[must_use]
-pub(crate) fn use_packed_kernel<F: FieldKernels>(byte_len: usize) -> bool {
+pub(crate) fn use_packed_kernel<F: FieldBuffer>(byte_len: usize) -> bool {
     byte_len >= backend_for::<F>().lane_bytes()
 }

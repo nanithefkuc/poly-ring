@@ -12,9 +12,9 @@
 
 use alloc::vec::Vec;
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
 use fgf::ops;
+use fgf::{Elem, FieldElem};
 
 use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
@@ -28,13 +28,13 @@ use super::equal_degree::element_key;
 /// these buffers, so a warmed scan over a changed locator performs no heap
 /// allocation.
 #[derive(Debug)]
-pub struct ChienScratch<F: FieldKernels> {
+pub struct ChienScratch<F: FieldBuffer> {
     state: Vec<u8>,
     step: Vec<u8>,
     field: core::marker::PhantomData<F>,
 }
 
-impl<F: FieldKernels> ChienScratch<F> {
+impl<F: FieldBuffer> ChienScratch<F> {
     /// Construct empty reusable Chien scratch.
     #[must_use]
     pub const fn new() -> Self {
@@ -46,7 +46,7 @@ impl<F: FieldKernels> ChienScratch<F> {
     }
 }
 
-impl<F: FieldKernels> Default for ChienScratch<F> {
+impl<F: FieldBuffer> Default for ChienScratch<F> {
     fn default() -> Self {
         Self::new()
     }
@@ -59,9 +59,9 @@ impl<F: FieldKernels> Default for ChienScratch<F> {
 ///
 /// Returns [`RootError`] when the field is not a supported binary extension
 /// field or storage cannot be reserved.
-pub fn chien_roots<F: FieldKernels>(
+pub fn chien_roots<F: FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
-) -> Result<BaseFieldRoots<F::Elem>, RootError> {
+) -> Result<BaseFieldRoots<Elem<F>>, RootError> {
     let mut scratch = ChienScratch::new();
     let mut roots = Vec::new();
     if chien_roots_into(&mut roots, polynomial, &mut scratch)? {
@@ -86,8 +86,8 @@ pub fn chien_roots<F: FieldKernels>(
 ///
 /// Returns [`RootError`] when the field is not a supported binary extension
 /// field or storage cannot be reserved.
-pub fn chien_roots_into<F: FieldKernels>(
-    roots: &mut Vec<F::Elem>,
+pub fn chien_roots_into<F: FieldBuffer + fgf::HasGenerator>(
+    roots: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     scratch: &mut ChienScratch<F>,
 ) -> Result<bool, RootError> {
@@ -114,13 +114,13 @@ pub fn chien_roots_into<F: FieldKernels>(
             .map_err(|_| ConfigError::AllocationFailed {
                 context: "Chien roots",
                 elements: capacity,
-                element_size: core::mem::size_of::<F::Elem>(),
+                element_size: core::mem::size_of::<Elem<F>>(),
             })?;
     }
 
     // Point zero is a root exactly when the constant term vanishes.
     if polynomial.coefficient(0).is_zero() {
-        roots.push(F::Elem::ZERO);
+        roots.push(Elem::<F>::ZERO);
     }
 
     let byte_len = coefficient_count * F::BYTES;
@@ -128,20 +128,20 @@ pub fn chien_roots_into<F: FieldKernels>(
     ensure_len(&mut scratch.step, byte_len, "Chien steps")?;
     scratch.state[..byte_len].copy_from_slice(&polynomial.as_packed()[..byte_len]);
     for lane in 0..coefficient_count {
-        let factor = F::GENERATOR.pow(lane as u64);
+        let factor = Elem::<F>::GENERATOR.pow(lane as u128);
         let start = lane * F::BYTES;
         F::encode(&mut scratch.step[start..start + F::BYTES], factor);
     }
 
     // `state_j = c_j * point^j` for point = 1 = γ^0 initially; each
     // iteration evaluates the current point, then multiplies lane j by γ^j.
-    let mut point = F::Elem::ONE;
+    let mut point = Elem::<F>::ONE;
     let nonzero_points = F::ORDER - 1;
     for _ in 0..nonzero_points {
         if packed_xor_sum_is_zero(&scratch.state[..byte_len], F::BYTES) {
             roots.push(point);
         }
-        point = point.mul(F::GENERATOR);
+        point = point.mul(Elem::<F>::GENERATOR);
         ops::mul_elementwise_assign::<F>(&mut scratch.state[..byte_len], &scratch.step[..byte_len]);
     }
 

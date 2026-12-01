@@ -9,11 +9,6 @@
 
 use core::fmt;
 
-#[cfg(feature = "fft")]
-use butterfly_fft::error::{PlanError, TransformError};
-#[cfg(feature = "fft")]
-use butterfly_fft::ntt::NttError;
-
 mod hasse;
 
 pub use hasse::HasseError;
@@ -240,15 +235,20 @@ pub enum ProductError {
     Config(ConfigError),
     /// Supporting polynomial arithmetic failed.
     Polynomial(PolynomialError),
-    /// The requested transform domain cannot be constructed.
+    /// The requested transform size exceeds what the field can represent.
     #[cfg(feature = "fft")]
-    Plan(PlanError),
-    /// A conversion or transform buffer has inconsistent geometry.
+    Plan {
+        /// Rejected transform size, in elements.
+        size: usize,
+        /// Largest transform size the field admits, in elements.
+        cap: usize,
+    },
+    /// Reserved; not produced.
     #[cfg(feature = "fft")]
-    Transform(TransformError),
-    /// A multiplicative transform plan could not be built or executed.
+    Transform,
+    /// Reserved; not produced.
     #[cfg(feature = "fft")]
-    Ntt(NttError),
+    Ntt,
 }
 
 impl From<ConfigError> for ProductError {
@@ -266,36 +266,20 @@ impl From<PolynomialError> for ProductError {
     }
 }
 
-#[cfg(feature = "fft")]
-impl From<PlanError> for ProductError {
-    fn from(error: PlanError) -> Self {
-        Self::Plan(error)
-    }
-}
-
-#[cfg(feature = "fft")]
-impl From<TransformError> for ProductError {
-    fn from(error: TransformError) -> Self {
-        Self::Transform(error)
-    }
-}
-#[cfg(feature = "fft")]
-impl From<NttError> for ProductError {
-    fn from(error: NttError) -> Self {
-        Self::Ntt(error)
-    }
-}
 impl fmt::Display for ProductError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Config(error) => error.fmt(formatter),
             Self::Polynomial(error) => error.fmt(formatter),
             #[cfg(feature = "fft")]
-            Self::Plan(error) => error.fmt(formatter),
+            Self::Plan { size, cap } => write!(
+                formatter,
+                "transform size {size} exceeds the field's plan cap {cap}"
+            ),
             #[cfg(feature = "fft")]
-            Self::Ntt(error) => error.fmt(formatter),
+            Self::Ntt => formatter.write_str("a multiplicative transform plan failed"),
             #[cfg(feature = "fft")]
-            Self::Transform(error) => error.fmt(formatter),
+            Self::Transform => formatter.write_str("a transform buffer's geometry is inconsistent"),
         }
     }
 }
@@ -436,9 +420,14 @@ pub enum DomainError {
         /// The field's characteristic.
         characteristic: u64,
     },
-    /// A butterfly-fft plan could not represent the requested domain.
+    /// The requested domain size exceeds what the field's plan represents.
     #[cfg(feature = "fft")]
-    TransformPlan(PlanError),
+    TransformPlan {
+        /// Rejected domain size, in points.
+        size: usize,
+        /// Largest transform size the field admits, in points.
+        cap: usize,
+    },
     /// A point set / value vector length does not match the domain size.
     LengthMismatch {
         /// Length required by the domain.
@@ -451,13 +440,6 @@ pub enum DomainError {
 impl From<ConfigError> for DomainError {
     fn from(error: ConfigError) -> Self {
         Self::Config(error)
-    }
-}
-
-#[cfg(feature = "fft")]
-impl From<PlanError> for DomainError {
-    fn from(error: PlanError) -> Self {
-        Self::TransformPlan(error)
     }
 }
 
@@ -481,7 +463,10 @@ impl fmt::Display for DomainError {
                  found characteristic {characteristic}"
             ),
             #[cfg(feature = "fft")]
-            Self::TransformPlan(error) => error.fmt(formatter),
+            Self::TransformPlan { size, cap } => write!(
+                formatter,
+                "domain size {size} exceeds the field's plan cap {cap}"
+            ),
             Self::LengthMismatch { expected, found } => write!(
                 formatter,
                 "input has {found} entries, but the evaluation domain requires {expected}"
@@ -739,51 +724,6 @@ mod tests {
         assert_ne!(rendered[0], rendered[1]);
     }
 
-    #[cfg(feature = "fft")]
-    #[test]
-    fn product_errors_preserve_transform_failures() {
-        use butterfly_fft::ntt::NttPlan;
-        use butterfly_fft::transform::TransformPlan;
-        use fgf::{Gf8B, Goldilocks};
-
-        // An oversized additive plan names the log size and the cap.
-        let plan_error = TransformPlan::<Gf8B>::new(512).unwrap_err();
-        assert_eq!(
-            plan_error,
-            PlanError::DomainTooLarge {
-                log_size: 9,
-                cap: 8
-            }
-        );
-        assert_eq!(
-            ProductError::from(plan_error),
-            ProductError::Plan(plan_error)
-        );
-        let rendered_plan = format!("{}", ProductError::Plan(plan_error));
-        assert!(rendered_plan.contains('9') && rendered_plan.contains('8'));
-
-        // A short execution buffer names both lengths.
-        let plan = TransformPlan::<Gf8B>::new(8).expect("plan");
-        let mut short = vec![<Gf8B as fgf::field::Field>::Elem::ZERO; 3];
-        let transform_error = plan.forward(&mut short).unwrap_err();
-        assert!(matches!(
-            transform_error,
-            TransformError::BufferLength { .. }
-        ));
-        assert_eq!(
-            ProductError::from(transform_error),
-            ProductError::Transform(transform_error)
-        );
-        let rendered_transform = format!("{}", ProductError::Transform(transform_error));
-        assert!(rendered_transform.contains('8') && rendered_transform.contains('3'));
-
-        // A non-power-of-two NTT size is rejected before any table exists.
-        let ntt_error = NttPlan::<Goldilocks>::new(3).unwrap_err();
-        assert!(matches!(ntt_error, NttError::InvalidSize { .. }));
-        assert_eq!(ProductError::from(ntt_error), ProductError::Ntt(ntt_error));
-        assert!(format!("{}", ProductError::Ntt(ntt_error)).contains('3'));
-    }
-
     #[test]
     fn root_errors_preserve_their_cause() {
         assert_eq!(
@@ -864,20 +804,6 @@ mod tests {
         };
         assert!(format!("{mismatch}").contains("12") && format!("{mismatch}").contains('3'));
         assert_ne!(duplicate, not_subspace);
-    }
-
-    #[cfg(feature = "fft")]
-    #[test]
-    fn domain_errors_preserve_plan_failures() {
-        use butterfly_fft::transform::TransformPlan;
-        use fgf::Gf8B;
-
-        let plan_error = TransformPlan::<Gf8B>::new(512).unwrap_err();
-        assert_eq!(
-            DomainError::from(plan_error),
-            DomainError::TransformPlan(plan_error)
-        );
-        assert!(format!("{}", DomainError::TransformPlan(plan_error)).contains('9'));
     }
 
     #[test]

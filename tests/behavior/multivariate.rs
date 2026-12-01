@@ -4,24 +4,24 @@
 //! monomial orders, and the dense conversions each defend one contract of
 //! the new representation.
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{
     BivariatePolynomial, ConfigError, MonomialOrder, MultiIndex, Polynomial, SparsePolynomial, Term,
 };
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn gf8b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn gf8b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn term<F: FieldKernels, const N: usize>(
+fn term<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
     exponents: [usize; N],
-    coefficient: F::Elem,
+    coefficient: Elem<F>,
 ) -> Term<F, N> {
     Term {
         exponents: MultiIndex::new(exponents),
@@ -36,8 +36,8 @@ fn term<F: FieldKernels, const N: usize>(
 fn duplicate_terms_cancel_across_distinct_coordinates() {
     // The negated coefficients are p − value: over M31 that is
     // 2^31 − 1 − value, not small-integer arithmetic.
-    let minus_two = m31((<Mersenne31 as fgf::field::Field>::ORDER - 2) as u32);
-    let minus_seven = m31((<Mersenne31 as fgf::field::Field>::ORDER - 7) as u32);
+    let minus_two = m31((<Mersenne31 as fgf::Field>::ORDER - 2) as u32);
+    let minus_seven = m31((<Mersenne31 as fgf::Field>::ORDER - 7) as u32);
     let cancelled: SparsePolynomial<Mersenne31, 3> = SparsePolynomial::from_terms(vec![
         term::<Mersenne31, 3>([1, 0, 1], m31(2)),
         term::<Mersenne31, 3>([1, 0, 1], minus_two),
@@ -59,10 +59,10 @@ fn duplicate_terms_cancel_across_distinct_coordinates() {
 #[test]
 fn noncanonical_duplicates_compare_by_field_value() {
     let raw = SparsePolynomial::<Mersenne31, 1>::from_terms(vec![
-        term::<Mersenne31, 1>([0], mersenne31::Elem::from_raw(5)),
+        term::<Mersenne31, 1>([0], Elem::<Mersenne31>::from_raw(5)),
         term::<Mersenne31, 1>(
             [0],
-            mersenne31::Elem::from_raw((<Mersenne31 as fgf::field::Field>::ORDER as u32) + 5),
+            Elem::<Mersenne31>::from_raw((<Mersenne31 as fgf::Field>::ORDER as u32) + 5),
         ),
     ]);
     assert_eq!(raw.terms().len(), 1);

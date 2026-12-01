@@ -6,24 +6,24 @@
 //! dense conversions that must reject or normalize — each against exact
 //! terms or an independent scalar sum.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, Field};
 use poly_ring::{
     BivariatePolynomial, ConfigError, MonomialOrder, MultiIndex, Polynomial, SparsePolynomial, Term,
 };
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn term<F: FieldKernels, const N: usize>(
+fn term<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
     exponents: [usize; N],
-    coefficient: F::Elem,
+    coefficient: Elem<F>,
 ) -> Term<F, N> {
     Term {
         exponents: MultiIndex::new(exponents),

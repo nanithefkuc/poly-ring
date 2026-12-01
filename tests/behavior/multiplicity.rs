@@ -2,22 +2,22 @@
 //! oracle: structurally unrelated to the production path (scalar element
 //! loops only, no binomials, no translation powers, no remainder tree).
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::mersenne31;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
+
+use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::MultiplicityPlan;
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 
 /// The independent oracle: Taylor translation by the Horner recurrence on
 /// jets, one scalar element operation at a time.
-fn horner_jet<F: FieldKernels>(
-    coefficients: &[F::Elem],
-    point: F::Elem,
+fn horner_jet<F: FieldBuffer + fgf::HasGenerator>(
+    coefficients: &[Elem<F>],
+    point: Elem<F>,
     multiplicity: usize,
-) -> Vec<F::Elem> {
-    let mut jet = vec![F::Elem::ZERO; multiplicity];
+) -> Vec<Elem<F>> {
+    let mut jet = vec![Elem::<F>::ZERO; multiplicity];
     if multiplicity == 0 {
         return jet;
     }
@@ -31,11 +31,11 @@ fn horner_jet<F: FieldKernels>(
 }
 
 /// The full request oracle: every point's jet, concatenated in caller order.
-fn horner_weighted<F: FieldKernels>(
-    coefficients: &[F::Elem],
-    points: &[F::Elem],
+fn horner_weighted<F: FieldBuffer + fgf::HasGenerator>(
+    coefficients: &[Elem<F>],
+    points: &[Elem<F>],
     multiplicities: &[usize],
-) -> Vec<F::Elem> {
+) -> Vec<Elem<F>> {
     let mut expected = Vec::new();
     for (point, &multiplicity) in points.iter().zip(multiplicities) {
         expected.extend(horner_jet::<F>(coefficients, *point, multiplicity));
@@ -43,7 +43,7 @@ fn horner_weighted<F: FieldKernels>(
     expected
 }
 
-fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -56,15 +56,15 @@ fn noise<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
         .collect()
 }
 
-fn check_request<F: poly_ring::PolynomialField>(
-    coefficients: &[F::Elem],
-    points: &[F::Elem],
+fn check_request<F: poly_ring::PolynomialField + fgf::HasGenerator>(
+    coefficients: &[Elem<F>],
+    points: &[Elem<F>],
     multiplicities: &[usize],
 ) {
     let plan =
         MultiplicityPlan::<F>::new(points, multiplicities, coefficients.len() + 8).expect("plan");
     let mut scratch = plan.scratch(1).expect("scratch");
-    let mut output = vec![F::Elem::ZERO; plan.total_weight()];
+    let mut output = vec![Elem::<F>::ZERO; plan.total_weight()];
     plan.evaluate_into(coefficients, &mut scratch, &mut output)
         .expect("evaluate");
     assert_eq!(
@@ -77,26 +77,26 @@ fn check_request<F: poly_ring::PolynomialField>(
 /// request the properties make, so generated inputs cross the real
 /// remainder-tree and translation paths, not only the oracle.
 fn production_jet<F: poly_ring::PolynomialField>(
-    coefficients: &[F::Elem],
-    point: F::Elem,
+    coefficients: &[Elem<F>],
+    point: Elem<F>,
     multiplicity: usize,
-) -> Vec<F::Elem> {
+) -> Vec<Elem<F>> {
     let plan =
         MultiplicityPlan::<F>::new(&[point], &[multiplicity], coefficients.len()).expect("plan");
     let mut scratch = plan.scratch(1).expect("scratch");
-    let mut output = vec![F::Elem::ZERO; plan.total_weight()];
+    let mut output = vec![Elem::<F>::ZERO; plan.total_weight()];
     plan.evaluate_into(coefficients, &mut scratch, &mut output)
         .expect("evaluate");
     output
 }
 
-fn small_points<F: FieldKernels>(count: usize) -> Vec<F::Elem> {
+fn small_points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
     // Small canonical representatives as distinct points, by field value.
     (0..count)
         .map(|index| {
-            let mut current = F::Elem::ONE;
+            let mut current = Elem::<F>::ONE;
             for _ in 0..index {
-                current = current.add(F::Elem::ONE);
+                current = current.add(Elem::<F>::ONE);
             }
             current
         })
@@ -105,7 +105,7 @@ fn small_points<F: FieldKernels>(count: usize) -> Vec<F::Elem> {
 
 #[test]
 fn weighted_tree_matches_the_oracle_across_fields() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         for seed in 0..4 {
             let coefficients = noise::<F>(17 + 9 * seed, 0x5EED_0000 + seed as u64);
             let points = small_points::<F>(5);
@@ -157,8 +157,8 @@ fn offsets_and_ordering_follow_the_caller() {
     }
 }
 
-fn mersenne_zero() -> mersenne31::Elem {
-    <Mersenne31 as Field>::Elem::ZERO
+fn mersenne_zero() -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::ZERO
 }
 
 #[test]
@@ -200,10 +200,10 @@ fn degenerate_requests_hold_their_contracts() {
 
 #[test]
 fn scalar_and_batch_lanes_agree_for_distinct_polynomials() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         let batch = 4_usize;
         let count = 13_usize;
-        let lanes: Vec<Vec<F::Elem>> = (0..batch)
+        let lanes: Vec<Vec<Elem<F>>> = (0..batch)
             .map(|lane| noise::<F>(count, 0x5EED_0300 + lane as u64))
             .collect();
         let points = small_points::<F>(3);
@@ -227,7 +227,7 @@ fn scalar_and_batch_lanes_agree_for_distinct_polynomials() {
         // hold genuinely different polynomials so a lane-stride bug cannot
         // pass by accident.
         for (lane, coefficients) in lanes.iter().enumerate() {
-            let mut scalar = vec![F::Elem::ZERO; weight];
+            let mut scalar = vec![Elem::<F>::ZERO; weight];
             plan.evaluate_into(coefficients, &mut scratch, &mut scalar)
                 .expect("scalar evaluate");
             for (row, expected) in scalar.iter().enumerate() {
@@ -247,10 +247,13 @@ fn noncanonical_prime_lanes_evaluate_their_field_values() {
     const MODULUS: u32 = 0x7FFF_FFFF;
     // Lane values p (zero) and p + 5 (five), by raw lanes.
     let raw = [
-        mersenne31::Elem::from_raw(MODULUS),
-        mersenne31::Elem::from_raw(MODULUS + 5),
+        Elem::<Mersenne31>::from_raw(MODULUS),
+        Elem::<Mersenne31>::from_raw(MODULUS + 5),
     ];
-    let canonical = [mersenne31::Elem::from_raw(0), mersenne31::Elem::from_raw(5)];
+    let canonical = [
+        Elem::<Mersenne31>::from_raw(0),
+        Elem::<Mersenne31>::from_raw(5),
+    ];
     let points = small_points::<Mersenne31>(2);
     for coefficients in [raw, canonical] {
         let _ = coefficients;
@@ -279,7 +282,9 @@ fn noncanonical_prime_lanes_evaluate_their_field_values() {
         for lane in 0..2 {
             let offset = (row * 2 + lane) * Mersenne31::BYTES;
             assert_eq!(
-                <Mersenne31 as Field>::decode(&output[offset..offset + Mersenne31::BYTES]),
+                <Mersenne31 as fgf::FieldBuffer>::decode(
+                    &output[offset..offset + Mersenne31::BYTES]
+                ),
                 *expected
             );
         }
@@ -300,12 +305,12 @@ fn errors_reject_before_mutating_and_scratch_survives() {
     ));
     // Capacity violations.
     let small_plan = MultiplicityPlan::<Gf8B>::new(&points, &[2, 2], 4).unwrap();
-    let mut four = [<Gf8B as Field>::Elem::ZERO; 4];
+    let mut four = [Elem::<Gf8B>::ZERO; 4];
     assert!(matches!(
         small_plan.evaluate_into(&coefficients, &mut scratch, &mut four),
         Err(poly_ring::HasseError::CoefficientCapacityExceeded { .. })
     ));
-    let mut short = [<Gf8B as Field>::Elem::ZERO; 3];
+    let mut short = [Elem::<Gf8B>::ZERO; 3];
     assert!(matches!(
         plan.evaluate_into(&coefficients, &mut scratch, &mut short),
         Err(poly_ring::HasseError::LengthMismatch { .. })
@@ -326,7 +331,7 @@ fn errors_reject_before_mutating_and_scratch_survives() {
     assert!(sentinel.iter().all(|byte| *byte == 0xAB));
 
     // A valid run immediately after the errors proves the scratch is intact.
-    let mut output = vec![<Gf8B as Field>::Elem::ZERO; 4];
+    let mut output = vec![Elem::<Gf8B>::ZERO; 4];
     plan.evaluate_into(&coefficients, &mut scratch, &mut output)
         .expect("evaluate");
     assert_eq!(
@@ -340,7 +345,7 @@ fn errors_reject_before_mutating_and_scratch_survives() {
 /// value rows are the same evaluations) and with the scalar oracle.
 #[test]
 fn single_weight_lane_route_matches_the_descent_and_the_oracle() {
-    fn check<F: poly_ring::PolynomialField>() {
+    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
         for seed in 0..3 {
             let coefficients = noise::<F>(11 + 5 * seed, 0x5EED_0500 + seed as u64);
             let points = small_points::<F>(6);
@@ -349,7 +354,7 @@ fn single_weight_lane_route_matches_the_descent_and_the_oracle() {
 
             let lane_plan = MultiplicityPlan::<F>::new(&points, &ones, 24).expect("lane plan");
             let mut lane_scratch = lane_plan.scratch(1).expect("lane scratch");
-            let mut lane_output = vec![<F as Field>::Elem::ZERO; lane_plan.total_weight()];
+            let mut lane_output = vec![Elem::<F>::ZERO; lane_plan.total_weight()];
             lane_plan
                 .evaluate_into(&coefficients, &mut lane_scratch, &mut lane_output)
                 .expect("lane evaluation");
@@ -357,7 +362,7 @@ fn single_weight_lane_route_matches_the_descent_and_the_oracle() {
             let descent_plan =
                 MultiplicityPlan::<F>::new(&points, &twos, 11 + 5 * seed).expect("descent plan");
             let mut descent_scratch = descent_plan.scratch(1).expect("descent scratch");
-            let mut descent_output = vec![<F as Field>::Elem::ZERO; descent_plan.total_weight()];
+            let mut descent_output = vec![Elem::<F>::ZERO; descent_plan.total_weight()];
             descent_plan
                 .evaluate_into(&coefficients, &mut descent_scratch, &mut descent_output)
                 .expect("descent evaluation");
@@ -397,7 +402,7 @@ proptest! {
         let f = noise::<Mersenne31>(9, seed);
         let g = noise::<Mersenne31>(7, seed ^ 0x5EED);
         let point = noise::<Mersenne31>(1, seed ^ 0xBEEF)[0];
-        let product: Vec<mersenne31::Elem> = {
+        let product: Vec<Elem::<Mersenne31>> = {
             let mut coefficients = vec![mersenne_zero(); f.len() + g.len()];
             for (i, a) in f.iter().enumerate() {
                 for (j, b) in g.iter().enumerate() {
@@ -437,7 +442,7 @@ proptest! {
         let plan = MultiplicityPlan::<Gf16>::new(&[a, shifted], &[f.len(), 1], f.len())
             .expect("plan");
         let mut scratch = plan.scratch(1).expect("scratch");
-        let mut output = vec![fgf::gf16::Elem::ZERO; plan.total_weight()];
+        let mut output = vec![Elem::<Gf16>::ZERO; plan.total_weight()];
         plan.evaluate_into(&f, &mut scratch, &mut output)
             .expect("evaluate");
         let jet = &output[..f.len()];
@@ -445,12 +450,12 @@ proptest! {
         let oracle_jet = horner_jet::<Gf16>(&f, a, f.len());
         prop_assert_eq!(jet, oracle_jet.as_slice());
         // f(a + h) = Σ_j D^[j]f(a) · h^j.
-        let mut value = fgf::gf16::Elem::ZERO;
+        let mut value = Elem::<Gf16>::ZERO;
         for (j, derivative) in jet.iter().enumerate() {
-            value = value.add(derivative.mul(h.pow(j as u64)));
+            value = value.add(derivative.mul(h.pow(j as u128)));
         }
         prop_assert_eq!(value, value_at_shifted);
-        let mut direct = fgf::gf16::Elem::ZERO;
+        let mut direct = Elem::<Gf16>::ZERO;
         for coefficient in f.iter().rev() {
             direct = direct.mul(shifted).add(*coefficient);
         }
@@ -468,7 +473,7 @@ proptest! {
         // and the neighbouring weights are all generated, and the whole
         // request goes through check_request — production plan against the
         // Horner-jet oracle — over a binary and a prime field.
-        fn check<F: poly_ring::PolynomialField>(seed: u64, count: usize, multiplicity: usize) {
+        fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>(seed: u64, count: usize, multiplicity: usize) {
             let coefficients = noise::<F>(count, seed);
             let points = noise::<F>(3, seed ^ 0x600D);
             check_request::<F>(&coefficients, &points, &[multiplicity, 1, multiplicity - 16]);

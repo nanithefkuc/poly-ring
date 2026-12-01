@@ -1,18 +1,21 @@
 //! Finite-field factorization contracts and independent reconstruction checks.
 
-use fgf::field::Elem;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
 use poly_ring::{BaseFieldRoots, FactorizationError, Polynomial, base_field_roots};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn power<F: fgf::kernel::FieldKernels>(factor: &Polynomial<F>, exponent: usize) -> Polynomial<F> {
+fn power<F: fgf::FieldBuffer + fgf::HasGenerator>(
+    factor: &Polynomial<F>,
+    exponent: usize,
+) -> Polynomial<F> {
     let mut result = Polynomial::one().expect("one");
     for _ in 0..exponent {
         result = result.multiply(factor).expect("product");

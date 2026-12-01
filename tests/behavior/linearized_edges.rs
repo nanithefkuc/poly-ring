@@ -15,13 +15,13 @@
 //! 2^16` which fits in `usize` on every tier target. The branch exists
 //! as a defensive check.
 
+use crate::fields::{Gf8B, Gf16};
+use fgf::Elem;
 use fgf::Field;
-use fgf::field::Elem;
-use fgf::{Gf8B, Gf16, gf8b};
 use poly_ring::{Polynomial, RootError, linearized_roots};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
 /// The zero linearized polynomial with a nonzero affine constant has no
@@ -104,19 +104,17 @@ fn degree_4_linearized_verified_against_chien() {
 /// several affine cosets matches the Chien scan (`element_key` order).
 #[test]
 fn g16_varying_affine_constant_matches_chien() {
-    use fgf::gf16;
-
-    let mut coefficients = vec![gf16::Elem::from_raw(0); 9];
-    coefficients[1] = gf16::Elem::from_raw(1);
-    coefficients[2] = gf16::Elem::from_raw(1);
-    coefficients[4] = gf16::Elem::from_raw(1);
-    coefficients[8] = gf16::Elem::from_raw(1);
+    let mut coefficients = vec![Elem::<Gf16>::from_raw(0); 9];
+    coefficients[1] = Elem::<Gf16>::from_raw(1);
+    coefficients[2] = Elem::<Gf16>::from_raw(1);
+    coefficients[4] = Elem::<Gf16>::from_raw(1);
+    coefficients[8] = Elem::<Gf16>::from_raw(1);
     let linearized = Polynomial::<Gf16>::from_coefficients(&coefficients).expect("L");
     for affine in [
-        gf16::Elem::from_raw(0),
-        gf16::Elem::from_raw(5),
-        gf16::Elem::from_raw(0x13),
-        gf16::Elem::from_raw(0x81),
+        Elem::<Gf16>::from_raw(0),
+        Elem::<Gf16>::from_raw(5),
+        Elem::<Gf16>::from_raw(0x13),
+        Elem::<Gf16>::from_raw(0x81),
     ] {
         let roots = linearized_roots(&linearized, affine).expect("roots");
         let shifted = {

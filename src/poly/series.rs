@@ -1,13 +1,14 @@
 //! Truncated power-series arithmetic: Newton inversion and series division.
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 use crate::error::PolynomialError;
+use crate::fields::characteristic;
 
 use super::dense::Polynomial;
 
-impl<F: FieldKernels> Polynomial<F> {
+impl<F: FieldBuffer> Polynomial<F> {
     /// Return `self^{-1} mod x^t` by Newton doubling.
     ///
     /// The Newton step is `b ← b·(2 − a·b) mod x^{2k}`: if `a·b ≡ 1 (mod
@@ -42,11 +43,11 @@ impl<F: FieldKernels> Polynomial<F> {
             });
         }
         let mut inverse = Self::constant(constant.inv())?;
-        let two = Self::constant(F::Elem::ONE.add(F::Elem::ONE))?;
+        let two = Self::constant(Elem::<F>::ONE.add(Elem::<F>::ONE))?;
         let mut precision = 1_usize;
         while precision < t {
             let doubled = precision.saturating_mul(2).min(t);
-            if F::CHARACTERISTIC == 2 {
+            if characteristic::<F>() == 2 {
                 // b ← a·b², the characteristic-two collapse of the general
                 // update.
                 let squared = inverse.multiply_truncated(&inverse, doubled)?;
@@ -55,7 +56,7 @@ impl<F: FieldKernels> Polynomial<F> {
                 // b ← b·(2 − a·b), keeping coefficients below the doubled
                 // precision throughout.
                 let product = self.multiply_truncated(&inverse, doubled)?;
-                let correction = two.add_scaled(F::Elem::ONE.neg(), &product)?;
+                let correction = two.add_scaled(Elem::<F>::ONE.neg(), &product)?;
                 inverse = inverse.multiply_truncated(&correction, doubled)?;
             }
             precision = doubled;
@@ -96,7 +97,7 @@ impl<F: FieldKernels> Polynomial<F> {
 /// Returns [`PolynomialError::ZeroConstantTerm`] when `b`'s constant
 /// coefficient is zero and [`PolynomialError::Config`] when an intermediate
 /// buffer cannot be reserved.
-pub fn series_divide<F: FieldKernels>(
+pub fn series_divide<F: FieldBuffer>(
     a: &Polynomial<F>,
     b: &Polynomial<F>,
     t: usize,

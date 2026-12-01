@@ -7,10 +7,12 @@
 //! `alekhnovich_roots_into`, with the two lifters cross-checked against
 //! each other on shared inputs.
 
+mod fields;
+use fgf::Elem;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use fgf::{Gf8B, gf8b};
+use crate::fields::Gf8B;
 use poly_ring::{
     Polynomial, RootError, RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots,
     roth_ruckenstein_roots_into,
@@ -97,17 +99,17 @@ fn reject_matching<R>(size: usize, skip: usize, operation: impl FnOnce() -> R) -
     operation()
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn poly(coefficients: &[gf8b::Elem]) -> Polynomial<Gf8B> {
+fn poly(coefficients: &[Elem<Gf8B>]) -> Polynomial<Gf8B> {
     Polynomial::from_coefficients(coefficients).expect("polynomial")
 }
 
 /// Rows of `prod_j (Y + root_j)` by synthetic multiplication over the
 /// `Y`-coefficient rows.
-fn rows_with_roots(roots: &[&[gf8b::Elem]]) -> Vec<Polynomial<Gf8B>> {
+fn rows_with_roots(roots: &[&[Elem<Gf8B>]]) -> Vec<Polynomial<Gf8B>> {
     let width = roots.len() + 1;
     let mut rows = vec![Polynomial::one().expect("one")];
     rows.resize_with(width, Polynomial::zero);
@@ -130,6 +132,7 @@ fn rows_with_roots(roots: &[&[gf8b::Elem]]) -> Vec<Polynomial<Gf8B>> {
 /// `Q(X, Y) = Y^2 + f(X)^2` with `f` nonconstant: the unique bounded root
 /// is `f` itself, and the half-precision transforms vanish identically, so
 /// the traversal keeps affine families without recursing on them.
+#[cfg(feature = "fft")]
 fn square_rows() -> Vec<Polynomial<Gf8B>> {
     let f = poly(&[b(0x5), b(0x3)]);
     let squared = f.multiply(&f).expect("square");

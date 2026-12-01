@@ -5,7 +5,9 @@
 //! derivative factor table (whose prime-multiple rows vanish), and the
 //! reservation failures that surface only once every earlier table fits.
 
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+mod fields;
+use fgf::Elem;
+use fields::{Gf8B, Mersenne31};
 use poly_ring::{
     ConfigError, DerivativePlan, DomainError, EvalError, FactorizationError, HasseError,
     HermiteError, JetPlan, MULTIPOINT_LANE_STEP_CROSSOVER, ModulusPlan, MultiplicityPlan,
@@ -15,12 +17,12 @@ use poly_ring::{
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
 // ── Test-only failing allocator ───────────────────────────────────────────────
@@ -283,11 +285,15 @@ fn multiplicity_scratch_reports_leaf_staging_reservation_failure() {
 #[test]
 fn jet_scratch_reports_scalar_output_reservation_failure() {
     let plan = JetPlan::<Gf8B>::new(b(3), 3, 8).expect("jet plan");
-    // The scalar-output staging is the twenty-first three-byte reservation:
-    // two operand-lane and six convolution-lane buffers precede the twelve
-    // recursion slots.
+    // The scalar-output staging follows two operand-lane buffers and the
+    // twelve recursion slots. Transform-disabled builds have no cached
+    // convolution buffers before them.
+    #[cfg(feature = "fft")]
+    let allowed = 19;
+    #[cfg(not(feature = "fft"))]
+    let allowed = 14;
     drop(plan.scratch(1).expect("warm-up"));
-    let error = refuse_after(3, 19, || plan.scratch(1)).expect_err("scalar output");
+    let error = refuse_after(3, allowed, || plan.scratch(1)).expect_err("scalar output");
     assert_eq!(
         error,
         HasseError::AllocationFailed {
@@ -302,10 +308,15 @@ fn jet_scratch_reports_scalar_output_reservation_failure() {
 #[test]
 fn prime_jet_scratch_reports_scalar_output_reservation_failure() {
     let plan = JetPlan::<Mersenne31>::new(m31(3), 2, 8).expect("jet plan");
-    // Four-byte elements double every staging size; the scalar-output
-    // staging is the twenty-fifth eight-byte reservation on this path.
+    // Four-byte elements double every staging size; only the recursion
+    // slots match eight bytes before the scalar-output staging in a
+    // transform-disabled build.
+    #[cfg(feature = "fft")]
+    let allowed = 25;
+    #[cfg(not(feature = "fft"))]
+    let allowed = 14;
     drop(plan.scratch(1).expect("warm-up"));
-    let error = refuse_after(8, 24, || plan.scratch(1)).expect_err("scalar output");
+    let error = refuse_after(8, allowed, || plan.scratch(1)).expect_err("scalar output");
     assert_eq!(
         error,
         HasseError::AllocationFailed {
@@ -365,7 +376,7 @@ fn multipoint_evaluation_reports_value_reservation_failure() {
     let points: Vec<_> = (1_u8..=17).map(b).collect();
     let polynomial =
         Polynomial::<Gf8B>::from_coefficients(&[b(1), b(0), b(1)]).expect("polynomial");
-    let element_bytes = std::mem::size_of::<gf8b::Elem>();
+    let element_bytes = std::mem::size_of::<Elem<Gf8B>>();
     let mut values = Vec::new();
     let mut scratch = MultipointScratch::new();
     let error = refuse_after(element_bytes * 17, 0, || {

@@ -1,14 +1,14 @@
 //! Euclidean division, exact division, and modular reduction.
 
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 
 use crate::error::{ConfigError, PolynomialError};
 use crate::geometry::try_zeroed;
 
 use super::dense::Polynomial;
 
-impl<F: FieldKernels> Polynomial<F> {
+impl<F: FieldBuffer> Polynomial<F> {
     /// Divide by `divisor`, returning quotient and remainder.
     ///
     /// # Errors
@@ -32,7 +32,7 @@ impl<F: FieldKernels> Polynomial<F> {
         }
 
         let quotient_count = dividend_degree - divisor_degree + 1;
-        let mut quotient = try_zeroed::<F::Elem>("polynomial quotient", quotient_count)?;
+        let mut quotient = try_zeroed::<Elem<F>>("polynomial quotient", quotient_count)?;
         let mut remainder = self.clone();
         let divisor_leading_inverse = divisor
             .leading_coefficient()
@@ -178,7 +178,7 @@ impl<F: FieldKernels> Polynomial<F> {
     ///
     /// Returns [`PolynomialError::Config`] when the shifted buffer cannot be
     /// reserved.
-    pub fn scaled_shifted(&self, scale: F::Elem, shift: usize) -> Result<Self, PolynomialError> {
+    pub fn scaled_shifted(&self, scale: Elem<F>, shift: usize) -> Result<Self, PolynomialError> {
         let mut result = Self::zero();
         result.add_scaled_packed_at(scale, self.as_packed(), shift)?;
         Ok(result)

@@ -11,9 +11,12 @@
 //! wrapper, driving both the forced divide-and-conquer path and the
 //! default-crossover delegation to prefix lifting.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{FanPaar8, Gf8B, Gf8D, Gf16, Gf32, Goldilocks, QuadMersenne31};
+mod fields;
+use fgf::FieldBuffer;
+use fgf::{Elem, Field, FieldElem};
+#[cfg(feature = "fft")]
+use fields::Gf8B;
+use fields::{FanPaar8, Gf8D, Gf16, Gf32, Goldilocks, QuadMersenne31};
 use poly_ring::{
     BaseFieldRoots, BinaryRootScratch, Polynomial, RootError, RothRuckensteinLimits,
     RothRuckensteinScratch, base_field_roots, binary_field_roots_into, roth_ruckenstein_roots,
@@ -25,24 +28,24 @@ use poly_ring::{AlekhnovichLimits, AlekhnovichScratch, alekhnovich_roots, alekhn
 
 /// The generator raised to `exponent`, the one constructor every field here
 /// shares.
-fn element<F: Field>(exponent: u64) -> F::Elem {
-    F::GENERATOR.pow(exponent)
+fn element<F: Field + fgf::HasGenerator>(exponent: u64) -> Elem<F> {
+    Elem::<F>::GENERATOR.pow(u128::from(exponent))
 }
 
-fn one<F: Field>() -> F::Elem {
-    F::Elem::ONE
+fn one<F: Field>() -> Elem<F> {
+    Elem::<F>::ONE
 }
 
-fn zero<F: Field>() -> F::Elem {
-    F::Elem::ZERO
+fn zero<F: Field>() -> Elem<F> {
+    Elem::<F>::ZERO
 }
 
-fn poly<F: FieldKernels>(coefficients: &[F::Elem]) -> Polynomial<F> {
+fn poly<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Polynomial<F> {
     Polynomial::from_coefficients(coefficients).expect("coefficients build a polynomial")
 }
 
 /// Rows of `prod_k (Y + f_k(X))` over the `Y`-coefficient rows.
-fn rows_with_roots<F: FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial<F>> {
+fn rows_with_roots<F: FieldBuffer + fgf::HasGenerator>(roots: &[&[Elem<F>]]) -> Vec<Polynomial<F>> {
     let width = roots.len() + 1;
     let mut rows = vec![poly::<F>(&[one::<F>()])];
     rows.resize_with(width, Polynomial::zero);
@@ -62,7 +65,10 @@ fn rows_with_roots<F: FieldKernels>(roots: &[&[F::Elem]]) -> Vec<Polynomial<F>> 
     rows
 }
 
-fn compose_is_zero<F: FieldKernels>(rows: &[Polynomial<F>], candidate: &Polynomial<F>) -> bool {
+fn compose_is_zero<F: FieldBuffer + fgf::HasGenerator>(
+    rows: &[Polynomial<F>],
+    candidate: &Polynomial<F>,
+) -> bool {
     let mut composition = Polynomial::<F>::zero();
     for row in rows.iter().rev() {
         composition = composition.multiply(candidate).expect("multiply");
@@ -87,22 +93,22 @@ fn default_limits() -> AlekhnovichLimits {
 }
 
 /// Every element of a small field: zero plus the powers of the generator.
-fn field_elements<F: Field>() -> Vec<F::Elem> {
+fn field_elements<F: Field + fgf::HasGenerator>() -> Vec<Elem<F>> {
     let order = usize::try_from(F::ORDER).expect("small field order");
-    let mut elements = vec![F::Elem::ZERO];
-    let mut power = F::Elem::ONE;
+    let mut elements = vec![Elem::<F>::ZERO];
+    let mut power = Elem::<F>::ONE;
     for _ in 1..order {
         elements.push(power);
-        power = power.mul(F::GENERATOR);
+        power = power.mul(Elem::<F>::GENERATOR);
     }
     elements
 }
 
 /// Coefficients `(c1, c2)` such that `c1 + c2·Y + Y^2` has no root in the
 /// field, found by a fixed-order scan over the generator basis.
-fn rootless_y_quadratic<F: FieldKernels>() -> (F::Elem, F::Elem) {
+fn rootless_y_quadratic<F: FieldBuffer + fgf::HasGenerator>() -> (Elem<F>, Elem<F>) {
     let elements = field_elements::<F>();
-    let nonzero: Vec<F::Elem> = elements[1..].to_vec();
+    let nonzero: Vec<Elem<F>> = elements[1..].to_vec();
     for &c1 in &nonzero {
         for &c2 in &nonzero {
             let rooted = elements.iter().any(|&y| {
@@ -119,7 +125,7 @@ fn rootless_y_quadratic<F: FieldKernels>() -> (F::Elem, F::Elem) {
 
 /// The planted roots as a frozen-order list, sorted by the canonical
 /// little-endian element key the whole crate shares.
-fn planted_list<F: FieldKernels>(roots: &[F::Elem]) -> Vec<F::Elem> {
+fn planted_list<F: FieldBuffer + fgf::HasGenerator>(roots: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut list = roots.to_vec();
     list.sort_by_key(|root| poly_ring::internals::element_key::<F>(*root));
     list.dedup();
@@ -629,8 +635,8 @@ fn base_field_roots_gf16_wrapper_shapes() {
 /// wrapper agrees.
 #[test]
 fn base_field_roots_new_fields_split_deep_products() {
-    fn deep_split<F: FieldKernels>(exponents: &[u64], changed_exponent: u64) {
-        let elements: Vec<F::Elem> = exponents.iter().map(|&e| element::<F>(e)).collect();
+    fn deep_split<F: FieldBuffer + fgf::HasGenerator>(exponents: &[u64], changed_exponent: u64) {
+        let elements: Vec<Elem<F>> = exponents.iter().map(|&e| element::<F>(e)).collect();
         let mut polynomial = poly::<F>(&[one::<F>()]);
         for root in &elements {
             polynomial = polynomial.multiply_x_plus(*root).expect("X + root");
@@ -673,10 +679,10 @@ fn base_field_roots_new_fields_split_deep_products() {
 /// polynomial reports the whole field.
 #[test]
 fn base_field_roots_prime_fields_keep_linear_factors() {
-    fn prime_shapes<F: FieldKernels>() {
+    fn prime_shapes<F: FieldBuffer + fgf::HasGenerator>() {
         let first = element::<F>(1);
         let second = element::<F>(3);
-        let linear = |root: F::Elem| poly::<F>(&[root.neg(), one::<F>()]);
+        let linear = |root: Elem<F>| poly::<F>(&[root.neg(), one::<F>()]);
         let product = linear(first)
             .multiply(&linear(second))
             .expect("linear product");

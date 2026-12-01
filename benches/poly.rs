@@ -1,13 +1,17 @@
 //! Product, division, gcd/EEA, series, root, and evaluation benchmarks.
 
+#[path = "../tests/fields/mod.rs"]
+mod fields;
+
 use criterion::{Criterion, criterion_group, criterion_main};
-use fgf::{Gf8B, Gf16};
+use fgf::Elem;
+use fields::{Gf8B, Gf16};
 use poly_ring::Polynomial;
 
-fn noise_poly<F: fgf::kernel::FieldKernels>(len: usize, seed: u64) -> Polynomial<F> {
+fn noise_poly<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
     // Fixed-seed LCG in fgf's noise shape: deterministic coefficients.
     let mut state = seed;
-    let coefficients: Vec<F::Elem> = (0..len)
+    let coefficients: Vec<Elem<F>> = (0..len)
         .map(|_| {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
@@ -61,7 +65,7 @@ fn divide_and_gcd(c: &mut Criterion) {
 fn series(c: &mut Criterion) {
     let mut group = c.benchmark_group("series");
     let mut unit = noise_poly::<Gf16>(512, 0x5EED_0007);
-    unit.set_coefficient(0, <Gf16 as fgf::field::Field>::Elem::ONE)
+    unit.set_coefficient(0, Elem::<Gf16>::ONE)
         .expect("unit constant");
     group.bench_function("inverse_mod_x/512", |b| {
         b.iter(|| unit.inverse_mod_x_power(512).expect("inverse"))

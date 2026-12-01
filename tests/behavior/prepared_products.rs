@@ -4,14 +4,14 @@
 
 //! Prepared products behavior and error boundaries.
 
-use fgf::field::{Elem, Field};
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::{ConfigError, ConvolutionScratch, ProductError, multiply_rows_into};
 
 use crate::oracles;
 
-fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
+fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
     for (slot, value) in packed.chunks_exact_mut(F::BYTES).zip(coefficients) {
         F::encode(slot, *value);
@@ -19,9 +19,12 @@ fn pack<F: FieldKernels>(coefficients: &[F::Elem]) -> Vec<u8> {
     packed
 }
 
-fn scalar_product<F: FieldKernels>(left: &[F::Elem], right: &[F::Elem]) -> Vec<F::Elem> {
+fn scalar_product<F: FieldBuffer + fgf::HasGenerator>(
+    left: &[Elem<F>],
+    right: &[Elem<F>],
+) -> Vec<Elem<F>> {
     let full = left.len() + right.len() - 1;
-    let mut product = vec![F::Elem::ZERO; full];
+    let mut product = vec![Elem::<F>::ZERO; full];
     for (i, a) in left.iter().enumerate() {
         for (j, b) in right.iter().enumerate() {
             product[i + j] = product[i + j].add(a.mul(*b));
@@ -30,7 +33,7 @@ fn scalar_product<F: FieldKernels>(left: &[F::Elem], right: &[F::Elem]) -> Vec<F
     product
 }
 
-fn check_product<F: poly_ring::PolynomialField>() {
+fn check_product<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
     // Grown scratch: prepare small, then run a larger geometry inside a
     // bigger scratch built by growing through repeated exact runs.
     let left = oracles::noise::<F>(65, 0xE501);

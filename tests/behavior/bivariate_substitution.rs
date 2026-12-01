@@ -6,22 +6,23 @@
 //! packed-row validation, divide-by-`X` propagation, and the fast batched
 //! form — each against exact rows or an independent evaluation check.
 
+use crate::fields::{Gf8B, Mersenne31};
+use fgf::Elem;
+use fgf::Field;
+use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
-use fgf::field::Elem;
-use fgf::field::Field;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Mersenne31, gf8b, mersenne31};
+use fgf::FieldElem;
 use poly_ring::{BivariatePolynomial, ConfigError, Polynomial, PolynomialError};
 
-fn m31(value: u32) -> mersenne31::Elem {
-    mersenne31::Elem::from_raw(value)
+fn m31(value: u32) -> Elem<Mersenne31> {
+    Elem::<Mersenne31>::from_raw(value)
 }
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn rows<F: FieldKernels>(rows: &[&[F::Elem]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -145,21 +146,21 @@ fn affine_substitution_drops_overflowing_products() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_substitution_drops_overflowing_products() {
-    use butterfly_fft::kernel::ButterflyKernels;
-    use fgf::Gf16;
+    use crate::fields::Gf16;
+    use fgf::binary::BinaryField;
     use poly_ring::PolynomialProductScratch;
 
     fn check<F>()
     where
-        F: FieldKernels + ButterflyKernels,
+        F: FieldBuffer + fgf::HasGenerator + BinaryField,
     {
         let q = BivariatePolynomial::<F>::from_y_coefficients(vec![
-            Polynomial::from_coefficients(&[F::Elem::ONE]).expect("row"),
-            Polynomial::from_coefficients(&[F::GENERATOR]).expect("row"),
-            Polynomial::from_coefficients(&[F::Elem::ONE]).expect("row"),
+            Polynomial::from_coefficients(&[Elem::<F>::ONE]).expect("row"),
+            Polynomial::from_coefficients(&[Elem::<F>::GENERATOR]).expect("row"),
+            Polynomial::from_coefficients(&[Elem::<F>::ONE]).expect("row"),
         ]);
-        let prefix =
-            Polynomial::<F>::from_coefficients(&[F::Elem::ONE, F::GENERATOR]).expect("prefix");
+        let prefix = Polynomial::<F>::from_coefficients(&[Elem::<F>::ONE, Elem::<F>::GENERATOR])
+            .expect("prefix");
         let mut scratch = PolynomialProductScratch::<F>::new();
         let scalar = q
             .substitute_y_affine_truncated(&prefix, usize::MAX, 8)
@@ -288,22 +289,24 @@ fn scaled_shifted_add_widens_and_shifts_rows() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_substitution_matches_scalar_over_binary_fields() {
-    use butterfly_fft::kernel::ButterflyKernels;
-    use fgf::Gf16;
+    use crate::fields::Gf16;
+    use fgf::binary::BinaryField;
     use poly_ring::PolynomialProductScratch;
 
     fn check<F>()
     where
-        F: FieldKernels + ButterflyKernels,
+        F: FieldBuffer + fgf::HasGenerator + BinaryField,
     {
         let q = BivariatePolynomial::<F>::from_y_coefficients(vec![
-            Polynomial::from_coefficients(&[F::GENERATOR, F::Elem::ONE]).expect("row"),
-            Polynomial::from_coefficients(&[F::GENERATOR.pow(3)]).expect("row"),
-            Polynomial::from_coefficients(&[F::Elem::ONE]).expect("row"),
+            Polynomial::from_coefficients(&[Elem::<F>::GENERATOR, Elem::<F>::ONE]).expect("row"),
+            Polynomial::from_coefficients(&[Elem::<F>::GENERATOR.pow(3)]).expect("row"),
+            Polynomial::from_coefficients(&[Elem::<F>::ONE]).expect("row"),
         ]);
-        let prefix =
-            Polynomial::<F>::from_coefficients(&[F::GENERATOR.pow(2), F::GENERATOR.pow(5)])
-                .expect("prefix");
+        let prefix = Polynomial::<F>::from_coefficients(&[
+            Elem::<F>::GENERATOR.pow(2),
+            Elem::<F>::GENERATOR.pow(5),
+        ])
+        .expect("prefix");
         let mut scratch = PolynomialProductScratch::<F>::new();
         for tail_degree in [0_usize, 1, 2] {
             for coefficient_count in [3_usize, 5, 9] {

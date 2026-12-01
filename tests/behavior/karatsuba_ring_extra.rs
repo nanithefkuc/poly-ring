@@ -9,20 +9,22 @@
 //! specific operand shapes; the ring skips trigger in truncated products
 //! with zero or out-of-range factor coefficients.
 
-use fgf::field::Field;
-use fgf::{Gf8B, Gf16, Mersenne31, gf8b, gf16};
+use crate::fields::{Gf8B, Gf16, Mersenne31};
+use fgf::Elem;
+use fgf::Field;
+use fgf::FieldBuffer;
 use poly_ring::Polynomial;
 use poly_ring::internals::karatsuba_multiply;
 
 use crate::oracles;
 use oracles::{naive_multiply, noise, noise_poly};
 
-fn b(value: u8) -> gf8b::Elem {
-    gf8b::Elem::from_raw(value)
+fn b(value: u8) -> Elem<Gf8B> {
+    Elem::<Gf8B>::from_raw(value)
 }
 
-fn g16(value: u16) -> gf16::Elem {
-    gf16::Elem::from_raw(value)
+fn g16(value: u16) -> Elem<Gf16> {
+    Elem::<Gf16>::from_raw(value)
 }
 
 /// Karatsuba products match the naive oracle across the recursion shapes
@@ -137,7 +139,7 @@ fn compose_linear_matches_pointwise_evaluation() {
         let bytes = key.to_le_bytes();
         let x = Gf8B::decode(&bytes[..Gf8B::BYTES]);
         let at = linear.mul(x);
-        let mut want = <Gf8B as Field>::Elem::ZERO;
+        let mut want = Elem::<Gf8B>::ZERO;
         for coefficient in coefficients.iter().rev() {
             want = want.mul(at).add(*coefficient);
         }
@@ -149,7 +151,7 @@ fn compose_linear_matches_pointwise_evaluation() {
         let bytes = key.to_le_bytes();
         let x = Gf8B::decode(&bytes[..Gf8B::BYTES]);
         let at = b(5).add(linear.mul(x));
-        let mut want = <Gf8B as Field>::Elem::ZERO;
+        let mut want = Elem::<Gf8B>::ZERO;
         for coefficient in coefficients.iter().rev() {
             want = want.mul(at).add(*coefficient);
         }

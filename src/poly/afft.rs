@@ -11,13 +11,13 @@ use alloc::vec::Vec;
 use butterfly_fft::basis::{
     conversion_scratch_elements, monomial_to_novel_bytes_scratch, novel_to_monomial_bytes_scratch,
 };
-use butterfly_fft::kernel::ButterflyKernels;
 use butterfly_fft::transform::TransformPlan;
-use fgf::field::Elem as _;
 use fgf::ops;
+use fgf::{Elem, FieldBuffer, binary::BinaryField};
 
 use super::ring::binomial_odd;
 use crate::error::{ConfigError, ProductError};
+use crate::geometry::{checked_buffer_len, checked_product};
 use crate::poly::dense::Polynomial;
 
 /// AFFT product crossover in full-product coefficients, one to three packed products. See `BENCHMARKS.md`.
@@ -56,7 +56,7 @@ pub enum ProductStrategy {
 }
 
 /// Reusable transform and byte-row storage for polynomial products.
-pub struct PolynomialProductScratch<F: ButterflyKernels> {
+pub struct PolynomialProductScratch<F: BinaryField + FieldBuffer> {
     plan: Option<TransformPlan<F>>,
     operands: Vec<u8>,
     products: Vec<u8>,
@@ -66,7 +66,7 @@ pub struct PolynomialProductScratch<F: ButterflyKernels> {
     pub(crate) affine_pairs: Vec<(usize, usize)>,
 }
 
-impl<F: ButterflyKernels> PolynomialProductScratch<F> {
+impl<F: BinaryField + FieldBuffer> PolynomialProductScratch<F> {
     /// Construct empty product scratch.
     #[must_use]
     pub const fn new() -> Self {
@@ -94,13 +94,13 @@ impl<F: ButterflyKernels> PolynomialProductScratch<F> {
     }
 }
 
-impl<F: ButterflyKernels> Default for PolynomialProductScratch<F> {
+impl<F: BinaryField + FieldBuffer> Default for PolynomialProductScratch<F> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<F: ButterflyKernels> core::fmt::Debug for PolynomialProductScratch<F> {
+impl<F: BinaryField + FieldBuffer> core::fmt::Debug for PolynomialProductScratch<F> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter
             .debug_struct("PolynomialProductScratch")
@@ -119,9 +119,9 @@ impl<F: ButterflyKernels> core::fmt::Debug for PolynomialProductScratch<F> {
 ///
 /// # Errors
 ///
-/// Returns [`ProductError`] when storage geometry fails, the transform plan
-/// cannot be built, or a conversion buffer has inconsistent geometry.
-pub fn multiply_batch_truncated_into<F: ButterflyKernels>(
+/// Returns [`ProductError`] when storage geometry fails or the transform size
+/// exceeds the field's plan cap.
+pub fn multiply_batch_truncated_into<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     pairs: &[(&Polynomial<F>, &Polynomial<F>)],
     coefficient_count: usize,
@@ -142,8 +142,8 @@ pub fn multiply_batch_truncated_into<F: ButterflyKernels>(
 ///
 /// # Errors
 ///
-/// Returns [`ProductError`] when storage geometry fails, the transform plan
-/// cannot be built, or a conversion buffer has inconsistent geometry.
+/// Returns [`ProductError`] when storage geometry fails or the transform size
+/// exceeds the field's plan cap.
 ///
 /// # Panics
 ///
@@ -161,7 +161,7 @@ pub fn multiply_batch_truncated_indexed_into<'a, F, P>(
     scratch: &mut PolynomialProductScratch<F>,
 ) -> Result<(), ProductError>
 where
-    F: ButterflyKernels,
+    F: BinaryField + FieldBuffer,
     P: Copy + Fn(usize) -> (&'a Polynomial<F>, &'a Polynomial<F>),
 {
     prepare_output(output, pair_count)?;
@@ -213,44 +213,29 @@ where
     if !use_afft {
         return schoolbook_batch_with(pair_count, pair, coefficient_count, output);
     }
-    if scratch.plan.as_ref().map(TransformPlan::size) != Some(transform_size) {
-        match TransformPlan::<F>::new(transform_size) {
-            Ok(plan) => scratch.plan = Some(plan),
-            Err(error) if strategy == ProductStrategy::Auto => {
-                let _ = error;
-                return schoolbook_batch_with(pair_count, pair, coefficient_count, output);
-            }
-            Err(error) => return Err(error.into()),
+    // Sizes above `MAX_SIZE` are rejected before plan construction; `Auto`
+    // falls back and a forced route reports the cap.
+    let cap = TransformPlan::<F>::MAX_SIZE;
+    if transform_size > cap {
+        if strategy == ProductStrategy::Afft {
+            return Err(ProductError::Plan {
+                size: transform_size,
+                cap,
+            });
         }
+        return schoolbook_batch_with(pair_count, pair, coefficient_count, output);
     }
 
-    let pair_bytes = pair_count
-        .checked_mul(F::BYTES)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "AFFT product row bytes",
-        })?;
-    let operand_row_bytes = pair_bytes
-        .checked_mul(2)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "AFFT operand row bytes",
-        })?;
-    let operand_bytes =
-        transform_size
-            .checked_mul(operand_row_bytes)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "AFFT operand bytes",
-            })?;
-    let product_bytes =
-        transform_size
-            .checked_mul(pair_bytes)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "AFFT product bytes",
-            })?;
-    let conversion_bytes = conversion_scratch_elements(transform_size)
-        .checked_mul(operand_row_bytes)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "AFFT conversion bytes",
-        })?;
+    // Validate every work-buffer size, including the `Vec` byte limit,
+    // before any plan is constructed: a geometry that cannot be represented
+    // never allocates a plan first.
+    let (pair_bytes, operand_row_bytes, operand_bytes, product_bytes, conversion_bytes) =
+        product_geometry::<F>(pair_count, transform_size)?;
+
+    if scratch.plan.as_ref().map(TransformPlan::size) != Some(transform_size) {
+        scratch.plan = Some(TransformPlan::<F>::new(transform_size));
+    }
+
     ensure_len(&mut scratch.operands, operand_bytes, "AFFT operands")?;
     ensure_len(&mut scratch.products, product_bytes, "AFFT products")?;
     ensure_len(
@@ -285,7 +270,7 @@ where
         &mut scratch.products[..product_bytes],
         &mut scratch.conversion[..conversion_bytes],
         pair_bytes,
-    )?;
+    );
 
     for (lane, polynomial) in output.iter_mut().enumerate().take(pair_count) {
         let (left, right) = pair(lane);
@@ -324,41 +309,39 @@ where
 /// conversion/transform/elementwise/inverse implementation to keep correct.
 /// `conversion` must hold at least
 /// `conversion_scratch_elements(plan.size()) * 2 * pair_bytes` bytes.
-pub(crate) fn afft_rows_convolve<F: ButterflyKernels>(
+pub(crate) fn afft_rows_convolve<F: BinaryField + FieldBuffer>(
     plan: &TransformPlan<F>,
     operands: &mut [u8],
     products: &mut [u8],
     conversion: &mut [u8],
     pair_bytes: usize,
-) -> Result<(), ProductError> {
+) {
     let row_count = plan.size();
-    let operand_row_bytes = pair_bytes
-        .checked_mul(2)
-        .ok_or(ConfigError::GeometryOverflow {
-            context: "AFFT operand row bytes",
-        })?;
-    monomial_to_novel_bytes_scratch::<F>(operands, operand_row_bytes, plan, conversion)?;
-    plan.forward_bytes(operands, operand_row_bytes)?;
+    // Both callers derive `pair_bytes` from checked products, so the row
+    // width doubling is exact; a wrong length panics in `butterfly-fft`
+    // before a buffer is touched.
+    let operand_row_bytes = pair_bytes * 2;
+    monomial_to_novel_bytes_scratch::<F>(operands, operand_row_bytes, plan, conversion);
+    plan.forward_bytes(operands, operand_row_bytes);
 
     for (operand_row, product_row) in operands
         .chunks_exact(operand_row_bytes)
         .zip(products.chunks_exact_mut(pair_bytes))
         .take(row_count)
     {
-        ops::mul_elementwise::<F>(
+        ops::mul_elementwise_into::<F>(
             product_row,
             &operand_row[..pair_bytes],
             &operand_row[pair_bytes..],
         );
     }
-    plan.inverse_bytes(products, pair_bytes)?;
+    plan.inverse_bytes(products, pair_bytes);
     novel_to_monomial_bytes_scratch::<F>(
         products,
         pair_bytes,
         plan,
         &mut conversion[..conversion_scratch_elements(row_count) * pair_bytes],
-    )?;
-    Ok(())
+    );
 }
 
 /// Substitute `Y = prefix(X) + X^tail_degree * Z` into the `Y`-coefficient
@@ -379,7 +362,7 @@ pub(crate) fn afft_rows_convolve<F: ButterflyKernels>(
 ///
 /// Returns [`ProductError`] when storage geometry fails or a batched product
 /// cannot be computed.
-pub fn substitute_y_affine_rows_truncated_into<F: ButterflyKernels>(
+pub fn substitute_y_affine_rows_truncated_into<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
     prefix: &Polynomial<F>,
     tail_degree: usize,
@@ -419,7 +402,7 @@ pub fn substitute_y_affine_rows_truncated_into<F: ButterflyKernels>(
             prefix_powers.push(Polynomial::zero());
         }
         prefix_powers.truncate(power_count);
-        prefix_powers[0].assign_coefficients(&[F::Elem::ONE])?;
+        prefix_powers[0].assign_coefficients(&[Elem::<F>::ONE])?;
         for exponent in 1..power_count {
             let (previous, current) = prefix_powers.split_at_mut(exponent);
             previous[exponent - 1].multiply_truncated_into(
@@ -466,7 +449,7 @@ pub fn substitute_y_affine_rows_truncated_into<F: ButterflyKernels>(
             )?;
             for product in &products {
                 if !product.is_zero() {
-                    destination.add_scaled_shifted_assign(F::Elem::ONE, product, shift)?;
+                    destination.add_scaled_shifted_assign(Elem::<F>::ONE, product, shift)?;
                 }
             }
         }
@@ -480,7 +463,7 @@ pub fn substitute_y_affine_rows_truncated_into<F: ButterflyKernels>(
 }
 
 /// Recycle every row of `output` into `pool`, leaving it empty.
-pub(crate) fn recycle_into_pool<F: fgf::kernel::FieldKernels>(
+pub(crate) fn recycle_into_pool<F: fgf::FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     pool: &mut Vec<Polynomial<F>>,
 ) {
@@ -492,7 +475,7 @@ pub(crate) fn recycle_into_pool<F: fgf::kernel::FieldKernels>(
 
 /// Drop trailing zero rows of `output` into `pool`, restoring the normalized
 /// row invariant without freeing row buffers.
-pub(crate) fn drop_trailing_zero_rows<F: fgf::kernel::FieldKernels>(
+pub(crate) fn drop_trailing_zero_rows<F: fgf::FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     pool: &mut Vec<Polynomial<F>>,
 ) {
@@ -505,7 +488,7 @@ pub(crate) fn drop_trailing_zero_rows<F: fgf::kernel::FieldKernels>(
 
 /// Ensure `output` holds exactly `count` zeroed rows, recycling spare rows
 /// through `pool`.
-pub(crate) fn prepare_rows<F: fgf::kernel::FieldKernels>(
+pub(crate) fn prepare_rows<F: fgf::FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     count: usize,
     pool: &mut Vec<Polynomial<F>>,
@@ -535,7 +518,7 @@ fn schoolbook_batch_with<'a, F, P>(
     output: &mut [Polynomial<F>],
 ) -> Result<(), ProductError>
 where
-    F: ButterflyKernels,
+    F: BinaryField + FieldBuffer,
     P: Fn(usize) -> (&'a Polynomial<F>, &'a Polynomial<F>),
 {
     for (index, polynomial) in output.iter_mut().enumerate().take(pair_count) {
@@ -545,7 +528,7 @@ where
     Ok(())
 }
 
-fn prepare_output<F: ButterflyKernels>(
+fn prepare_output<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     count: usize,
 ) -> Result<(), ProductError> {
@@ -565,7 +548,7 @@ fn prepare_output<F: ButterflyKernels>(
     Ok(())
 }
 
-fn full_product_count<F: ButterflyKernels>(
+fn full_product_count<F: BinaryField + FieldBuffer>(
     left: &Polynomial<F>,
     right: &Polynomial<F>,
 ) -> Result<usize, ConfigError> {
@@ -580,7 +563,7 @@ fn full_product_count<F: ButterflyKernels>(
     }
 }
 
-fn write_lane<F: ButterflyKernels>(
+fn write_lane<F: BinaryField + FieldBuffer>(
     rows: &mut [u8],
     row_len: usize,
     lane_offset: usize,
@@ -590,6 +573,38 @@ fn write_lane<F: ButterflyKernels>(
         let offset = degree * row_len + lane_offset;
         F::encode(&mut rows[offset..offset + F::BYTES], coefficient);
     }
+}
+
+/// Check the packed row geometry for one `pair_count`-lane, `transform_size`
+/// row transform.
+///
+/// Arithmetic overflow of a size computation is a [`ConfigError::GeometryOverflow`].
+/// A byte length that fits `usize` but exceeds the `Vec` limit is a
+/// [`ConfigError::AllocationFailed`] naming the buffer that cannot be
+/// reserved, matching what the reservation itself reports.
+fn product_geometry<F: BinaryField + FieldBuffer>(
+    pair_count: usize,
+    transform_size: usize,
+) -> Result<(usize, usize, usize, usize, usize), ConfigError> {
+    let pair_bytes = checked_product("AFFT product row bytes", pair_count, F::BYTES)?;
+    let operand_row_bytes = checked_product("AFFT operand row bytes", pair_bytes, 2)?;
+    let operand_bytes = checked_product("AFFT operand bytes", transform_size, operand_row_bytes)?;
+    let product_bytes = checked_product("AFFT product bytes", transform_size, pair_bytes)?;
+    let conversion_bytes = checked_product(
+        "AFFT conversion bytes",
+        conversion_scratch_elements(transform_size),
+        operand_row_bytes,
+    )?;
+    checked_buffer_len("AFFT operands", operand_bytes)?;
+    checked_buffer_len("AFFT products", product_bytes)?;
+    checked_buffer_len("AFFT conversion scratch", conversion_bytes)?;
+    Ok((
+        pair_bytes,
+        operand_row_bytes,
+        operand_bytes,
+        product_bytes,
+        conversion_bytes,
+    ))
 }
 
 fn ensure_len(
@@ -608,4 +623,30 @@ fn ensure_len(
         values.resize(required, 0);
     }
     Ok(())
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod tests {
+    use super::*;
+
+    use crate::fields::Gf64;
+
+    /// A representable byte count beyond the `Vec` limit is reported as the
+    /// allocation failure the reservation produces, not as an arithmetic
+    /// overflow.
+    #[test]
+    fn operand_bytes_beyond_the_vec_limit_are_an_allocation_failure() {
+        // Gf64: 2^39 lanes pack into 2^42-byte rows, doubled to 2^43; a
+        // 2^20-row transform then needs 2^63 operand bytes. The `usize`
+        // multiplication is exact, but no `Vec<u8>` can reserve it
+        // (`isize::MAX` is 2^63 - 1).
+        assert_eq!(
+            product_geometry::<Gf64>(1 << 39, 1 << 20).map(|_| ()),
+            Err(ConfigError::AllocationFailed {
+                context: "AFFT operands",
+                elements: 1 << 63,
+                element_size: 1,
+            })
+        );
+    }
 }

@@ -1,11 +1,11 @@
 //! Evaluation, interpolation, and domains: three independent evaluators
 //! agreeing.
 
+use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
+use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
-use butterfly_fft::kernel::ButterflyKernels;
-use fgf::field::Elem;
-use fgf::kernel::FieldKernels;
-use fgf::{Gf8B, Gf16, Goldilocks, Mersenne31};
+use fgf::binary::BinaryField;
+use fgf::{Elem, FieldElem};
 use poly_ring::{
     DomainError, DomainScratch, EvaluationDomain, MULTIPOINT_LANE_STEP_CROSSOVER,
     MultipointScratch, NewtonBasis, Polynomial, interpolate_lagrange, interpolate_newton,
@@ -14,10 +14,10 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
 
-fn assert_multipoint<F: FieldKernels>() {
+fn assert_multipoint<F: FieldBuffer + fgf::HasGenerator>() {
     for len in [1, 2, 5, 8, 16, 17, 31, 40] {
         let polynomial = noise_poly::<F>(len + 3, 0x3000 + len as u64);
-        let points: Vec<F::Elem> = distinct_points::<F>(len, 0x3100 + len as u64);
+        let points: Vec<Elem<F>> = distinct_points::<F>(len, 0x3100 + len as u64);
 
         // The subproduct-tree result equals per-point Horner everywhere.
         let values = poly_ring::evaluate_multipoint(&polynomial, &points).expect("multipoint");
@@ -29,9 +29,9 @@ fn assert_multipoint<F: FieldKernels>() {
     }
 }
 
-fn assert_interpolation<F: FieldKernels>() {
+fn assert_interpolation<F: FieldBuffer + fgf::HasGenerator>() {
     for len in [1, 2, 3, 7, 8, 9, 20, 33] {
-        let points: Vec<F::Elem> = distinct_points::<F>(len, 0x3200 + len as u64);
+        let points: Vec<Elem<F>> = distinct_points::<F>(len, 0x3200 + len as u64);
         let values = noise::<F>(len, 0x3300 + len as u64);
 
         // Newton and Lagrange agree exactly (the differential the
@@ -53,7 +53,7 @@ fn assert_interpolation<F: FieldKernels>() {
     duplicated.push(points[1]);
     let values = noise::<F>(5, 0x3401);
     assert_eq!(
-        interpolate_newton::<F>(&points, &[F::Elem::ZERO; 4]).map(|_| ()),
+        interpolate_newton::<F>(&points, &[Elem::<F>::ZERO; 4]).map(|_| ()),
         Ok(())
     );
     assert_eq!(
@@ -65,8 +65,8 @@ fn assert_interpolation<F: FieldKernels>() {
     );
 }
 
-fn assert_newton_basis_reuse<F: FieldKernels>() {
-    let points: Vec<F::Elem> = distinct_points::<F>(12, 0x3500);
+fn assert_newton_basis_reuse<F: FieldBuffer + fgf::HasGenerator>() {
+    let points: Vec<Elem<F>> = distinct_points::<F>(12, 0x3500);
     let basis = NewtonBasis::<F>::new(&points).expect("basis");
     let mut output = Polynomial::<F>::zero();
     for seed in 0..3 {
@@ -95,7 +95,7 @@ fn assert_newton_basis_reuse<F: FieldKernels>() {
 }
 
 #[cfg(feature = "fft")]
-fn assert_domain_paths<F: ButterflyKernels>() {
+fn assert_domain_paths<F: BinaryField + FieldBuffer + fgf::HasGenerator>() {
     let mut scratch = DomainScratch::<F>::new();
     let polynomial = noise_poly::<F>(20, 0x3800);
 
@@ -169,7 +169,7 @@ fn assert_domain_paths<F: ButterflyKernels>() {
     );
 }
 
-fn distinct_points<F: FieldKernels>(len: usize, seed: u64) -> Vec<F::Elem> {
+fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -223,10 +223,10 @@ fn domain_paths_agree_across_fields() {
 }
 
 #[cfg(not(feature = "fft"))]
-fn assert_domain_paths_nofft<F: FieldKernels>() {
+fn assert_domain_paths_nofft<F: FieldBuffer + fgf::HasGenerator>() {
     let mut scratch = DomainScratch::<F>::new();
     let polynomial = noise_poly::<F>(20, 0x3800);
-    let points: Vec<F::Elem> = distinct_points::<F>(24, 0x3810);
+    let points: Vec<Elem<F>> = distinct_points::<F>(24, 0x3810);
     let domain = EvaluationDomain::arbitrary(points.clone()).expect("domain");
     let values = domain
         .evaluate(&polynomial, &mut scratch)
@@ -251,7 +251,7 @@ fn subspace_transform_matches_plain_evaluation() {
 
     for log_size in [2_u32, 4, 6] {
         let size = 1 << log_size;
-        let plan = TransformPlan::<Gf16>::new(size).expect("plan");
+        let plan = TransformPlan::<Gf16>::new(size);
         let mut scratch = TransformScratch::new();
         let polynomial = noise_poly::<Gf16>(size, 0x3A00 + log_size as u64);
         let values = evaluate_subspace(&polynomial, &plan, &mut scratch).expect("evaluate");
@@ -285,7 +285,7 @@ fn multipoint_scratch_reuse_is_exact() {
     assert_ne!(values, warmed);
 }
 
-fn assert_lane_route<F: FieldKernels>() {
+fn assert_lane_route<F: FieldBuffer + fgf::HasGenerator>() {
     let mut scratch = MultipointScratch::<F>::new();
     // Point counts on both sides of the per-point crossover: above
     // `MULTIPOINT_EVAL_CROSSOVER` the lane-parallel Horner route takes the
@@ -293,7 +293,7 @@ fn assert_lane_route<F: FieldKernels>() {
     for len in [1, 15, 16, 17, 33, 40] {
         for coefficient_count in [1, 3, len + 5] {
             let polynomial = noise_poly::<F>(coefficient_count, 0x3D00 + len as u64);
-            let points: Vec<F::Elem> = distinct_points::<F>(len, 0x3D10 + len as u64);
+            let points: Vec<Elem<F>> = distinct_points::<F>(len, 0x3D10 + len as u64);
             let mut values = Vec::new();
             poly_ring::evaluate_multipoint_into(&mut values, &polynomial, &points, &mut scratch)
                 .expect("multipoint");
@@ -344,7 +344,7 @@ fn lane_route_matches_horner_across_fields() {
 /// tree; the tree route still agrees with the scalar oracle there.
 #[test]
 fn tree_route_agrees_above_lane_step_crossover() {
-    fn assert_tree_route<F: FieldKernels>() {
+    fn assert_tree_route<F: FieldBuffer + fgf::HasGenerator>() {
         let coefficient_count = MULTIPOINT_LANE_STEP_CROSSOVER / 40 + 1;
         let points = distinct_points::<F>(40, 0x3D80);
         let polynomial = noise_poly::<F>(coefficient_count, 0x3D90);

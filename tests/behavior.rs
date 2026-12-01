@@ -1,5 +1,6 @@
 //! Polynomial behavior, boundary conditions, and recoverable allocation failures.
 
+mod fields;
 #[path = "behavior/formatting.rs"]
 mod formatting;
 mod oracles;

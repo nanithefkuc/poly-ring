@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use crate::error::{ConfigError, HermiteError};
 use crate::jet::JetPlan;
 use crate::poly::{Polynomial, PolynomialField};
-use fgf::field::Elem;
+use fgf::{Elem, FieldElem};
 
 /// A prepared Hermite interpolation request: points with multiplicities.
 ///
@@ -31,7 +31,7 @@ use fgf::field::Elem;
 /// weight is not capped by the field order — multiplicity is not a count
 /// of distinct field elements.
 pub struct HermitePlan<F: PolynomialField> {
-    points: Vec<F::Elem>,
+    points: Vec<Elem<F>>,
     multiplicities: Vec<usize>,
     offsets: Vec<usize>,
     total_weight: usize,
@@ -61,7 +61,7 @@ impl<F: PolynomialField> HermitePlan<F> {
     /// point and both weights are positive, [`HermiteError::Config`] for
     /// geometry overflow or a failed reservation, and the polynomial or jet
     /// errors of the CRT preparation.
-    pub fn new(points: &[F::Elem], multiplicities: &[usize]) -> Result<Self, HermiteError> {
+    pub fn new(points: &[Elem<F>], multiplicities: &[usize]) -> Result<Self, HermiteError> {
         if points.len() != multiplicities.len() {
             return Err(HermiteError::LengthMismatch {
                 expected: points.len(),
@@ -164,7 +164,7 @@ impl<F: PolynomialField> HermitePlan<F> {
 
     /// The prepared points, in caller order.
     #[must_use]
-    pub fn points(&self) -> &[F::Elem] {
+    pub fn points(&self) -> &[Elem<F>] {
         &self.points
     }
 
@@ -203,7 +203,7 @@ impl<F: PolynomialField> HermitePlan<F> {
     /// Returns [`HermiteError::LengthMismatch`] when `values` does not hold
     /// exactly the total weight, and the polynomial, jet, geometry, or
     /// allocation errors of the reconstruction.
-    pub fn interpolate(&self, values: &[F::Elem]) -> Result<Polynomial<F>, HermiteError> {
+    pub fn interpolate(&self, values: &[Elem<F>]) -> Result<Polynomial<F>, HermiteError> {
         if values.len() != self.total_weight {
             return Err(HermiteError::LengthMismatch {
                 expected: self.total_weight,
@@ -224,7 +224,7 @@ impl<F: PolynomialField> HermitePlan<F> {
             let offset = self.offsets[index];
             let translation = &self.translations[slot];
             let mut scratch = translation.scratch(1)?;
-            let mut translated = alloc::vec![F::Elem::ZERO; weight];
+            let mut translated = alloc::vec![Elem::<F>::ZERO; weight];
             // The jet ingress canonicalizes raw prime lanes itself.
             translation.evaluate_into(
                 &values[offset..offset + weight],
@@ -245,17 +245,17 @@ impl<F: PolynomialField> HermitePlan<F> {
 }
 
 /// Canonical representatives of the caller's points.
-fn canonical_points<F: PolynomialField>(points: &[F::Elem]) -> Result<Vec<F::Elem>, HermiteError> {
+fn canonical_points<F: PolynomialField>(points: &[Elem<F>]) -> Result<Vec<Elem<F>>, HermiteError> {
     let mut canonical = Vec::new();
     canonical.try_reserve_exact(points.len()).map_err(|_| {
         HermiteError::Config(ConfigError::AllocationFailed {
             context: "Hermite points",
             elements: points.len(),
-            element_size: core::mem::size_of::<F::Elem>(),
+            element_size: core::mem::size_of::<Elem<F>>(),
         })
     })?;
     for &point in points {
-        canonical.push(point.add(F::Elem::ZERO));
+        canonical.push(point.add(Elem::<F>::ZERO));
     }
     Ok(canonical)
 }
@@ -263,7 +263,7 @@ fn canonical_points<F: PolynomialField>(points: &[F::Elem]) -> Result<Vec<F::Ele
 /// The active moduli `(X − a_i)^{s_i}`, by repeated multiplication by
 /// `X − a_i = X + (−a_i)`; zero-weight entries build nothing.
 fn weighted_moduli<F: PolynomialField>(
-    points: &[F::Elem],
+    points: &[Elem<F>],
     multiplicities: &[usize],
 ) -> Result<Vec<Polynomial<F>>, HermiteError> {
     let mut moduli = Vec::new();
