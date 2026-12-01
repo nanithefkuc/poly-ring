@@ -92,6 +92,10 @@ impl<F: FieldBuffer> Polynomial<F> {
 
     /// Construct from packed field elements, or return `None` for a partial
     /// trailing element.
+    ///
+    /// Any bit pattern is accepted and canonicalized to field values: prime
+    /// lanes are reduced modulo the characteristic, and padding bits of flat
+    /// binary rows are cleared.
     #[must_use]
     pub fn from_packed(mut coefficients: Vec<u8>) -> Option<Self> {
         if !coefficients.len().is_multiple_of(F::BYTES) {
@@ -108,10 +112,20 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Overwrite the stored coefficients with `coefficients` (packed,
     /// coefficient-aligned), restoring the canonical representation.
     ///
+    /// Any bit pattern is accepted and canonicalized to field values: prime
+    /// lanes are reduced modulo the characteristic, and padding bits of flat
+    /// binary rows are cleared.
+    ///
     /// # Errors
     ///
     /// Returns [`PolynomialError::Config`] when the resized buffer cannot be
     /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `coefficients.len()` is not a whole number of `F::BYTES`
+    /// elements: the field's packed-width check rejects a partial trailing
+    /// lane.
     pub fn assign_packed(&mut self, coefficients: &[u8]) -> Result<(), PolynomialError> {
         debug_assert!(coefficients.len().is_multiple_of(F::BYTES));
         let coefficient_count = coefficients.len() / F::BYTES;

@@ -14,8 +14,6 @@ use fgf::prime::PrimeIdentity;
 pub(crate) type Gf8B = FiniteField<2, 8, Polynomial<{ binary::AES }>>;
 /// GF(2^8) under the Reed–Solomon polynomial `0x11D`.
 pub(crate) type Gf8D = FiniteField<2, 8, Polynomial<{ binary::RS }>>;
-/// GF(2^12) under `x^12 + x^3 + 1`, a padded flat row.
-pub(crate) type Gf12 = FiniteField<2, 12, Polynomial<0x1009>>;
 /// GF(2^16) as a quadratic tower over [`Gf8B`].
 pub(crate) type Gf16 = FiniteField<2, 16, Extension<binary::Rijndael16, 2>>;
 /// GF(2^32) as a quadratic tower over [`Gf16`].

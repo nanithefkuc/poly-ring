@@ -19,9 +19,9 @@
 //! - **Multiplicative transform** (`fft`) — `butterfly-fft`'s NTT over
 //!   `Goldilocks` and `QuadMersenne31`, padded to the **full** product size.
 //! - **Embedded** (`fft`) — Mersenne31 convolves inside
-//!   `QuadMersenne31` by the
-//!   exact field embedding `a ↦ (a, 0)`, because its own multiplicative
-//!   group admits no useful radix-two transform.
+//!   `QuadMersenne31` by restricting to the real component with a zero
+//!   imaginary component, because its own multiplicative group admits no
+//!   useful radix-two transform.
 //!
 //! `Auto` keeps the measured binary-field AFFT crossovers
 //! ([`crate::cost::select_product`]). Prepared Goldilocks and
@@ -38,7 +38,7 @@ use fgf::ops;
 
 use crate::error::{ConfigError, ProductError};
 use crate::fields::{
-    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf8D, Gf12, Gf16, Gf32, Gf64, Goldilocks,
+    FanPaar8, FanPaar16, FanPaar32, FanPaar64, Gf8B, Gf8D, Gf16, Gf32, Gf64, Goldilocks,
     Mersenne31, QuadMersenne31,
 };
 #[cfg(feature = "fft")]
@@ -53,7 +53,7 @@ use {
     butterfly_fft::ntt::{NttPlan, NttScratch},
     butterfly_fft::transform::TransformPlan,
     core::any::TypeId,
-    fgf::maps::Embedding,
+    fgf::{Elem, FieldElem},
 };
 
 /// A field whose polynomials the prepared product engine serves.
@@ -238,6 +238,15 @@ macro_rules! impl_afft_domain {
             const ROUTE: Route = Route::Afft;
 
             fn build_plan(full_size: usize, _batch: usize) -> Option<Self::Plan> {
+                // The AFFT row copies below are byte-preserving, so they are
+                // sound only when the storage width equals the field degree
+                // and no padding bits can exist.
+                const {
+                    assert!(
+                        <$field as FieldBuffer>::STORAGE_BITS
+                            == <$field as fgf::Field>::DEGREE
+                    );
+                }
                 // Sizes above `MAX_SIZE` are rejected before plan
                 // construction.
                 let size = full_size.checked_next_power_of_two()?;
@@ -385,9 +394,10 @@ impl_ntt_domain!(
 ///
 /// The lane rows are already coefficient-major — row `d` is `batch`
 /// contiguous lanes — which is exactly the NTT block layout, so packing is
-/// a copy into the zero-padded block followed by one in-place
-/// canonicalization, keeping raw lane encodings out of the packed transform
-/// kernels.
+/// a copy of the live prefix into the zero-filled block. The NTT
+/// canonicalizes every lane of the block before its first butterfly, so
+/// alias and dirty raw encodings never reach the packed kernels and the
+/// tails need no separate pass.
 #[cfg(feature = "fft")]
 #[allow(clippy::too_many_arguments)]
 fn ntt_rows_convolve<F: FieldBuffer>(
@@ -410,9 +420,7 @@ fn ntt_rows_convolve<F: FieldBuffer>(
     left_block.fill(0);
     right_block.fill(0);
     left_block[..left_bytes].copy_from_slice(&left[..left_bytes]);
-    ops::canonicalize_assign::<F>(&mut left_block[..left_bytes]);
     right_block[..right_bytes].copy_from_slice(&right[..right_bytes]);
-    ops::canonicalize_assign::<F>(&mut right_block[..right_bytes]);
     let scratch = &mut route.scratch;
     route
         .plan
@@ -437,12 +445,13 @@ fn ntt_rows_convolve<F: FieldBuffer>(
 }
 
 // ---------------------------------------------------------------------------
-// Mersenne31: exact embedding into QuadMersenne31.
+// Mersenne31: exact restriction through QuadMersenne31.
 //
 // `p − 1 = 2 · (2^30 − 1)` admits no radix-two transform beyond size two, so
-// Mersenne31 convolution embeds each canonical base coefficient as `(a, 0)`
-// in the quadratic extension (an exact field homomorphism, not an integer
-// convolution), convolves there, and projects the real limb.
+// Mersenne31 convolution writes each coefficient into the real component of
+// a `QuadMersenne31` element with a zero imaginary component (the exact
+// embedding's image), convolves there, and reads back only the real
+// component. The imaginary component of every input and product is zero.
 
 #[cfg(feature = "fft")]
 impl private::Sealed for Mersenne31 {}
@@ -491,9 +500,8 @@ impl ConvolutionDomain for Mersenne31 {
         let (left_block, right_block) = operands.split_at_mut(block);
         left_block.fill(0);
         right_block.fill(0);
-        let embedding = Embedding::<Mersenne31, QuadMersenne31>::new();
-        embed_rows(left, left_count, batch, left_block, &embedding);
-        embed_rows(right, right_count, batch, right_block, &embedding);
+        embed_rows(left, left_count, batch, left_block);
+        embed_rows(right, right_count, batch, right_block);
 
         let scratch = &mut route.scratch;
         route
@@ -521,42 +529,40 @@ impl ConvolutionDomain for Mersenne31 {
                 let source = degree * wide_row + lane * QuadMersenne31::BYTES;
                 let wide =
                     QuadMersenne31::decode(&products[source..source + QuadMersenne31::BYTES]);
-                let value = embedding
-                    .restrict(wide)
-                    .expect("embedded product lies in the base field");
+                let [real, imaginary] = wide.to_components();
+                debug_assert!(
+                    imaginary.is_zero(),
+                    "embedded product lies in the base field"
+                );
                 let destination =
                     &mut output[(degree * batch + lane) * Mersenne31::BYTES..][..Mersenne31::BYTES];
-                Mersenne31::encode(destination, value);
+                Mersenne31::encode(destination, real);
             }
         }
         Ok(())
     }
 }
 
-/// Embed base-field lane rows into `QuadMersenne31` through the prepared
-/// canonical inclusion.
+/// Write base-field lane rows into the real component of `QuadMersenne31`
+/// elements, with a zero imaginary component.
 ///
-/// Each lane is decoded before the embedding, so raw lane encodings cannot
-/// reach the extension's packed kernels.
+/// Each lane is decoded through the base field before its components are
+/// written, so raw aliases are reduced without a level walk or a staged
+/// buffer.
 #[cfg(feature = "fft")]
-fn embed_rows(
-    rows: &[u8],
-    count: usize,
-    batch: usize,
-    destination: &mut [u8],
-    embedding: &Embedding<Mersenne31, QuadMersenne31>,
-) {
+fn embed_rows(rows: &[u8], count: usize, batch: usize, destination: &mut [u8]) {
     let wide_row = batch * QuadMersenne31::BYTES;
     for degree in 0..count {
         for lane in 0..batch {
             let source = (degree * batch + lane) * Mersenne31::BYTES;
-            let value = embedding.embed(Mersenne31::decode(
-                &rows[source..source + Mersenne31::BYTES],
-            ));
+            let wide = Elem::<QuadMersenne31>::from_components([
+                Mersenne31::decode(&rows[source..source + Mersenne31::BYTES]),
+                Elem::<Mersenne31>::ZERO,
+            ]);
             let target = degree * wide_row + lane * QuadMersenne31::BYTES;
             QuadMersenne31::encode(
                 &mut destination[target..target + QuadMersenne31::BYTES],
-                value,
+                wide,
             );
         }
     }
@@ -583,9 +589,8 @@ macro_rules! impl_karatsuba_only_domain {
 // Gf8D stays on the schoolbook/Karatsuba route: the additive transform
 // loses everywhere under the field-order ceiling (see
 // `bench-records/routing-gf8d-20260925.md`), so no prepared product route
-// consumes its upstream kernels. The padded flat Gf12 row is unmeasured and
-// likewise keeps the fallback routes only.
-impl_karatsuba_only_domain!(Gf8D, Gf12);
+// consumes its upstream kernels.
+impl_karatsuba_only_domain!(Gf8D);
 // Without `fft`, every other field is schoolbook/Karatsuba-only.
 #[cfg(not(feature = "fft"))]
 impl_karatsuba_only_domain!(
@@ -1244,8 +1249,10 @@ fn oneshot_ntt_convolve<F: ConvolutionDomain + fgf::HasGenerator>(
 }
 
 /// Run the embedded Mersenne31 route once over freshly allocated work
-/// buffers: embed each coefficient as a `(value, 0)` extension lane,
-/// convolve in `QuadMersenne31`, project the real limbs.
+/// buffers: write each coefficient into the real component of a
+/// `QuadMersenne31` lane with a zero imaginary component, convolve there,
+/// and read back the real component. The imaginary component stays zero
+/// because the embedding image is a subfield.
 #[cfg(feature = "fft")]
 fn mersenne31_oneshot_convolve(
     left: &[u8],
@@ -1360,5 +1367,35 @@ mod tests {
             output: &mut [],
         })
         .unwrap();
+    }
+
+    #[test]
+    fn gather_lane_canonicalizes_aliased_raw_lanes() {
+        use crate::fields::Mersenne31;
+
+        const P: u32 = 0x7FFF_FFFF;
+        const BYTES: usize = 4;
+        let batch = 3;
+        // Two coefficient rows, three lanes: raw `p + k` aliases `k`.
+        let raw_words = [[P, P + 5, P + 1], [2, P, 7]];
+        let expected = [[0_u32, 2], [5, 0], [1, 7]];
+        let mut raw = Vec::new();
+        for row in raw_words {
+            for word in row {
+                raw.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        let mut gathered = [0_u8; 2 * BYTES];
+        for (lane, values) in expected.iter().enumerate() {
+            gather_lane::<Mersenne31>(&raw, 2, batch, lane, &mut gathered);
+            for (degree, word) in values.iter().enumerate() {
+                let start = degree * BYTES;
+                assert_eq!(
+                    &gathered[start..start + BYTES],
+                    &word.to_le_bytes(),
+                    "lane {lane} degree {degree}"
+                );
+            }
+        }
     }
 }

@@ -7,6 +7,7 @@ use fgf::ops::{self, Coeff};
 use fgf::{Elem, FieldElem};
 
 use crate::error::HasseError;
+use crate::fields::characteristic;
 
 /// Recursion base: at or below this many coefficients the translation runs
 /// the division-free Horner-jet kernel. The fixed base bounds the quadratic
@@ -245,40 +246,21 @@ impl<F: PolynomialField> JetPlan<F> {
         scratch: &mut JetScratch<F>,
         output: &mut [u8],
     ) -> Result<(), HasseError> {
-        // Validation, in full, before any mutation.
-        if batch > scratch.max_batch {
-            return Err(HasseError::BatchCapacityExceeded {
-                maximum: scratch.max_batch,
-                actual: batch,
-            });
-        }
-        if scratch.multiplicity != self.multiplicity {
-            return Err(HasseError::ScratchMismatch);
-        }
-        let input_bytes = rows_bytes("jet coefficients", coefficient_count, batch, F::BYTES)?;
-        if coefficients.len() != input_bytes {
-            return Err(HasseError::LengthMismatch {
-                argument: "jet coefficients",
-                expected: input_bytes,
-                actual: coefficients.len(),
-            });
-        }
-        if coefficient_count > self.max_coefficients {
-            return Err(HasseError::CoefficientCapacityExceeded {
-                maximum: self.max_coefficients,
-                actual: coefficient_count,
-            });
-        }
-        let output_bytes = rows_bytes("jet output", self.multiplicity, batch, F::BYTES)?;
-        if output.len() != output_bytes {
-            return Err(HasseError::LengthMismatch {
-                argument: "jet output",
-                expected: output_bytes,
-                actual: output.len(),
-            });
-        }
+        self.validate_batch(
+            coefficients.len(),
+            coefficient_count,
+            batch,
+            scratch,
+            output.len(),
+        )?;
         if self.multiplicity == 0 || batch == 0 {
             return Ok(());
+        }
+        // A characteristic-two row without padding bits is already canonical,
+        // so the direct path needs no staging buffer — the 1.0.0 behavior
+        // for zero-point truncation and the recursion alike.
+        if canonical_raw_lanes::<F>() {
+            return self.run_translation(coefficients, coefficient_count, batch, output, scratch);
         }
         // Run through a canonicalizing copy: the caller's raw lane bytes
         // never reach a packed kernel.
@@ -299,6 +281,78 @@ impl<F: PolynomialField> JetPlan<F> {
         );
         scratch.batch_input = staged;
         result
+    }
+
+    /// Translate coefficient-major batched lane rows whose encodings are
+    /// already canonical, without an input staging copy.
+    ///
+    /// Crate-internal companion of [`JetPlan::evaluate_batch_into`] for a
+    /// caller that already canonicalized the rows — the remainder tree's
+    /// output. It shares the same validation and the same
+    /// [`HasseError::ScratchMismatch`] contract; only the canonicalizing
+    /// copy is skipped.
+    pub(crate) fn evaluate_canonical_batch_into(
+        &self,
+        coefficients: &[u8],
+        coefficient_count: usize,
+        batch: usize,
+        scratch: &mut JetScratch<F>,
+        output: &mut [u8],
+    ) -> Result<(), HasseError> {
+        self.validate_batch(
+            coefficients.len(),
+            coefficient_count,
+            batch,
+            scratch,
+            output.len(),
+        )?;
+        if self.multiplicity == 0 || batch == 0 {
+            return Ok(());
+        }
+        self.run_translation(coefficients, coefficient_count, batch, output, scratch)
+    }
+
+    /// Validate one batch request in full, before any mutation.
+    fn validate_batch(
+        &self,
+        coefficients_len: usize,
+        coefficient_count: usize,
+        batch: usize,
+        scratch: &JetScratch<F>,
+        output_len: usize,
+    ) -> Result<(), HasseError> {
+        if batch > scratch.max_batch {
+            return Err(HasseError::BatchCapacityExceeded {
+                maximum: scratch.max_batch,
+                actual: batch,
+            });
+        }
+        if scratch.multiplicity != self.multiplicity {
+            return Err(HasseError::ScratchMismatch);
+        }
+        let input_bytes = rows_bytes("jet coefficients", coefficient_count, batch, F::BYTES)?;
+        if coefficients_len != input_bytes {
+            return Err(HasseError::LengthMismatch {
+                argument: "jet coefficients",
+                expected: input_bytes,
+                actual: coefficients_len,
+            });
+        }
+        if coefficient_count > self.max_coefficients {
+            return Err(HasseError::CoefficientCapacityExceeded {
+                maximum: self.max_coefficients,
+                actual: coefficient_count,
+            });
+        }
+        let output_bytes = rows_bytes("jet output", self.multiplicity, batch, F::BYTES)?;
+        if output_len != output_bytes {
+            return Err(HasseError::LengthMismatch {
+                argument: "jet output",
+                expected: output_bytes,
+                actual: output_len,
+            });
+        }
+        Ok(())
     }
 
     /// The translation proper, over canonical input rows.
@@ -555,6 +609,14 @@ fn zeroed(bytes: usize, context: &'static str) -> Result<Vec<u8>, HasseError> {
         .map_err(|_| HasseError::AllocationFailed { context })?;
     buffer.resize(bytes, 0);
     Ok(buffer)
+}
+
+/// Whether every raw lane encoding is already canonical, so staging is a
+/// byte copy: a binary row whose storage width is exactly its degree carries
+/// no padding bits and every bit pattern is a field element. Prime and padded
+/// binary rows alias other values and must be canonicalized first.
+fn canonical_raw_lanes<F: PolynomialField>() -> bool {
+    characteristic::<F>() == 2 && F::STORAGE_BITS == <F as fgf::Field>::DEGREE
 }
 
 /// The number of recursion levels a translation of `max_coefficients`

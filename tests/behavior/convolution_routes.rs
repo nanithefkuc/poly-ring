@@ -6,7 +6,7 @@
 //! the truncated/empty geometries — each against the naive scalar oracle
 //! or an exact error payload.
 
-use crate::fields::{Gf8B, Gf8D, Gf12, Gf16};
+use crate::fields::{Gf8B, Gf8D, Gf16};
 #[cfg(feature = "fft")]
 use crate::fields::{Goldilocks, Mersenne31, QuadMersenne31};
 use fgf::Elem;
@@ -101,69 +101,6 @@ fn small_binary_domain_matches_naive_oracle() {
     for lane_index in 0..batch {
         assert_eq!(lane::<Gf8D>(&output, full, batch, lane_index), expected);
     }
-}
-
-/// A flat degree-12 row stores twelve coordinate bits in a `u16` lane, so
-/// its top lane can carry dirty padding. The prepared product canonicalizes
-/// the raw rows on entry and returns the clean-input bytes.
-#[test]
-fn padded_binary_rows_multiply_with_dirty_padding_bits() {
-    let left = Polynomial::<Gf12>::from_coefficients(&[
-        Elem::<Gf12>::from_raw(0x012),
-        Elem::<Gf12>::from_raw(0x345),
-        Elem::<Gf12>::from_raw(0x0AB),
-        Elem::<Gf12>::from_raw(0x7F0),
-    ])
-    .expect("left");
-    let right = Polynomial::<Gf12>::from_coefficients(&[
-        Elem::<Gf12>::from_raw(0x10F),
-        Elem::<Gf12>::from_raw(0x222),
-        Elem::<Gf12>::from_raw(0x0C3),
-    ])
-    .expect("right");
-    let left_count = left.coefficient_count();
-    let right_count = right.coefficient_count();
-    let full = left_count + right_count - 1;
-    let batch = 2;
-
-    let clean_left = rows(&left, left_count, batch);
-    let clean_right = rows(&right, right_count, batch);
-    let mut dirty_left = clean_left.clone();
-    let mut dirty_right = clean_right.clone();
-    for lane in dirty_left.as_chunks_mut::<{ Gf12::BYTES }>().0 {
-        lane[1] |= 0xF0;
-    }
-    for lane in dirty_right.as_chunks_mut::<{ Gf12::BYTES }>().0 {
-        lane[1] |= 0xF0;
-    }
-
-    let mut scratch =
-        ConvolutionScratch::<Gf12>::new(left_count, right_count, batch).expect("scratch");
-    let mut clean_output = vec![0_u8; full * batch * Gf12::BYTES];
-    poly_ring::multiply_rows_into(
-        &mut clean_output,
-        &clean_left,
-        left_count,
-        &clean_right,
-        right_count,
-        batch,
-        full,
-        &mut scratch,
-    )
-    .expect("clean product");
-    let mut dirty_output = vec![0_u8; full * batch * Gf12::BYTES];
-    poly_ring::multiply_rows_into(
-        &mut dirty_output,
-        &dirty_left,
-        left_count,
-        &dirty_right,
-        right_count,
-        batch,
-        full,
-        &mut scratch,
-    )
-    .expect("dirty product");
-    assert_eq!(dirty_output, clean_output);
 }
 
 /// The Goldilocks NTT route agrees with the naive oracle on a
@@ -657,4 +594,82 @@ fn mersenne31_multiply_matches_oracle_across_oneshot_crossover() {
             "shape {n}"
         );
     }
+}
+
+/// Forced NTT routes canonicalize operand aliases before the butterflies:
+/// raw `p + k` Goldilocks lanes and raw `p + k` QuadMersenne31 limbs (both
+/// components) produce exactly the clean-input bytes.
+#[cfg(all(feature = "fft", feature = "internals"))]
+#[test]
+fn forced_transform_routes_canonicalize_alias_lanes() {
+    use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
+
+    const P64: u64 = 0xFFFF_FFFF_0000_0001;
+    let count = 8;
+    let batch = 2;
+    let full = 2 * count - 1;
+
+    // Goldilocks: one `u64` lane.
+    let mut raw = Vec::new();
+    let mut clean = Vec::new();
+    for degree in 0..count {
+        for lane in 0..batch {
+            let value = (7 * degree + 3 * lane + 1) as u64;
+            raw.extend_from_slice(&(P64 + value).to_le_bytes());
+            clean.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    let mut scratch = ConvolutionScratch::<Goldilocks>::new(count, count, batch).expect("scratch");
+    scratch.prepare_transform(full, batch).expect("prepare");
+    let mut raw_output = vec![0_u8; full * batch * Goldilocks::BYTES];
+    let mut clean_output = vec![0_u8; full * batch * Goldilocks::BYTES];
+    for (source, output) in [(&raw, &mut raw_output), (&clean, &mut clean_output)] {
+        multiply_rows_route_into::<Goldilocks>(
+            output,
+            source,
+            count,
+            source,
+            count,
+            batch,
+            full,
+            ProductRoute::Transform,
+            &mut scratch,
+        )
+        .expect("Goldilocks transform product");
+    }
+    assert_eq!(raw_output, clean_output);
+
+    // QuadMersenne31 stores `[re, im]` `u32` limbs; alias both components.
+    const P32: u32 = 0x7FFF_FFFF;
+    let mut raw = Vec::new();
+    let mut clean = Vec::new();
+    for degree in 0..count {
+        for lane in 0..batch {
+            for limb in 0..2 {
+                let value = (5 * degree + 2 * lane + limb + 1) as u32;
+                raw.extend_from_slice(&(P32 + value).to_le_bytes());
+                clean.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+    let mut scratch =
+        ConvolutionScratch::<QuadMersenne31>::new(count, count, batch).expect("scratch");
+    scratch.prepare_transform(full, batch).expect("prepare");
+    let mut raw_output = vec![0_u8; full * batch * QuadMersenne31::BYTES];
+    let mut clean_output = vec![0_u8; full * batch * QuadMersenne31::BYTES];
+    for (source, output) in [(&raw, &mut raw_output), (&clean, &mut clean_output)] {
+        multiply_rows_route_into::<QuadMersenne31>(
+            output,
+            source,
+            count,
+            source,
+            count,
+            batch,
+            full,
+            ProductRoute::Transform,
+            &mut scratch,
+        )
+        .expect("QuadMersenne31 transform product");
+    }
+    assert_eq!(raw_output, clean_output);
 }

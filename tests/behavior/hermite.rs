@@ -100,19 +100,16 @@ fn degenerate_requests_hold_their_contracts() {
     assert_eq!(legal.total_weight(), 2);
     assert_eq!(legal.offsets(), &[0, 2, 2]);
 
-    // Noncanonical prime lanes compare by field value: 31+3 and 3 are the
-    // same point, so both positive is still a conflict.
-    let noncanonical = HermitePlan::<Mersenne31>::new(
+    // `Elem::from_raw` reduces into canonical storage, so an element spelled
+    // `p + 3` is the field value three; duplicate detection compares values.
+    let aliased = HermitePlan::<Mersenne31>::new(
         &[
             Elem::<Mersenne31>::from_raw(3),
             Elem::<Mersenne31>::from_raw((<Mersenne31 as fgf::Field>::ORDER as u32) + 3),
         ],
         &[1, 1],
     );
-    assert!(matches!(
-        noncanonical,
-        Err(HermiteError::DuplicatePoint { .. })
-    ));
+    assert!(matches!(aliased, Err(HermiteError::DuplicatePoint { .. })));
 
     // Length mismatch on construction and on interpolation.
     assert!(matches!(

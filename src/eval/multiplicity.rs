@@ -455,7 +455,9 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             let start = self.offsets[index] * row_bytes;
             let length = self.multiplicities[index] * row_bytes;
             let jet_scratch = &mut jet_scratches[self.jet_slot[index]];
-            jet.evaluate_batch_into(
+            // The remainder tree wrote canonical rows, so the jet translates
+            // them directly instead of staging them again.
+            jet.evaluate_canonical_batch_into(
                 &remainders[start..start + length],
                 self.multiplicities[index],
                 batch,

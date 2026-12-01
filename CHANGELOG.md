@@ -58,10 +58,10 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
-- Raw packed rows are canonicalized on entry, in every characteristic:
-  prime lanes that alias `p` fold to their field value, and flat binary
-  rows of degree not divisible by eight mask their dirty padding bits, so
-  ingress, normalization, and equality agree with the field values.
+- Packed inputs are interpreted by field value: prime aliases are reduced
+  and padding bits of flat binary rows are cleared. Raw packed rows are
+  canonicalized on entry, in every characteristic, so ingress,
+  normalization, and equality agree with the field values.
   Already-canonical rows, including everything packed from `Elem` values,
   are unchanged.
 - Newton interpolation built its basis over `X + α` and folded the

@@ -8,8 +8,9 @@
 //! Every rejection asserts the documented variant with its payload, and
 //! every failing call leaves the caller's output untouched.
 
-use crate::fields::Gf8B;
+use crate::fields::{Gf8B, Goldilocks, Mersenne31};
 use fgf::Elem;
+use fgf::FieldBuffer;
 use poly_ring::{HasseError, JetPlan};
 
 fn b(value: u8) -> Elem<Gf8B> {
@@ -152,7 +153,8 @@ fn cross_plan_scratch_is_rejected_by_layout() {
     let smaller = make_plan(2, 3, 8);
     let mut scratch = smaller.scratch(1).expect("scratch");
 
-    // Sixteen rows exceed the eight-row staging: caught at the copy.
+    // Sixteen rows need recursion levels the eight-row scratch never
+    // reserved: caught at the slot check.
     let wide = [0_u8; 16];
     let mut output = [0_u8; 3];
     assert_eq!(
@@ -161,8 +163,8 @@ fn cross_plan_scratch_is_rejected_by_layout() {
         Err(HasseError::ScratchMismatch)
     );
 
-    // Four rows fit the staging but need six recursion levels while the
-    // scratch holds three: caught at the slot check, output untouched.
+    // Four rows need six recursion levels while the scratch holds three:
+    // caught at the slot check, output untouched.
     let narrow = [0_u8; 4];
     assert_eq!(
         plan.evaluate_batch_into(&narrow, 4, 1, &mut scratch, &mut output)
@@ -200,6 +202,65 @@ fn unrepresentable_staging_is_an_allocation_failure() {
         }),
         Err("jet scalar input")
     );
+}
+
+/// The zero-point truncation copies the low coefficients, so an aliased raw
+/// lane must be canonicalized on the way into the staging buffer. Dirty and
+/// clean inputs produce identical bytes over both prime fields.
+#[test]
+fn zero_point_translation_canonicalizes_alias_lanes() {
+    const M31_P: u32 = 0x7FFF_FFFF;
+    const GOLDILOCKS_P: u64 = 0xFFFF_FFFF_0000_0001;
+
+    let plan = JetPlan::<Mersenne31>::new(Elem::<Mersenne31>::ZERO, 2, 8).expect("plan");
+    let mut scratch = plan.scratch(1).expect("scratch");
+    let mut raw = Vec::new();
+    let mut clean = Vec::new();
+    for word in [M31_P + 7, M31_P + 9] {
+        raw.extend_from_slice(&word.to_le_bytes());
+    }
+    for word in [7_u32, 9] {
+        clean.extend_from_slice(&word.to_le_bytes());
+    }
+    let mut raw_output = vec![0_u8; 2 * Mersenne31::BYTES];
+    let mut clean_output = vec![0_u8; 2 * Mersenne31::BYTES];
+    plan.evaluate_batch_into(&raw, 2, 1, &mut scratch, &mut raw_output)
+        .expect("raw");
+    plan.evaluate_batch_into(&clean, 2, 1, &mut scratch, &mut clean_output)
+        .expect("clean");
+    assert_eq!(raw_output, clean_output);
+
+    let plan = JetPlan::<Goldilocks>::new(Elem::<Goldilocks>::ZERO, 2, 8).expect("plan");
+    let mut scratch = plan.scratch(1).expect("scratch");
+    let mut raw = Vec::new();
+    let mut clean = Vec::new();
+    for word in [GOLDILOCKS_P + 7, GOLDILOCKS_P + 9] {
+        raw.extend_from_slice(&word.to_le_bytes());
+    }
+    for word in [7_u64, 9] {
+        clean.extend_from_slice(&word.to_le_bytes());
+    }
+    let mut raw_output = vec![0_u8; 2 * Goldilocks::BYTES];
+    let mut clean_output = vec![0_u8; 2 * Goldilocks::BYTES];
+    plan.evaluate_batch_into(&raw, 2, 1, &mut scratch, &mut raw_output)
+        .expect("raw");
+    plan.evaluate_batch_into(&clean, 2, 1, &mut scratch, &mut clean_output)
+        .expect("clean");
+    assert_eq!(raw_output, clean_output);
+}
+
+/// A binary row without padding bits needs no staging buffer: a batch-one
+/// scratch from a capacity-one plan still runs the larger zero-point request
+/// for the same multiplicity, exactly as 1.0.0 did.
+#[test]
+fn zero_point_binary_jet_needs_no_staging_buffer() {
+    let plan = JetPlan::<Gf8B>::new(Elem::<Gf8B>::ZERO, 2, 2).expect("plan");
+    let narrow = JetPlan::<Gf8B>::new(Elem::<Gf8B>::ZERO, 2, 1).expect("narrow");
+    let mut scratch = narrow.scratch(1).expect("scratch");
+    let mut output = [0_u8; 2];
+    plan.evaluate_batch_into(&[7, 9], 2, 1, &mut scratch, &mut output)
+        .expect("zero-point truncation");
+    assert_eq!(output, [7, 9]);
 }
 
 /// Batched lanes agree with the scalar translation row for row.

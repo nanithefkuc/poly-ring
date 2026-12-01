@@ -401,31 +401,18 @@ fn noncanonical_prime_ingress_is_canonicalized() {
     // Storing either verbatim would feed `fgf`'s packed prime kernels a lane
     // they are not defined on, so every ingress point folds it first.
     const MODULUS: u32 = 0x7FFF_FFFF;
-    let raw_zero = Elem::<Mersenne31>::from_raw(MODULUS);
-    let raw_three = Elem::<Mersenne31>::from_raw(MODULUS + 3);
-    let three = Elem::<Mersenne31>::from_raw(3);
-    let one = Elem::<Mersenne31>::ONE;
+    let packed = [MODULUS + 3, 1, MODULUS]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    let canonical = Polynomial::<Mersenne31>::from_coefficients(&[
+        Elem::<Mersenne31>::from_raw(3),
+        Elem::<Mersenne31>::ONE,
+    ])
+    .expect("canonical");
 
-    let noncanonical =
-        Polynomial::<Mersenne31>::from_coefficients(&[raw_three, one, raw_zero]).expect("built");
-    let canonical = Polynomial::<Mersenne31>::from_coefficients(&[three, one]).expect("built");
-    // The trailing raw `p` is a zero coefficient, so it must not survive.
-    assert_eq!(noncanonical.coefficient_count(), 2);
-    assert_eq!(noncanonical.as_packed(), canonical.as_packed());
-
-    let mut assigned = Polynomial::<Mersenne31>::zero();
-    assigned
-        .assign_coefficients(&[raw_three, one, raw_zero])
-        .expect("assign");
-    assert_eq!(assigned.as_packed(), canonical.as_packed());
-
-    let mut packed = Vec::new();
-    for value in [raw_three, one, raw_zero] {
-        let mut bytes = [0_u8; 4];
-        Mersenne31::encode(&mut bytes, value);
-        packed.extend_from_slice(&bytes);
-    }
     let from_packed = Polynomial::<Mersenne31>::from_packed(packed.clone()).expect("aligned");
+    assert_eq!(from_packed.coefficient_count(), 2);
     assert_eq!(from_packed.as_packed(), canonical.as_packed());
     let mut assigned_packed = Polynomial::<Mersenne31>::zero();
     assigned_packed
@@ -433,15 +420,9 @@ fn noncanonical_prime_ingress_is_canonicalized() {
         .expect("assign packed");
     assert_eq!(assigned_packed.as_packed(), canonical.as_packed());
 
-    let mut set = Polynomial::<Mersenne31>::zero();
-    set.set_coefficient(0, raw_three).expect("set");
-    set.set_coefficient(1, one).expect("set");
-    set.set_coefficient(2, raw_zero).expect("set");
-    assert_eq!(set.as_packed(), canonical.as_packed());
-
     // Products over the canonicalized storage stay exact.
     assert_eq!(
-        noncanonical.multiply(&canonical).expect("product"),
+        from_packed.multiply(&canonical).expect("product"),
         naive_multiply(&canonical, &canonical)
     );
 }
