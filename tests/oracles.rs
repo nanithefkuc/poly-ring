@@ -11,7 +11,7 @@ use fgf::{Elem, FieldElem};
 use poly_ring::Polynomial;
 
 /// Fixed-seed LCG coefficients in `fgf`'s `noise` shape.
-pub fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+pub fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -19,13 +19,16 @@ pub fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<E
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1_442_695_040_888_963_407);
             let bytes = state.to_le_bytes();
-            F::decode(&bytes[..F::BYTES])
+            let mut lane = vec![0_u8; F::BYTES];
+            let copied = bytes.len().min(F::BYTES);
+            lane[..copied].copy_from_slice(&bytes[..copied]);
+            F::decode(&lane)
         })
         .collect()
 }
 
 /// A noise polynomial with a nonzero constant coefficient (a unit).
-pub fn noise_unit<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
+pub fn noise_unit<F: FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
     let mut coefficients = noise::<F>(len, seed);
     if coefficients.is_empty() || coefficients[0].is_zero() {
         coefficients[0] = Elem::<F>::ONE;
@@ -34,12 +37,12 @@ pub fn noise_unit<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> 
 }
 
 /// A plain noise polynomial (possibly zero constant).
-pub fn noise_poly<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
+pub fn noise_poly<F: FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
     Polynomial::from_coefficients(&noise::<F>(len, seed)).expect("noise polynomial")
 }
 
 /// Naive per-coefficient convolution over scalar elements.
-pub fn naive_multiply<F: FieldBuffer + fgf::HasGenerator>(
+pub fn naive_multiply<F: FieldBuffer>(
     left: &Polynomial<F>,
     right: &Polynomial<F>,
 ) -> Polynomial<F> {
@@ -53,10 +56,7 @@ pub fn naive_multiply<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 /// Naive Horner evaluation.
-pub fn naive_evaluate<F: FieldBuffer + fgf::HasGenerator>(
-    polynomial: &Polynomial<F>,
-    point: Elem<F>,
-) -> Elem<F> {
+pub fn naive_evaluate<F: FieldBuffer>(polynomial: &Polynomial<F>, point: Elem<F>) -> Elem<F> {
     let mut value = Elem::<F>::ZERO;
     for coefficient in polynomial.coefficients().rev() {
         value = value.mul(point).add(coefficient);
@@ -66,7 +66,7 @@ pub fn naive_evaluate<F: FieldBuffer + fgf::HasGenerator>(
 
 /// Long division by hand over scalar coefficients: repeatedly cancel the
 /// leading term.
-pub fn naive_div_rem<F: FieldBuffer + fgf::HasGenerator>(
+pub fn naive_div_rem<F: FieldBuffer>(
     dividend: &Polynomial<F>,
     divisor: &Polynomial<F>,
 ) -> (Polynomial<F>, Polynomial<F>) {
@@ -98,7 +98,7 @@ pub fn naive_div_rem<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 /// Plain textbook extended Euclid over scalar coefficient vectors.
-pub fn naive_gcd_ext<F: FieldBuffer + fgf::HasGenerator>(
+pub fn naive_gcd_ext<F: FieldBuffer>(
     a: &Polynomial<F>,
     b: &Polynomial<F>,
 ) -> (Polynomial<F>, Polynomial<F>, Polynomial<F>) {
@@ -197,9 +197,7 @@ pub fn naive_gcd_ext<F: FieldBuffer + fgf::HasGenerator>(
 
 /// Full-domain Chien-style scan by plain Horner: every field element of a
 /// GF(2^8) field.
-pub fn naive_roots_small_field<F: FieldBuffer + fgf::HasGenerator>(
-    polynomial: &Polynomial<F>,
-) -> Vec<Elem<F>> {
+pub fn naive_roots_small_field<F: FieldBuffer>(polynomial: &Polynomial<F>) -> Vec<Elem<F>> {
     let mut roots = Vec::new();
     for key in 0..F::ORDER {
         let bytes = key.to_le_bytes();
@@ -215,9 +213,7 @@ pub fn naive_roots_small_field<F: FieldBuffer + fgf::HasGenerator>(
 ///
 /// Returns the minimal connection polynomial `C(x) = 1 + c_1 x + … + c_L x^L`
 /// (constant term one) and its degree `L`.
-pub fn reference_berlekamp_massey<F: FieldBuffer + fgf::HasGenerator>(
-    sequence: &[Elem<F>],
-) -> (Vec<Elem<F>>, usize) {
+pub fn reference_berlekamp_massey<F: FieldBuffer>(sequence: &[Elem<F>]) -> (Vec<Elem<F>>, usize) {
     let mut c = vec![Elem::<F>::ONE];
     let mut b = vec![Elem::<F>::ONE];
     let mut l = 0_usize;
@@ -257,10 +253,7 @@ pub fn reference_berlekamp_massey<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 /// Linear schoolbook series inverse: solve one coefficient at a time.
-pub fn naive_series_inverse<F: FieldBuffer + fgf::HasGenerator>(
-    polynomial: &Polynomial<F>,
-    t: usize,
-) -> Polynomial<F> {
+pub fn naive_series_inverse<F: FieldBuffer>(polynomial: &Polynomial<F>, t: usize) -> Polynomial<F> {
     if t == 0 {
         return Polynomial::zero();
     }

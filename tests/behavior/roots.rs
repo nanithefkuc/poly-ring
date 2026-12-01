@@ -4,7 +4,6 @@
 use crate::fields::{Gf8B, Gf16};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::internals::element_key;
 use poly_ring::{
     BaseFieldRoots, Polynomial, RootError, chien_roots, linearized_roots, roth_ruckenstein_roots,
 };
@@ -56,7 +55,7 @@ fn assert_backend_agreement<F: FieldBuffer + fgf::HasGenerator>() {
             assert!(naive_evaluate(&polynomial, *root).is_zero());
         }
         // Root order is the frozen canonical element-key order.
-        let keys: Vec<u128> = roots.iter().map(|root| element_key::<F>(*root)).collect();
+        let keys: Vec<u128> = roots.iter().map(|root| root.to_index()).collect();
         let mut sorted = keys.clone();
         sorted.sort_unstable();
         assert_eq!(keys, sorted);
@@ -176,10 +175,7 @@ fn linearized_zero_polynomial_covers_the_field() {
 
 /// Build `Q(X, Y) = Q_0(X) + Q_1(X)·Y + Q_2(X)·Y²` with planted polynomial
 /// roots: for each planted root `f`, multiply `(Y + f(X))` into the product.
-fn bivariate_with_roots<F: FieldBuffer + fgf::HasGenerator>(
-    seed: u64,
-    roots: &[&[Elem<F>]],
-) -> Vec<Polynomial<F>> {
+fn bivariate_with_roots<F: FieldBuffer>(seed: u64, roots: &[&[Elem<F>]]) -> Vec<Polynomial<F>> {
     let mut rows = vec![
         Polynomial::one().expect("one"),
         Polynomial::zero(),

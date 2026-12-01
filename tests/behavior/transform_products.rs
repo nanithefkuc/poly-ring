@@ -70,7 +70,7 @@ fn afft_scratch_reuse_across_geometries_stays_exact() {
 fn row_slice_affine_substitution_with_shift_matches() {
     use poly_ring::{BivariatePolynomial, PolynomialProductScratch};
 
-    fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
+    fn rows<F: FieldBuffer>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
         BivariatePolynomial::from_y_coefficients(
             rows.iter()
                 .map(|row| Polynomial::from_coefficients(row).expect("row"))

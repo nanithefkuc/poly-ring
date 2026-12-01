@@ -145,7 +145,11 @@ pub fn chien_equal_degree_crossover(field_order: u128) -> usize {
     // O(m) modular Frobenius chains of length log2(|F|) per split level.
     // Chien wins while the polynomial is small relative to the field.
     let bits = u128::from(field_order.checked_ilog2().map_or(0, u32::from));
-    ((field_order / (bits * bits)).max(8)) as usize
+    // Saturating so a wide field on a narrow `usize` target keeps the
+    // equal-degree route instead of truncating into a bogus crossover.
+    usize::try_from(field_order / (bits * bits))
+        .unwrap_or(usize::MAX)
+        .max(8)
 }
 
 /// AFFT product crossover in full-product coefficients for a batch bucket.

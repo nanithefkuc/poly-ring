@@ -17,13 +17,24 @@ All notable changes to this project are documented in this file.
   `chien_roots_into`, `base_field_roots`, `binary_field_roots_into`,
   `linearized_roots`, `roth_ruckenstein_roots`,
   `roth_ruckenstein_roots_into`, `alekhnovich_roots`, and
-  `alekhnovich_roots_into` now require `F: fgf::HasGenerator` because they
-  read the field's multiplicative generator. Every concrete field the crate
-  serves implements the trait, so no call on a concrete type needs a change;
-  a caller generic over the old bound must add `F: fgf::HasGenerator` at those
-  entry points and switch to `F: fgf::FieldBuffer`
-  (`BinaryField + FieldBuffer` where `ButterflyKernels` was used).
-  `PolynomialField` does not require it.
+  `alekhnovich_roots_into` took `F: fgf::HasGenerator` during the migration
+  because they read the field's multiplicative generator. Generator-free
+  enumeration lands in the same release: candidate enumeration, trace
+  splitting, and the linearized coordinate basis now use
+  `FieldElem::from_index` / `FieldElem::to_index`, so `factor`,
+  `equal_degree_factorization`, `base_field_roots`,
+  `binary_field_roots_into`, `linearized_roots`, `roth_ruckenstein_roots`,
+  `roth_ruckenstein_roots_into`, `alekhnovich_roots`, and
+  `alekhnovich_roots_into` require only `F: fgf::FieldBuffer` (plus
+  `BinaryField` where it already applied). Only `chien_roots` and
+  `chien_roots_into` still require `F: fgf::HasGenerator`, because the
+  Chien scan walks the field by generator steps; the NTT product route
+  keeps the bound as well. Fixtures over flat binary, `Normal`, `Cantor`,
+  generic-prime-extension, and `Components` presentations prove the root
+  order is unchanged where a generator existed: the ordering key is the
+  presentation index (`FieldElem::to_index`), which sorts identically to
+  the retired little-endian packed key on every field 1.0.0 served.
+  `PolynomialField` does not require `HasGenerator`.
 - **Breaking:** `ProductError::Plan` and `DomainError::TransformPlan` carry
   the rejected size and the field's plan cap (`{ size, cap }`).
   `DomainError` no longer implements `From<PlanError>`, and `ProductError`

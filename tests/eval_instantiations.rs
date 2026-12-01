@@ -27,7 +27,7 @@ use poly_ring::{
 
 /// Fixed-seed LCG in `fgf`'s `noise` shape: the raw state bytes decode to
 /// one field element per draw.
-fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -42,7 +42,7 @@ fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<
 
 /// The Horner jet: `D^[j]f(a)` for `j < multiplicity`, one scalar operation
 /// at a time through the recurrence `jet ← jet·(a + T) + c`.
-fn horner_jet<F: FieldBuffer + fgf::HasGenerator>(
+fn horner_jet<F: FieldBuffer>(
     coefficients: &[Elem<F>],
     point: Elem<F>,
     multiplicity: usize,
@@ -107,10 +107,7 @@ fn field_binomial<F: Field>(n: u64, k: u64) -> Elem<F> {
 }
 
 /// Naive Horner evaluation at every point.
-fn horner_values<F: FieldBuffer + fgf::HasGenerator>(
-    polynomial: &Polynomial<F>,
-    points: &[Elem<F>],
-) -> Vec<Elem<F>> {
+fn horner_values<F: FieldBuffer>(polynomial: &Polynomial<F>, points: &[Elem<F>]) -> Vec<Elem<F>> {
     points
         .iter()
         .map(|point| {
@@ -123,10 +120,7 @@ fn horner_values<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 /// Naive scalar convolution of two coefficient vectors, normalized.
-fn naive_convolution<F: FieldBuffer + fgf::HasGenerator>(
-    left: &[Elem<F>],
-    right: &[Elem<F>],
-) -> Vec<Elem<F>> {
+fn naive_convolution<F: FieldBuffer>(left: &[Elem<F>], right: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut product = vec![Elem::<F>::ZERO; left.len() + right.len()];
     for (i, &a) in left.iter().enumerate() {
         for (j, &b) in right.iter().enumerate() {
@@ -144,7 +138,7 @@ fn normalize_coefficients<E: fgf::FieldElem>(coefficients: &mut Vec<E>) {
 }
 
 /// Independent long division: `(quotient, remainder)` over scalar elements.
-fn oracle_div_rem<F: FieldBuffer + fgf::HasGenerator>(
+fn oracle_div_rem<F: FieldBuffer>(
     dividend: &[Elem<F>],
     divisor: &[Elem<F>],
 ) -> (Vec<Elem<F>>, Vec<Elem<F>>) {
@@ -170,17 +164,17 @@ fn oracle_div_rem<F: FieldBuffer + fgf::HasGenerator>(
     (quotient, remainder)
 }
 
-fn poly<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Polynomial<F> {
+fn poly<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Polynomial<F> {
     Polynomial::from_coefficients(coefficients).expect("test polynomial")
 }
 
-fn coefficients_of<F: FieldBuffer + fgf::HasGenerator>(polynomial: &Polynomial<F>) -> Vec<Elem<F>> {
+fn coefficients_of<F: FieldBuffer>(polynomial: &Polynomial<F>) -> Vec<Elem<F>> {
     polynomial.coefficients().collect()
 }
 
 /// A coefficient vector whose top coefficient is nonzero, so the length is
 /// the degree bound.
-fn top_nonzero<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn top_nonzero<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut coefficients = noise::<F>(len, seed);
     if len > 0 && coefficients[len - 1].is_zero() {
         coefficients[len - 1] = Elem::<F>::ONE;
@@ -189,7 +183,7 @@ fn top_nonzero<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec
 }
 
 /// Distinct points by deduplicating draws, keeping caller order.
-fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(count: usize, seed: u64) -> Vec<Elem<F>> {
+fn distinct_points<F: FieldBuffer>(count: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     for point in noise::<F>(2 * count + 4, seed) {
         if !points.contains(&point) {
@@ -204,7 +198,7 @@ fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(count: usize, seed: u64) 
 }
 
 /// Encode `lanes` coefficient vectors as coefficient-major packed rows.
-fn pack_lanes<F: FieldBuffer + fgf::HasGenerator>(lanes: &[Vec<Elem<F>>]) -> Vec<u8> {
+fn pack_lanes<F: FieldBuffer>(lanes: &[Vec<Elem<F>>]) -> Vec<u8> {
     let batch = lanes.len();
     let count = lanes.iter().map(Vec::len).max().unwrap_or(0);
     let mut packed = vec![0_u8; count * batch * F::BYTES];
@@ -220,7 +214,7 @@ fn pack_lanes<F: FieldBuffer + fgf::HasGenerator>(lanes: &[Vec<Elem<F>>]) -> Vec
 // ---------------------------------------------------------------------------
 // Jets through the divide-and-conquer recursion.
 
-fn jet_case<F: PolynomialField + fgf::HasGenerator>(multiplicity: usize, count: usize, seed: u64) {
+fn jet_case<F: PolynomialField>(multiplicity: usize, count: usize, seed: u64) {
     let coefficients = noise::<F>(count, seed);
     let mut point_draw = noise::<F>(1, seed ^ 0x5A);
     let drawn = point_draw.pop().unwrap();
@@ -277,7 +271,7 @@ fn jets_recurse_over_every_instantiated_field() {
 // ---------------------------------------------------------------------------
 // Weighted multipoint evaluation.
 
-fn weighted_case<F: PolynomialField + fgf::HasGenerator>(seed: u64) {
+fn weighted_case<F: PolynomialField>(seed: u64) {
     let mut points = distinct_points::<F>(4, seed);
     points.insert(0, Elem::<F>::ZERO);
     // A zero weight, a repeated weight (shared jet scratch slot), and a
@@ -351,7 +345,7 @@ fn weighted_plans_batch_and_reuse_over_every_instantiated_field() {
 // ---------------------------------------------------------------------------
 // Hermite reconstruction.
 
-fn hermite_case<F: PolynomialField + fgf::HasGenerator>(seed: u64) {
+fn hermite_case<F: PolynomialField>(seed: u64) {
     let points = distinct_points::<F>(4, seed);
     let multiplicities = [2_usize, 3, 1, 4];
     let total: usize = multiplicities.iter().sum();
@@ -381,7 +375,7 @@ fn hermite_recovers_polynomials_over_every_instantiated_field() {
 // ---------------------------------------------------------------------------
 // Subproduct-tree multipoint evaluation and Lagrange interpolation.
 
-fn multipoint_case<F: FieldBuffer + fgf::HasGenerator>(seed: u64) {
+fn multipoint_case<F: FieldBuffer>(seed: u64) {
     // Above MULTIPOINT_EVAL_CROSSOVER so the tree path runs.
     let first_points = distinct_points::<F>(24, seed);
     let second_points = distinct_points::<F>(24, seed ^ 0x5F);
@@ -417,7 +411,7 @@ fn multipoint_and_lagrange_round_trip_with_tree_reuse() {
 // ---------------------------------------------------------------------------
 // Prepared remainder trees, batched lanes, scratch reuse.
 
-fn remainder_case<F: PolynomialField + fgf::HasGenerator>(seed: u64) {
+fn remainder_case<F: PolynomialField>(seed: u64) {
     let moduli: Vec<Polynomial<F>> = [2_usize, 4, 3, 6]
         .iter()
         .enumerate()
@@ -471,7 +465,7 @@ fn remainder_trees_batch_lanes_and_reuse_scratch() {
 // ---------------------------------------------------------------------------
 // Derivative plans.
 
-fn derivative_case<F: PolynomialField + fgf::HasGenerator>(seed: u64) {
+fn derivative_case<F: PolynomialField>(seed: u64) {
     let count = 40;
     let coefficients = noise::<F>(count, seed);
     for order in [1_usize, 2, 3] {
@@ -531,9 +525,7 @@ fn derivative_batches_match_binomial_factors_over_instantiated_fields() {
 /// coefficient.
 type BivariateTable<F> = Vec<Vec<Elem<F>>>;
 
-fn bivariate_rows<F: FieldBuffer + fgf::HasGenerator>(
-    value: &BivariatePolynomial<F>,
-) -> BivariateTable<F> {
+fn bivariate_rows<F: FieldBuffer>(value: &BivariatePolynomial<F>) -> BivariateTable<F> {
     (0..value.y_coefficient_count())
         .map(|row| coefficients_of(value.y_coefficient(row).expect("row")))
         .collect()
@@ -583,15 +575,13 @@ fn table_mul<E: fgf::FieldElem>(left: &[Vec<E>], right: &[Vec<E>]) -> Vec<Vec<E>
     normalized_table(product)
 }
 
-fn from_table<F: FieldBuffer + fgf::HasGenerator>(
-    table: &BivariateTable<F>,
-) -> BivariatePolynomial<F> {
+fn from_table<F: FieldBuffer>(table: &BivariateTable<F>) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         table.iter().map(|row| poly::<F>(row)).collect::<Vec<_>>(),
     )
 }
 
-fn assert_tables_equal<F: FieldBuffer + fgf::HasGenerator>(
+fn assert_tables_equal<F: FieldBuffer>(
     actual: &BivariatePolynomial<F>,
     expected: &BivariateTable<F>,
     what: &str,
@@ -603,7 +593,7 @@ fn assert_tables_equal<F: FieldBuffer + fgf::HasGenerator>(
     );
 }
 
-fn bivariate_case<F: FieldBuffer + fgf::HasGenerator>(seed: u64) {
+fn bivariate_case<F: FieldBuffer>(seed: u64) {
     let rows: Vec<Vec<Elem<F>>> = (0..3)
         .map(|row| top_nonzero::<F>(3 + row, seed + row as u64))
         .collect();
@@ -903,7 +893,7 @@ fn bivariate_surfaces_over_instantiated_fields() {
 // ---------------------------------------------------------------------------
 // Ring division and products.
 
-fn division_case<F: FieldBuffer + fgf::HasGenerator>(seed: u64) {
+fn division_case<F: FieldBuffer>(seed: u64) {
     let dividend = top_nonzero::<F>(40, seed);
     let divisor = top_nonzero::<F>(7, seed ^ 0xD0);
     let dividend_poly = poly::<F>(&dividend);
@@ -971,7 +961,7 @@ fn ring_division_round_trips_over_instantiated_fields() {
     division_case::<QuadMersenne31>(0xE5);
 }
 
-fn karatsuba_case<F: FieldBuffer + fgf::HasGenerator>(seed: u64) {
+fn karatsuba_case<F: FieldBuffer>(seed: u64) {
     // Above the Karatsuba crossover: the recursive product path.
     let left = top_nonzero::<F>(70, seed);
     let right = top_nonzero::<F>(69, seed ^ 0xE9);
@@ -999,7 +989,7 @@ fn large_products_match_naive_convolution_over_instantiated_fields() {
 
 /// Structural equality for sparse forms in generic code: same term count,
 /// same exponent vectors, coefficients equal by field value.
-fn assert_sparse_equal<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
+fn assert_sparse_equal<F: FieldBuffer, const N: usize>(
     actual: &SparsePolynomial<F, N>,
     expected: &SparsePolynomial<F, N>,
 ) {
@@ -1010,7 +1000,7 @@ fn assert_sparse_equal<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
     }
 }
 
-fn multivariate_case<F: FieldBuffer + fgf::HasGenerator>(seed: u64) {
+fn multivariate_case<F: FieldBuffer>(seed: u64) {
     let a = noise::<F>(1, seed).pop().unwrap();
     let b = noise::<F>(1, seed ^ 1).pop().unwrap();
     let c = noise::<F>(1, seed ^ 2).pop().unwrap();
@@ -1271,7 +1261,7 @@ mod transforms {
 
     fn transform_case<F>(size: usize, seed: u64)
     where
-        F: BinaryField + FieldBuffer + fgf::HasGenerator,
+        F: BinaryField + FieldBuffer,
         Polynomial<F>: PartialEq,
     {
         let domain = EvaluationDomain::<F>::additive_subspace(size).expect("subspace");
@@ -1364,7 +1354,7 @@ fn with_threshold<R>(bytes: usize, operation: impl FnOnce() -> R) -> R {
     operation()
 }
 
-fn reservation_case<F: PolynomialField + fgf::HasGenerator>(seed: u64) {
+fn reservation_case<F: PolynomialField>(seed: u64) {
     let points = distinct_points::<F>(4, seed);
     let multiplicities = [2_usize, 3, 1, 4];
     let point = noise::<F>(1, seed ^ 0x1).pop().unwrap();
@@ -1432,7 +1422,7 @@ fn validation_rejects_bad_geometries_over_every_instantiated_field() {
     reservation_case::<Gf8B>(0x205);
 }
 
-fn bivariate_reservation_case<F: FieldBuffer + fgf::HasGenerator>(seed: u64) {
+fn bivariate_reservation_case<F: FieldBuffer>(seed: u64) {
     let rows: Vec<Vec<Elem<F>>> = (0..3)
         .map(|row| top_nonzero::<F>(3 + row, seed + row as u64))
         .collect();
@@ -1465,7 +1455,7 @@ fn bivariate_reservations_refuse_over_instantiated_fields() {
 // ---------------------------------------------------------------------------
 // Debug rendering of the prepared forms, per field instantiation.
 
-fn debug_case<F: PolynomialField + fgf::HasGenerator>(seed: u64) {
+fn debug_case<F: PolynomialField>(seed: u64) {
     let points = distinct_points::<F>(3, seed);
     let multiplicities = [2_usize, 1, 3];
     let plan = MultiplicityPlan::<F>::new(&points, &multiplicities, 16).expect("plan");

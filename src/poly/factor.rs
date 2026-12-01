@@ -138,10 +138,7 @@ impl<F: FieldBuffer> Polynomial<F> {
     pub fn equal_degree_factorization(
         &self,
         factor_degree: usize,
-    ) -> Result<Vec<Polynomial<F>>, FactorizationError>
-    where
-        F: fgf::HasGenerator,
-    {
+    ) -> Result<Vec<Polynomial<F>>, FactorizationError> {
         if factor_degree == 0 {
             return Err(FactorizationError::ZeroFactorDegree);
         }
@@ -199,10 +196,7 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// Returns [`FactorizationError::ZeroPolynomial`] for zero, or propagates
     /// checked arithmetic and allocation failures.
-    pub fn factor(&self) -> Result<Vec<IrreducibleFactor<F>>, FactorizationError>
-    where
-        F: fgf::HasGenerator,
-    {
+    pub fn factor(&self) -> Result<Vec<IrreducibleFactor<F>>, FactorizationError> {
         let square_free = self.square_free_factorization()?;
         let mut output = Vec::new();
         for component in square_free {
@@ -266,7 +260,7 @@ fn square_free_recursive<F: FieldBuffer>(
     if derivative.is_zero() {
         let root = characteristic_root(polynomial)?;
         let scale = multiplicity_scale
-            .checked_mul(characteristic_usize::<F>())
+            .checked_mul(characteristic_usize::<F>()?)
             .ok_or(ConfigError::GeometryOverflow {
                 context: "square-free factor multiplicity",
             })?;
@@ -299,7 +293,7 @@ fn square_free_recursive<F: FieldBuffer>(
     if !repeated.is_one() {
         let root = characteristic_root(&repeated)?;
         let scale = multiplicity_scale
-            .checked_mul(characteristic_usize::<F>())
+            .checked_mul(characteristic_usize::<F>()?)
             .ok_or(ConfigError::GeometryOverflow {
                 context: "square-free factor multiplicity",
             })?;
@@ -311,17 +305,20 @@ fn square_free_recursive<F: FieldBuffer>(
 fn characteristic_root<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
 ) -> Result<Polynomial<F>, FactorizationError> {
-    let characteristic = characteristic_usize::<F>();
+    let characteristic = characteristic::<F>();
+    let step = characteristic_usize::<F>()?;
     let degree = polynomial.degree().ok_or(FactorizationError::Invariant {
         reason: "a characteristic root was requested for zero",
     })?;
-    let count = degree / characteristic + 1;
+    let count = degree / step + 1;
     let mut coefficients = try_zeroed::<Elem<F>>("characteristic-root coefficients", count)?;
-    let root_exponent = F::ORDER / u128::from(characteristic as u64);
+    // The exponent stays in `u128` end to end: `ORDER / p` can exceed the
+    // `u64` range, and `pow` takes the full ordinal range.
+    let root_exponent = F::ORDER / u128::from(characteristic);
     for source_degree in 0..=degree {
         let coefficient = polynomial.coefficient(source_degree);
-        if source_degree.is_multiple_of(characteristic) {
-            coefficients[source_degree / characteristic] = coefficient.pow(root_exponent);
+        if source_degree.is_multiple_of(step) {
+            coefficients[source_degree / step] = coefficient.pow(root_exponent);
         } else {
             debug_assert!(coefficient.is_zero());
         }
@@ -340,7 +337,7 @@ fn ensure_square_free<F: FieldBuffer>(
     }
 }
 
-fn split_equal_degree<F: FieldBuffer + fgf::HasGenerator>(
+fn split_equal_degree<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
 ) -> Result<(Polynomial<F>, Polynomial<F>), FactorizationError> {
@@ -377,7 +374,7 @@ fn split_equal_degree<F: FieldBuffer + fgf::HasGenerator>(
     }
 }
 
-fn candidate_polynomial<F: FieldBuffer + fgf::HasGenerator>(
+fn candidate_polynomial<F: FieldBuffer>(
     digits: &[u128],
     degree: usize,
 ) -> Result<Polynomial<F>, FactorizationError> {
@@ -389,11 +386,29 @@ fn candidate_polynomial<F: FieldBuffer + fgf::HasGenerator>(
     Ok(Polynomial::from_coefficients(&coefficients)?)
 }
 
-fn digit_element<F: FieldBuffer + fgf::HasGenerator>(digit: u128) -> Elem<F> {
-    if digit == 0 {
-        return Elem::<F>::ZERO;
+/// The candidate element named by a digit below the field order.
+///
+/// The digit is read as the little-endian base-characteristic numeral it
+/// names and re-read with its digits reversed before
+/// [`FieldElem::from_index`]. Plain index order would spend the entire
+/// prime-subfield prefix of the sweep inside the base field, and a
+/// base-field-rational input splits into Frobenius-conjugate factor pairs
+/// that no base-field candidate separates: equal-degree splitting would
+/// stall for base-field-order many rounds. The reversal is a bijection of
+/// the index range, so the candidate set is unchanged and the sweep
+/// reaches outside the base field immediately. Candidate enumeration never
+/// reads a field generator and works over every presentation.
+fn digit_element<F: FieldBuffer>(digit: u128) -> Elem<F> {
+    let characteristic = u128::from(characteristic::<F>());
+    let degree = <F as Field>::DEGREE;
+    let mut reversed = 0_u128;
+    let mut rest = digit;
+    for _ in 0..degree {
+        let low = rest % characteristic;
+        rest /= characteristic;
+        reversed = reversed * characteristic + low;
     }
-    Elem::<F>::GENERATOR.pow(digit - 1)
+    Elem::<F>::from_index(reversed).expect("reversed digit below the field order")
 }
 
 fn increment_digits(digits: &mut [u128], radix: u128) -> bool {
@@ -448,8 +463,15 @@ fn is_proper_factor<F: FieldBuffer>(factor: &Polynomial<F>, parent_degree: usize
         .is_some_and(|degree| degree != 0 && degree != parent_degree)
 }
 
-fn characteristic_usize<F: Field>() -> usize {
-    characteristic::<F>() as usize
+/// The characteristic narrowed to `usize` through a checked conversion, so
+/// a 32-bit target rejects rather than truncates.
+fn characteristic_usize<F: Field>() -> Result<usize, FactorizationError> {
+    usize::try_from(characteristic::<F>()).map_err(|_| {
+        ConfigError::GeometryOverflow {
+            context: "field characteristic",
+        }
+        .into()
+    })
 }
 
 fn push_square_free<F: FieldBuffer>(

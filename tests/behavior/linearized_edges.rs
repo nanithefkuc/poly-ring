@@ -18,6 +18,7 @@
 use crate::fields::{Gf8B, Gf16};
 use fgf::Elem;
 use fgf::Field;
+use fgf::FieldElem;
 use poly_ring::{Polynomial, RootError, linearized_roots};
 
 fn b(value: u8) -> Elem<Gf8B> {
@@ -43,7 +44,7 @@ fn zero_linearized_zero_affine_enumerates_full_field() {
     let all = linearized_roots(&Polynomial::<Gf8B>::zero(), b(0)).expect("all");
     assert_eq!(all.len(), Gf8B::ORDER as usize);
     let mut sorted = all.clone();
-    sorted.sort_by_key(|root| poly_ring::internals::element_key::<Gf8B>(*root));
+    sorted.sort_by_key(|root| root.to_index());
     sorted.dedup();
     assert_eq!(all, sorted);
     assert_eq!(
@@ -101,7 +102,7 @@ fn degree_4_linearized_verified_against_chien() {
 }
 
 /// Over Gf16, `X^8 + X^4 + X^2 + X` is 2-linearized; its root set over
-/// several affine cosets matches the Chien scan (`element_key` order).
+/// several affine cosets matches the Chien scan (`to_index` order).
 #[test]
 fn g16_varying_affine_constant_matches_chien() {
     let mut coefficients = vec![Elem::<Gf16>::from_raw(0); 9];

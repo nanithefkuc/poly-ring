@@ -32,10 +32,7 @@ fn gld(value: u64) -> Elem<Goldilocks> {
 /// point, agree with each other, and the Newton vanishing polynomial
 /// vanishes over the support. The support must contain a negated pair and
 /// a zero: the pre-fix Newton basis confused `a` with `−a`.
-fn assert_interpolation_signs<F: PolynomialField + fgf::HasGenerator>(
-    points: &[Elem<F>],
-    seed: u64,
-) {
+fn assert_interpolation_signs<F: PolynomialField>(points: &[Elem<F>], seed: u64) {
     let values = oracles::noise::<F>(points.len(), seed);
     let newton = interpolate_newton::<F>(points, &values).expect("newton");
     let lagrange = interpolate_lagrange::<F>(points, &values).expect("lagrange");
@@ -77,7 +74,7 @@ fn interpolation_carries_signs_over_goldilocks() {
 
 /// Planted linear factors `X − r` are recovered as roots, in canonical key
 /// order, and every extracted root annihilates the polynomial.
-fn assert_planted_roots<F: PolynomialField + fgf::HasGenerator>(planted: &[Elem<F>]) {
+fn assert_planted_roots<F: PolynomialField>(planted: &[Elem<F>]) {
     let mut polynomial = Polynomial::<F>::one().expect("one");
     for root in planted {
         polynomial = polynomial
@@ -113,10 +110,7 @@ fn base_field_roots_carry_signs_over_goldilocks() {
 /// coefficient. The definition is exact in every characteristic; the
 /// multiplicity-≥-characteristic vanishing case needs a small odd
 /// characteristic, which no `fgf` prime field provides.
-fn assert_hasse_matches_binomials<F: PolynomialField + fgf::HasGenerator>(
-    point: Elem<F>,
-    seed: u64,
-) {
+fn assert_hasse_matches_binomials<F: PolynomialField>(point: Elem<F>, seed: u64) {
     let order = 3;
     let polynomial = oracles::noise_poly::<F>(12, seed);
     let plan = DerivativePlan::<F>::new(order, 12).expect("plan");

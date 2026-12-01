@@ -19,7 +19,7 @@ fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
 }
 
-fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn distinct_points<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -106,7 +106,7 @@ fn interpolation_rejects_duplicate_supports() {
 fn large_multipoint_matches_horner() {
     use poly_ring::{MultipointScratch, evaluate_multipoint, evaluate_multipoint_into};
 
-    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+    fn check<F: FieldBuffer>() {
         let polynomial = noise_poly::<F>(23, 0xC208);
         let points = distinct_points::<F>(40, 0xC209);
         let values = evaluate_multipoint(&polynomial, &points).expect("multipoint");
@@ -457,7 +457,7 @@ fn multiplicity_accessors_and_scalar_errors() {
 fn weighted_evaluation_matches_oracle_on_prime_fields() {
     use poly_ring::PolynomialField;
 
-    fn horner_jet<F: FieldBuffer + fgf::HasGenerator>(
+    fn horner_jet<F: FieldBuffer>(
         coefficients: &[Elem<F>],
         point: Elem<F>,
         multiplicity: usize,
@@ -475,7 +475,7 @@ fn weighted_evaluation_matches_oracle_on_prime_fields() {
         jet
     }
 
-    fn check<F: PolynomialField + fgf::HasGenerator>() {
+    fn check<F: PolynomialField>() {
         let coefficients = noise::<F>(9, 0xC220);
         let points = noise::<F>(3, 0xC221);
         let weights = [1_usize, 3, 2];

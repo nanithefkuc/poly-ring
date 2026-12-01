@@ -19,9 +19,7 @@ use oracles::{noise, noise_poly};
 
 /// Build `Q(X,Y) = prod_k (Y + f_k(X))` in row form for planted roots.
 #[cfg(feature = "fft")]
-fn bivariate_with_roots<F: FieldBuffer + fgf::HasGenerator>(
-    roots: &[&[Elem<F>]],
-) -> Vec<Polynomial<F>> {
+fn bivariate_with_roots<F: FieldBuffer>(roots: &[&[Elem<F>]]) -> Vec<Polynomial<F>> {
     let width = roots.len() + 1;
     let mut rows = vec![Polynomial::one().expect("one")];
     rows.resize_with(width, Polynomial::zero);
@@ -40,10 +38,7 @@ fn bivariate_with_roots<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 #[cfg(feature = "fft")]
-fn check_composition<F: FieldBuffer + fgf::HasGenerator>(
-    rows: &[Polynomial<F>],
-    candidate: &Polynomial<F>,
-) -> bool {
+fn check_composition<F: FieldBuffer>(rows: &[Polynomial<F>], candidate: &Polynomial<F>) -> bool {
     let mut composition = Polynomial::<F>::zero();
     for row in rows.iter().rev() {
         composition = composition.multiply(candidate).expect("multiply");

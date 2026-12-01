@@ -10,7 +10,7 @@ use poly_ring::{DomainScratch, EvaluationBackend, EvaluationDomain};
 use crate::oracles;
 use oracles::{noise, noise_poly};
 
-fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn distinct_points<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {

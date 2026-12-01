@@ -122,7 +122,7 @@ Features:
   is too. `std` and `simd` forward to it through the weak `butterfly-fft?`
   activation only when `fft` selected the dependency.
 - `internals = []` exposes this crate's own unstable surface
-  (`karatsuba_multiply`, `ProductRoute`, `binomial_odd`, `element_key`, the
+  (`karatsuba_multiply`, `ProductRoute`, `binomial_odd`, the
   affine `Y` substitution) as a re-export-only facade. It activates no
   dependencies and never enables `fgf`'s `internals`. Stable APIs do not
   depend on it. The self dev-dependency turns the feature on for tests and

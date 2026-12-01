@@ -157,7 +157,7 @@ fn truncated_translation_matches_the_oracle_across_the_recursion() {
     // Sizes crossing the Horner base in every direction: multiplicities
     // below, at, and above the coefficient count, so every divide-and-
     // conquer combine runs with truncated live orders.
-    fn noise<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+    fn noise<F: fgf::FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
         let mut state = seed;
         (0..len)
             .map(|_| {
@@ -170,7 +170,7 @@ fn truncated_translation_matches_the_oracle_across_the_recursion() {
             .collect()
     }
 
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>(point: Elem<F>) {
+    fn check<F: poly_ring::PolynomialField>(point: Elem<F>) {
         for count in [17_usize, 33, 64, 100] {
             let coefficients = noise::<F>(count, 0x5EED_1000 + count as u64);
             for multiplicity in [1_usize, 3, 16, 17, 40, count, count + 7] {

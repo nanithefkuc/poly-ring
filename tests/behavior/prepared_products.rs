@@ -11,7 +11,7 @@ use poly_ring::{ConfigError, ConvolutionScratch, ProductError, multiply_rows_int
 
 use crate::oracles;
 
-fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
+fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
     for (slot, value) in packed.chunks_exact_mut(F::BYTES).zip(coefficients) {
         F::encode(slot, *value);
@@ -19,10 +19,7 @@ fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8>
     packed
 }
 
-fn scalar_product<F: FieldBuffer + fgf::HasGenerator>(
-    left: &[Elem<F>],
-    right: &[Elem<F>],
-) -> Vec<Elem<F>> {
+fn scalar_product<F: FieldBuffer>(left: &[Elem<F>], right: &[Elem<F>]) -> Vec<Elem<F>> {
     let full = left.len() + right.len() - 1;
     let mut product = vec![Elem::<F>::ZERO; full];
     for (i, a) in left.iter().enumerate() {
@@ -33,7 +30,7 @@ fn scalar_product<F: FieldBuffer + fgf::HasGenerator>(
     product
 }
 
-fn check_product<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+fn check_product<F: poly_ring::PolynomialField>() {
     // Grown scratch: prepare small, then run a larger geometry inside a
     // bigger scratch built by growing through repeated exact runs.
     let left = oracles::noise::<F>(65, 0xE501);

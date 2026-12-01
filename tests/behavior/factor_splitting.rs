@@ -34,9 +34,9 @@ fn many_planted_roots_split_repeatedly() {
     let (polynomial, planted) = with_roots::<Gf16>(0xF201, 24);
     let found = base_field_roots(&polynomial).expect("roots");
     let mut list = found.into_finite().expect("finite");
-    list.sort_by_key(|e| poly_ring::internals::element_key::<Gf16>(*e));
+    list.sort_by_key(|e| e.to_index());
     let mut expected = planted;
-    expected.sort_by_key(|e| poly_ring::internals::element_key::<Gf16>(*e));
+    expected.sort_by_key(|e| e.to_index());
     expected.dedup();
     assert_eq!(list, expected);
 

@@ -24,7 +24,7 @@ fn b(value: u8) -> Elem<Gf8B> {
 }
 
 #[cfg(feature = "fft")]
-fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -131,7 +131,7 @@ fn fast_affine_substitution_agrees_on_large_inputs() {
 
     fn check<F>()
     where
-        F: FieldBuffer + fgf::HasGenerator + fgf::binary::BinaryField,
+        F: FieldBuffer + fgf::binary::BinaryField,
     {
         let prefix = Polynomial::<F>::from_coefficients(&noise::<F>(9, 0xE401)).expect("prefix");
         let q = BivariatePolynomial::from_y_coefficients(

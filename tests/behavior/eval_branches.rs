@@ -21,7 +21,7 @@ fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
 
-fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn distinct_points<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {

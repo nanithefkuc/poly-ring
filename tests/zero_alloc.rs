@@ -53,7 +53,7 @@ where
     ALLOCATIONS.load(Ordering::Relaxed)
 }
 
-fn noise<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
+fn noise<F: fgf::FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
     let mut state = seed;
     let coefficients: Vec<Elem<F>> = (0..len)
         .map(|_| {
@@ -252,7 +252,7 @@ fn truncated_eea_reports_its_cost_honestly() {
 // allocation-free across zero → dense → short coefficient transitions,
 // binary and prime fields, batch 1 and 8, scalar and packed paths.
 
-fn noise_values<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn noise_values<F: fgf::FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -265,7 +265,7 @@ fn noise_values<F: fgf::FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) 
         .collect()
 }
 
-fn multiplicity_points<F: fgf::FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
+fn multiplicity_points<F: fgf::FieldBuffer>(count: usize) -> Vec<Elem<F>> {
     (0..count)
         .map(|index| {
             let mut value = Elem::<F>::ONE;
@@ -279,7 +279,7 @@ fn multiplicity_points<F: fgf::FieldBuffer + fgf::HasGenerator>(count: usize) ->
 
 fn assert_zero_alloc<F>(plan: &MultiplicityPlan<F>, batch: usize, max_count: usize, seeds: [u64; 3])
 where
-    F: poly_ring::PolynomialField + fgf::HasGenerator,
+    F: poly_ring::PolynomialField,
 {
     let weight = plan.total_weight();
     let mut scratch = plan.scratch(batch).expect("scratch");
@@ -352,7 +352,7 @@ where
 
 #[test]
 fn weighted_evaluation_is_steady_state_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn run<F: poly_ring::PolynomialField>() {
         let plan = MultiplicityPlan::<F>::new(&multiplicity_points::<F>(4), &[1, 2, 4, 3], 97)
             .expect("plan");
         assert_zero_alloc::<F>(&plan, 1, 97, [0x5EED_1000, 0x5EED_1001, 0x5EED_1002]);
@@ -372,7 +372,7 @@ fn assert_first_call_zero_alloc<F>(
     max_count: usize,
     seeds: [u64; 2],
 ) where
-    F: poly_ring::PolynomialField + fgf::HasGenerator,
+    F: poly_ring::PolynomialField,
 {
     let weight = plan.total_weight();
     let row_bytes = batch * F::BYTES;
@@ -442,7 +442,7 @@ fn assert_first_call_zero_alloc<F>(
 
 #[test]
 fn first_call_from_a_fresh_scratch_is_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn run<F: poly_ring::PolynomialField>() {
         let plan = MultiplicityPlan::<F>::new(&multiplicity_points::<F>(4), &[1, 2, 4, 3], 97)
             .expect("plan");
         assert_first_call_zero_alloc::<F>(&plan, 1, 97, [0x5EED_3000, 0x5EED_3001]);
@@ -459,7 +459,7 @@ fn first_call_from_a_fresh_scratch_is_zero_alloc() {
 /// the counted calls allocate nothing.
 #[test]
 fn lane_routes_are_steady_state_zero_alloc() {
-    fn check_multipoint<F: fgf::FieldBuffer + fgf::HasGenerator>() {
+    fn check_multipoint<F: fgf::FieldBuffer>() {
         let points = multiplicity_points::<F>(40);
         let polynomial = noise::<F>(20, 0x5EED_5000);
         let mut scratch = MultipointScratch::new();
@@ -483,7 +483,7 @@ fn lane_routes_are_steady_state_zero_alloc() {
     check_multipoint::<Gf8B>();
     check_multipoint::<Goldilocks>();
 
-    fn check_weighted<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check_weighted<F: poly_ring::PolynomialField>() {
         let points = multiplicity_points::<F>(4);
         let plan = MultiplicityPlan::<F>::new(&points, &[1, 1, 1, 1], 97).expect("plan");
         let mut scratch = plan.scratch(1).expect("scratch");
@@ -542,7 +542,7 @@ fn packed_row_assignment_reuses_row_buffers() {
 /// plan and scratch are built.
 #[test]
 fn short_dividend_descents_do_not_allocate() {
-    fn run<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn run<F: poly_ring::PolynomialField>() {
         let short = noise_values::<F>(5, 0x5EED_D000);
         let mut heavy_small = noise_values::<F>(33, 0x5EED_D001);
         heavy_small.push(Elem::<F>::ONE);

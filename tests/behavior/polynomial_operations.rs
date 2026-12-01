@@ -24,7 +24,7 @@ fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
 }
 
-fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -173,7 +173,7 @@ fn bivariate_packed_assignment_validates_and_normalizes() {
 fn sparse_products_derivatives_and_evaluations_match() {
     use poly_ring::{MonomialOrder, MultiIndex, SparsePolynomial, Term};
 
-    fn term<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
+    fn term<F: FieldBuffer, const N: usize>(
         exponents: [usize; N],
         coefficient: Elem<F>,
     ) -> Term<F, N> {
@@ -357,7 +357,7 @@ fn truncated_eea_satisfies_the_identity() {
 fn roth_ruckenstein_limits_and_scratch_reuse() {
     use poly_ring::{RothRuckensteinLimits, RothRuckensteinScratch, roth_ruckenstein_roots_into};
 
-    fn planted<F: FieldBuffer + fgf::HasGenerator>(seed: u64) -> Vec<Polynomial<F>> {
+    fn planted<F: FieldBuffer>(seed: u64) -> Vec<Polynomial<F>> {
         let root = Polynomial::<F>::from_coefficients(&noise::<F>(2, seed)).expect("root");
         let doubled = root.add(&root).expect("doubled root coefficients");
         vec![
@@ -671,7 +671,7 @@ fn row_slice_affine_substitution_matches_bivariate() {
 fn prepared_convolution_matches_naive_and_validates() {
     use poly_ring::{ConvolutionScratch, multiply_rows_into};
 
-    fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
+    fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
         let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
         for (slot, value) in packed.chunks_exact_mut(F::BYTES).zip(coefficients) {
             F::encode(slot, *value);
@@ -679,7 +679,7 @@ fn prepared_convolution_matches_naive_and_validates() {
         packed
     }
 
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check<F: poly_ring::PolynomialField>() {
         let left = noise::<F>(17, 0xC316);
         let right = noise::<F>(11, 0xC317);
         let full = left.len() + right.len() - 1;
@@ -804,10 +804,7 @@ fn alekhnovich_accessors_rejections_and_agreement() {
 }
 
 #[cfg(feature = "fft")]
-fn planted_rows<F: FieldBuffer + fgf::HasGenerator>(
-    a: &[Elem<F>],
-    b: &[Elem<F>],
-) -> Vec<Polynomial<F>> {
+fn planted_rows<F: FieldBuffer>(a: &[Elem<F>], b: &[Elem<F>]) -> Vec<Polynomial<F>> {
     let mut rows = vec![
         Polynomial::one().expect("one"),
         Polynomial::zero(),

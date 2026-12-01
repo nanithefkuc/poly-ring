@@ -35,11 +35,7 @@ fn wide_auto_batch_keeps_each_product_independent() {
     assert_eq!(output, expected);
 }
 
-fn rows<F: FieldBuffer + fgf::HasGenerator>(
-    polynomial: &Polynomial<F>,
-    count: usize,
-    batch: usize,
-) -> Vec<u8> {
+fn rows<F: FieldBuffer>(polynomial: &Polynomial<F>, count: usize, batch: usize) -> Vec<u8> {
     assert_eq!(polynomial.coefficient_count(), count);
     let packed = polynomial.as_packed();
     let mut out = vec![0_u8; count * batch * F::BYTES];
@@ -54,7 +50,7 @@ fn rows<F: FieldBuffer + fgf::HasGenerator>(
     out
 }
 
-fn lane<F: FieldBuffer + fgf::HasGenerator>(
+fn lane<F: FieldBuffer>(
     output: &[u8],
     out_rows: usize,
     batch: usize,

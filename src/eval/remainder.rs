@@ -602,18 +602,26 @@ impl<F: PolynomialField> RemainderTree<F> {
             // Reverse the monic modulus with an explicit length: its
             // constant term is the (unit) leading coefficient, so the
             // series inverse exists.
+            let byte_len =
+                modulus_len
+                    .checked_mul(F::BYTES)
+                    .ok_or(ConfigError::GeometryOverflow {
+                        context: "reversed modulus rows",
+                    })?;
             let mut reversed = Vec::new();
             reversed
-                .try_reserve_exact(modulus_len * F::BYTES)
+                .try_reserve_exact(byte_len)
                 .map_err(|_| ConfigError::AllocationFailed {
                     context: "reversed modulus rows",
                     elements: modulus_len,
                     element_size: F::BYTES,
                 })?;
-            for coefficient in polynomial.coefficients().rev() {
-                let mut encoded = [0_u8; 16];
-                F::encode(&mut encoded[..F::BYTES], coefficient);
-                reversed.extend_from_slice(&encoded[..F::BYTES]);
+            reversed.resize(byte_len, 0);
+            for (slot, coefficient) in reversed
+                .chunks_exact_mut(F::BYTES)
+                .zip(polynomial.coefficients().rev())
+            {
+                F::encode(slot, coefficient);
             }
             let reversed_poly =
                 Polynomial::<F>::from_packed(reversed).ok_or(ConfigError::GeometryOverflow {

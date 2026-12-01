@@ -22,7 +22,7 @@ fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
 
-fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -152,7 +152,7 @@ fn fast_substitution_drops_overflowing_products() {
 
     fn check<F>()
     where
-        F: FieldBuffer + fgf::HasGenerator + BinaryField,
+        F: FieldBuffer + BinaryField + fgf::HasGenerator,
     {
         let q = BivariatePolynomial::<F>::from_y_coefficients(vec![
             Polynomial::from_coefficients(&[Elem::<F>::ONE]).expect("row"),
@@ -295,7 +295,7 @@ fn fast_substitution_matches_scalar_over_binary_fields() {
 
     fn check<F>()
     where
-        F: FieldBuffer + fgf::HasGenerator + BinaryField,
+        F: FieldBuffer + BinaryField + fgf::HasGenerator,
     {
         let q = BivariatePolynomial::<F>::from_y_coefficients(vec![
             Polynomial::from_coefficients(&[Elem::<F>::GENERATOR, Elem::<F>::ONE]).expect("row"),

@@ -81,6 +81,8 @@ mod portable_domains;
 mod prepared_evaluation;
 #[path = "behavior/prepared_products.rs"]
 mod prepared_products;
+#[path = "behavior/presentation_fixtures.rs"]
+mod presentation_fixtures;
 #[path = "behavior/prime_derivatives.rs"]
 mod prime_derivatives;
 #[path = "behavior/properties.rs"]
