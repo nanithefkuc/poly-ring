@@ -18,28 +18,6 @@ impl<F> core::marker::UnsafeUnpin for poly_ring::derivative::DerivativePlan<F> w
 impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::panic::unwind_safe::RefUnwindSafe
 impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::derivative::DerivativePlan<F> where alloc::vec::Vec<fgf::ops::coefficient::Coeff<F>>: core::panic::unwind_safe::UnwindSafe
 pub mod poly_ring::eval
-pub enum poly_ring::eval::EvaluationBackend
-pub poly_ring::eval::EvaluationBackend::ButterflyFftAdditive
-pub poly_ring::eval::EvaluationBackend::ButterflyFftAffineCoset
-pub poly_ring::eval::EvaluationBackend::Horner
-pub poly_ring::eval::EvaluationBackend::SubproductTree
-impl core::clone::Clone for poly_ring::eval::EvaluationBackend
-pub fn poly_ring::eval::EvaluationBackend::clone(&self) -> Self
-impl core::clone::TrivialClone for poly_ring::eval::EvaluationBackend
-impl core::cmp::Eq for poly_ring::eval::EvaluationBackend
-impl core::cmp::PartialEq for poly_ring::eval::EvaluationBackend
-pub fn poly_ring::eval::EvaluationBackend::eq(&self, &Self) -> bool
-impl core::fmt::Debug for poly_ring::eval::EvaluationBackend
-pub fn poly_ring::eval::EvaluationBackend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for poly_ring::eval::EvaluationBackend
-impl core::marker::StructuralPartialEq for poly_ring::eval::EvaluationBackend
-impl core::marker::Freeze for poly_ring::eval::EvaluationBackend
-impl core::marker::Send for poly_ring::eval::EvaluationBackend
-impl core::marker::Sync for poly_ring::eval::EvaluationBackend
-impl core::marker::Unpin for poly_ring::eval::EvaluationBackend
-impl core::marker::UnsafeUnpin for poly_ring::eval::EvaluationBackend
-impl core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::EvaluationBackend
-impl core::panic::unwind_safe::UnwindSafe for poly_ring::eval::EvaluationBackend
 pub struct poly_ring::eval::DomainScratch<F: fgf::field::FieldBuffer>
 impl<F: fgf::field::FieldBuffer> poly_ring::eval::DomainScratch<F>
 pub const fn poly_ring::eval::DomainScratch<F>::new() -> Self
@@ -57,7 +35,6 @@ impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::DomainScratch<
 pub struct poly_ring::eval::EvaluationDomain<F: fgf::field::FieldBuffer>
 impl<F: fgf::field::FieldBuffer> poly_ring::eval::EvaluationDomain<F>
 pub fn poly_ring::eval::EvaluationDomain<F>::arbitrary(alloc::vec::Vec<fgf::field::Elem<F>>) -> core::result::Result<Self, poly_ring::DomainError>
-pub fn poly_ring::eval::EvaluationDomain<F>::backend(&self) -> poly_ring::eval::EvaluationBackend
 pub fn poly_ring::eval::EvaluationDomain<F>::evaluate(&self, &poly_ring::poly::Polynomial<F>, &mut poly_ring::eval::DomainScratch<F>) -> core::result::Result<alloc::vec::Vec<fgf::field::Elem<F>>, poly_ring::EvalError>
 pub fn poly_ring::eval::EvaluationDomain<F>::evaluate_into(&self, &poly_ring::poly::Polynomial<F>, &mut poly_ring::eval::DomainScratch<F>, &mut alloc::vec::Vec<fgf::field::Elem<F>>) -> core::result::Result<(), poly_ring::EvalError>
 pub fn poly_ring::eval::EvaluationDomain<F>::interpolate(&self, &[fgf::field::Elem<F>], &mut poly_ring::eval::DomainScratch<F>) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::EvalError>
@@ -770,7 +747,7 @@ pub const fn poly_ring::roots::AlekhnovichLimits::max_output_roots(self) -> usiz
 pub const fn poly_ring::roots::AlekhnovichLimits::max_scratch_bytes(self) -> usize
 pub const fn poly_ring::roots::AlekhnovichLimits::max_work_items(self) -> usize
 pub const fn poly_ring::roots::AlekhnovichLimits::new(usize, usize, usize, usize, usize) -> Self
-pub const fn poly_ring::roots::AlekhnovichLimits::roth_ruckenstein_crossover(self) -> usize
+pub const fn poly_ring::roots::AlekhnovichLimits::roth_ruckenstein_crossover(self) -> core::option::Option<usize>
 pub const fn poly_ring::roots::AlekhnovichLimits::with_roth_ruckenstein_crossover(self, usize) -> Self
 impl core::clone::Clone for poly_ring::roots::AlekhnovichLimits
 pub fn poly_ring::roots::AlekhnovichLimits::clone(&self) -> Self

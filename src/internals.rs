@@ -1,9 +1,9 @@
 //! Unstable implementation details for benchmarks and experiments.
 //!
 //! This module changes without compatibility guarantees. Stable public APIs do
-//! not depend on it. It carries the measured crossover constants, backend
-//! classes, and pure strategy selectors that are deliberately absent from the
-//! stable surface.
+//! do not depend on it. It carries the measured crossover constants, backend
+//! classes, pure strategy selectors, and the evaluation-backend query that are
+//! deliberately absent from the stable surface.
 
 #[cfg(feature = "fft")]
 pub use crate::cost::product_crossover;
@@ -17,6 +17,7 @@ pub use crate::cost::{
     ntt_prepared_product_crossover, ntt_prepared_product_crossover_embedded, select_base_roots,
     select_ntt_product, select_product, select_root_lifting,
 };
+pub use crate::eval::domain::{EvaluationBackend, evaluation_backend};
 pub use crate::eval::multipoint::{MULTIPOINT_EVAL_CROSSOVER, MULTIPOINT_LANE_STEP_CROSSOVER};
 pub use crate::eval::newton::NEWTON_INTERPOLATION_CROSSOVER;
 #[cfg(feature = "fft")]

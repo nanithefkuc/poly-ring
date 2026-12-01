@@ -8,12 +8,14 @@ API_NIGHTLY := 'nightly-2026-09-30'
 
 # Stable public-surface gate. `API_PATHS_MODE` is `enforce`: every stable item
 # has exactly one path. The inventory is generated from the portable
-# (no-default-features), default, and all-stable-feature configurations on
-# x86-64 and committed under `api/`. There is no separate `alloc` feature:
-# `--no-default-features` is the `no_std` plus `alloc` core.
+# (no-default-features), nostd-fft, default, and all-stable-feature
+# configurations on the three cross-build targets and committed under `api/`.
+# There is no separate `alloc` feature: `--no-default-features` is the
+# `no_std` plus `alloc` core. The stable surface carries no target-dependent
+# `cfg`, so each configuration's cells must agree.
 API_PUBLIC_API := '0.52.0'
 API_FORMAT := '61'
-API_TARGETS := 'x86_64-unknown-linux-gnu'
+API_TARGETS := 'x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu wasm32-unknown-unknown'
 API_PATHS_MODE := 'enforce'
 
 # Every Cargo feature except `default` and `internals`; `_api-generate` fails
@@ -65,7 +67,7 @@ _api-generate:
     rm -rf "$out"
     mkdir -p "$out/inventory" "$out/json"
     export RUSTDOCFLAGS="-Z unstable-options --document-hidden-items"
-    configs=("portable|--no-default-features" "default|" "all|--no-default-features --features {{API_STABLE_FEATURES}}")
+    configs=("portable|--no-default-features" "nostd-fft|--no-default-features --features fft" "default|" "all|--no-default-features --features {{API_STABLE_FEATURES}}")
     {
         printf 'nightly %s\n' "{{API_NIGHTLY}}"
         printf 'rustdoc-json-format %s\n' "{{API_FORMAT}}"

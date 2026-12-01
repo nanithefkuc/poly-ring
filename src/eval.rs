@@ -1,6 +1,6 @@
 //! Evaluation, interpolation, and the point-set domain abstraction.
 
-mod domain;
+pub(crate) mod domain;
 mod duplicate;
 mod hermite;
 mod lane;
@@ -12,7 +12,7 @@ mod remainder;
 mod transform;
 pub(crate) mod tree;
 
-pub use domain::{DomainScratch, EvaluationBackend, EvaluationDomain};
+pub use domain::{DomainScratch, EvaluationDomain};
 pub use hermite::HermitePlan;
 pub use multiplicity::{MultiplicityPlan, MultiplicityScratch};
 pub use multipoint::{

@@ -128,10 +128,11 @@ Features:
   activation only when `fft` selected the dependency.
 - `internals = []` exposes this crate's own unstable surface
   (`karatsuba_multiply`, `ProductRoute`, `binomial_odd`, the affine `Y`
-  substitution, and every `cost` item) as a re-export-only facade. It
-  activates no dependencies and never enables `fgf`'s `internals`. Stable
-  APIs do not depend on it. The self dev-dependency turns the feature on for
-  tests and benches without leaking it into the published dependency graph.
+  substitution, the evaluation-backend query, and every `cost` item) as a
+  re-export-only facade. It activates no dependencies and never enables
+  `fgf`'s `internals`. Stable APIs do not depend on it. The self
+  dev-dependency turns the feature on for tests and benches without leaking it
+  into the published dependency graph.
 
 Dev-dependencies: `ark-ff`/`ark-poly`, `lambdaworks-math`, and
 `winter-math` are the competitor panel; `criterion` runs without its default
@@ -160,10 +161,13 @@ New stable items are placed by this ordered first-match list:
    owned by one module may live there;
 6. otherwise, stop and ask the maintainer.
 
-The stable API exposes no backend facts: no tier list, measured crossover,
-capability boolean, kernel name, or cost key. `src/cost.rs` items are reachable
-only through `internals`. External re-exports appear only for types that occur
-in public signatures. `PolynomialField` is sealed with a private supertrait, and
+Beyond the named query/policy list, the stable API exposes no backend facts:
+no tier list, measured crossover, capability boolean, kernel name, or cost
+key. The list is `ProductStrategy` — caller policy, because forcing `Afft`
+has observable, documented failure behavior. `src/cost.rs` items,
+`EvaluationBackend`/`evaluation_backend`, and every other backend fact are
+reachable only through `internals`. External re-exports appear only for types
+that occur in public signatures. `PolynomialField` is sealed with a private supertrait, and
 stable signatures never require `internals`.
 
 `api/` is the source-level contract: `surface.py`, its fixture tests,
@@ -175,7 +179,11 @@ document exports a stable path the stable-feature document does not.
 `just api-update` rewrites the inventory and runs only inside an authorized API
 change. The committed configurations are portable (`--no-default-features`),
 default, and all-stable-features (`fft,simd,std`); a stable surface must be
-identical on every supported target.
+identical on every supported target. The stable surface carries no
+target-dependent `cfg`, so the three target cells must agree. That check
+covers export paths only; methods, impls, or signatures added under
+`cfg(feature = "internals")` are excluded by rule F4 and review, not by this
+check.
 
 ## Backend selection
 

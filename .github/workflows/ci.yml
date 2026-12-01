@@ -29,6 +29,24 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  api:
+    name: stable public surface
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-09-30
+          targets: aarch64-unknown-linux-gnu,wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-public-api@0.52.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just api
+
   cross:
     name: cross-compile
     runs-on: ubuntu-latest

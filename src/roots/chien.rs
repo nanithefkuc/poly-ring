@@ -109,8 +109,8 @@ pub fn chien_roots<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
 /// backends are drop-in substitutes.
 ///
 /// The scan visits all `|F|` elements, so it is intended for small fields
-/// and short locators; [`crate::cost::select_base_roots`] encodes the
-/// measured crossover against the equal-degree backend.
+/// and short locators; a measured crossover against the equal-degree
+/// backend selects between them. See `BENCHMARKS.md`.
 ///
 /// # Errors
 ///

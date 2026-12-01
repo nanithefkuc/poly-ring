@@ -99,12 +99,12 @@ fn limit_accessors_report_configured_bounds() {
     assert_eq!(limits.max_coefficients(), 33);
     assert_eq!(limits.max_scratch_bytes(), 44);
     assert_eq!(limits.max_output_roots(), 55);
-    assert_eq!(limits.roth_ruckenstein_crossover(), 20_000);
+    assert_eq!(limits.roth_ruckenstein_crossover(), None);
     assert_eq!(
         limits
             .with_roth_ruckenstein_crossover(7)
             .roth_ruckenstein_crossover(),
-        7
+        Some(7)
     );
     let _ = AlekhnovichScratch::<Gf8B>::default();
 }

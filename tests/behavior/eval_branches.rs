@@ -190,12 +190,15 @@ fn arbitrary_domains_validate_supports() {
     // Backend selection: small supports are Horner, large ones the tree.
     let small =
         EvaluationDomain::<Gf8B>::arbitrary(distinct_points::<Gf8B>(4, 0xC30B)).expect("domain");
-    assert_eq!(small.backend(), poly_ring::eval::EvaluationBackend::Horner);
+    assert_eq!(
+        poly_ring::internals::evaluation_backend(&small),
+        poly_ring::internals::EvaluationBackend::Horner
+    );
     let large =
         EvaluationDomain::<Gf8B>::arbitrary(distinct_points::<Gf8B>(40, 0xC30C)).expect("domain");
     assert_eq!(
-        large.backend(),
-        poly_ring::eval::EvaluationBackend::SubproductTree
+        poly_ring::internals::evaluation_backend(&large),
+        poly_ring::internals::EvaluationBackend::SubproductTree
     );
     assert!(!small.is_empty());
     assert_eq!(small.len(), 4);

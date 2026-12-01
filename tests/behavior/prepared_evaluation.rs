@@ -134,8 +134,8 @@ fn large_arbitrary_domain_interpolates_through_tree() {
     let points = distinct_points::<Gf16>(24, 0xC210);
     let domain = EvaluationDomain::<Gf16>::arbitrary(points.clone()).expect("domain");
     assert_eq!(
-        domain.backend(),
-        poly_ring::eval::EvaluationBackend::SubproductTree
+        poly_ring::internals::evaluation_backend(&domain),
+        poly_ring::internals::EvaluationBackend::SubproductTree
     );
     assert_eq!(domain.points(), points.as_slice());
     let values = noise::<Gf16>(24, 0xC211);
