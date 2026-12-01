@@ -233,7 +233,7 @@ fn irreducible_cubics<F: FieldBuffer + fgf::HasGenerator>() -> Vec<Polynomial<F>
         .collect()
 }
 
-fn square_free_multiplicities_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn square_free_multiplicities_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     let first = linear::<F>(element::<F>(0));
     let second = linear::<F>(element::<F>(5));
     let input = power(&first, 2)
@@ -280,7 +280,7 @@ fn square_free_multiplicities_recover_for<F: FieldBuffer + fgf::HasGenerator + P
 
 /// Frobenius squares and fourth powers have zero derivative, so the
 /// decomposition extracts p-th roots before splitting multiplicities.
-fn frobenius_powers_decompose_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn frobenius_powers_decompose_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     let square_free = linear::<F>(element::<F>(0))
         .multiply(&linear::<F>(element::<F>(5)))
         .expect("square-free base");
@@ -308,7 +308,7 @@ fn frobenius_powers_decompose_for<F: FieldBuffer + fgf::HasGenerator + PartialEq
     assert_eq!(reconstructed, deep.monic());
 }
 
-fn distinct_degree_groups_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn distinct_degree_groups_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     let quadratics = irreducible_quadratics::<F>(3);
     let cubics = irreducible_cubics::<F>();
     let linears = [
@@ -393,7 +393,7 @@ fn distinct_degree_groups_recover_for<F: FieldBuffer + fgf::HasGenerator + Parti
     );
 }
 
-fn equal_degree_splits_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     let quadratics = irreducible_quadratics::<F>(3);
     let cubics = irreducible_cubics::<F>();
 
@@ -472,7 +472,7 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + fgf::HasGenerator + PartialE
     );
 }
 
-fn complete_factorization_recovers_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn complete_factorization_recovers_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let cubics = irreducible_cubics::<F>();
     let first = linear::<F>(element::<F>(0));
@@ -543,7 +543,7 @@ fn complete_factorization_recovers_for<F: FieldBuffer + fgf::HasGenerator + Part
     );
 }
 
-fn quotient_ring_routes_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn quotient_ring_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let modulus = quadratics[0].clone();
     let plan = ModulusPlan::new(&modulus).expect("plan");
@@ -668,7 +668,7 @@ fn quotient_ring_routes_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>
     );
 }
 
-fn euclidean_identities_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn euclidean_identities_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     let quadratics = irreducible_quadratics::<F>(2);
     let left = linear::<F>(element::<F>(0))
         .multiply(&linear::<F>(element::<F>(5)))
@@ -781,7 +781,7 @@ fn euclidean_identities_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>
     assert!(immediate.b_cofactor.is_one());
 }
 
-fn truncated_series_routes_hold_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn truncated_series_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     let series = poly::<F>(&[
         Elem::<F>::ONE,
         element::<F>(1),
@@ -873,7 +873,7 @@ fn truncated_series_routes_hold_for<F: FieldBuffer + fgf::HasGenerator + Partial
 
 /// Every factorization stage over one field of characteristic two,
 /// including the Frobenius root extractions only binary fields admit.
-fn binary_factorization_stages_for<F: FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn binary_factorization_stages_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
     square_free_multiplicities_recover_for::<F>();
     frobenius_powers_decompose_for::<F>();
     distinct_degree_groups_recover_for::<F>();

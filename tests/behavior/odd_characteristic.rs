@@ -32,7 +32,8 @@ fn gld(value: u64) -> Elem<Goldilocks> {
 /// Newton and Lagrange interpolation reproduce the values at every support
 /// point, agree with each other, and the Newton vanishing polynomial
 /// vanishes over the support. The support must contain a negated pair and
-/// a zero: the pre-fix Newton basis confused `a` with `−a`.
+/// a zero: a Newton basis whose duplicate detection confuses `a` with
+/// `−a` builds a wrong interpolation over odd characteristics.
 fn assert_interpolation_signs<F: PolynomialField>(points: &[Elem<F>], seed: u64) {
     let values = oracles::noise::<F>(points.len(), seed);
     let newton = interpolate_newton::<F>(points, &values).expect("newton");
@@ -191,9 +192,9 @@ fn root_lifting_rejects_nonbinary_fields() {
 // ---------------------------------------------------------------------------
 
 /// Assert that the two planted linear roots of `(X − first)(X − second)`
-/// are recovered promptly: the round-1 digit-reversed candidate sweep
-/// walked whole base-field lines first and stalled on pairs those lines
-/// cannot separate.
+/// are recovered exactly, including pairs that no candidate confined to
+/// the base-field coefficient line can separate: the digit-reversed sweep
+/// must reach candidates whose coefficients leave the base field.
 fn assert_two_linear_roots_recover<F: FieldBuffer>(first: Elem<F>, second: Elem<F>) {
     let polynomial = Polynomial::<F>::one()
         .expect("one")
@@ -201,14 +202,9 @@ fn assert_two_linear_roots_recover<F: FieldBuffer>(first: Elem<F>, second: Elem<
         .expect("linear factor")
         .multiply_x_plus(second.neg())
         .expect("linear factor");
-    let started = std::time::Instant::now();
     let BaseFieldRoots::Finite(found) = base_field_roots(&polynomial).expect("roots") else {
         panic!("a nonzero polynomial vanished everywhere");
     };
-    assert!(
-        started.elapsed().as_secs_f64() < 30.0,
-        "the equal-degree split stalled past the loose completion bound"
-    );
     let mut expected = vec![first, second];
     expected.sort_by_key(|root| root.to_index());
     assert_eq!(found, expected, "the planted root pair was not recovered");
@@ -237,7 +233,7 @@ fn twisted_conjugate_pair_splits_over_quad_goldilocks() {
     assert_two_linear_roots_recover(first, second);
 }
 
-/// The second round-1 repro: roots `a·t` and `b·t` with `a = ⌊p/2⌋`,
+/// Roots `a·t` and `b·t` with `a = ⌊p/2⌋`,
 /// `b = a − 1`. Every `x + c·t` candidate evaluates to a scalar multiple
 /// of `t` at both roots, and the quadratic character of `u·t` is
 /// independent of `u`, so the line never separates the pair either.

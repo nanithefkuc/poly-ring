@@ -17,10 +17,11 @@ All notable changes to this project are documented in this file.
   `binary_field_roots_into`, `linearized_roots`, `roth_ruckenstein_roots`,
   `roth_ruckenstein_roots_into`, `alekhnovich_roots`, and
   `alekhnovich_roots_into` take only `F: fgf::FieldBuffer` (plus
-  `BinaryField` where they already applied). In 1.0.0 these functions
-  required `F: fgf::HasGenerator` because candidate enumeration, trace
-  splitting, and the linearized coordinate basis read the field's
-  multiplicative generator; they now name elements through
+  `BinaryField` where they already applied). In 1.0.0 these functions were
+  bounded by `fgf::kernel::FieldKernels` and, on the transform-gated paths,
+  `butterfly_fft::kernel::ButterflyKernels`, while their candidate
+  enumeration, trace splitting, and linearized coordinate basis read the
+  field's multiplicative generator; they now name elements through
   `FieldElem::from_index` and `FieldElem::to_index` and never read a
   generator. `chien_roots` and `chien_roots_into` gain
   `F: fgf::HasGenerator`, because the Chien scan walks the field by
@@ -29,13 +30,19 @@ All notable changes to this project are documented in this file.
   first group, drop generator-driven code that fed these calls; for
   `chien_roots` and `chien_roots_into`, supply a field presentation that
   exposes a checked generator.
-- **Breaking:** `internals::element_key` is removed. The root and factor
-  ordering key is the presentation index (`FieldElem::to_index`), which
-  sorts identically to the retired little-endian packed key on every field
-  1.0.0 served, so root and factor order is unchanged for 1.0.0 callers on
-  those fields. Migration: replace `element_key(element)` with
+- **Breaking:** `internals::element_key` is removed. Root order is the
+  presentation index (`FieldElem::to_index`), and factor order stays the
+  canonical packed-byte order, so factor order is unchanged for 1.0.0
+  callers. Migration: replace `element_key(element)` with
   `FieldElem::to_index(element)`; code that read the raw packed
   little-endian bytes uses `Elem::to_raw` instead.
+- **Breaking:** `chien_equal_degree_crossover` returns `Option<usize>`
+  instead of `usize`: `None` means the Chien-versus-equal-degree threshold
+  overflows `usize`, which happens only for fields so wide that a
+  full-field Chien scan is never the right answer, and `select_base_roots`
+  routes those fields to the equal-degree backend. Migration: `None` means
+  take the equal-degree route; match on the option instead of comparing a
+  bare threshold.
 - **Breaking:** `ProductError::Plan` and `DomainError::TransformPlan` carry
   the rejected size and the field's plan cap (`{ size, cap }`).
   `DomainError` no longer implements `From<PlanError>`, and `ProductError`

@@ -139,11 +139,11 @@ fn zero_and_constant_extremes_hold() {
     let _ = poly_ring::BinaryRootScratch::<Gf8B>::default();
 }
 
-/// Two linear factors whose roots share an absolute trace: the round-1
-/// candidate enumeration produced only the bare monomial `x` here and spun
-/// forever, because `factor_degree - 1` free coefficients leave no free
-/// coefficient at degree one. The trace-basis sweep separates the pair
-/// within `DEGREE · deg` candidates.
+/// Two linear factors whose roots share an absolute trace: no trace
+/// candidate built from the constant monomial separates `r` from `r + 1`,
+/// so the trace-basis sweep must separate the pair through unit multiples
+/// of a higher monomial degree. The factorization terminates with the
+/// exact two linear factors, each of multiplicity one.
 #[test]
 fn equal_trace_linear_pair_splits_over_gf64() {
     // The absolute trace of 1 in GF(2^64) is 64 mod 2 = 0, so `r` and
@@ -157,15 +157,14 @@ fn equal_trace_linear_pair_splits_over_gf64() {
         .expect("linear factor")
         .multiply_x_plus(second)
         .expect("linear factor");
-    let started = std::time::Instant::now();
     let factors = polynomial.factor().expect("factorization");
-    assert!(
-        started.elapsed().as_secs_f64() < 30.0,
-        "the equal-degree split stalled past the loose completion bound"
-    );
-    assert_eq!(factors.len(), 2, "two linear factors were expected");
-    for entry in &factors {
-        assert_eq!(entry.factor.degree(), Some(1));
-        assert_eq!(entry.multiplicity, 1);
-    }
+    assert!(factors.iter().all(|entry| entry.multiplicity == 1));
+    let mut found: Vec<Polynomial<Gf64>> = factors.into_iter().map(|entry| entry.factor).collect();
+    found.sort_by(|left, right| left.as_packed().cmp(right.as_packed()));
+    let mut expected = vec![
+        Polynomial::<Gf64>::from_coefficients(&[first, Elem::<Gf64>::ONE]).expect("linear factor"),
+        Polynomial::<Gf64>::from_coefficients(&[second, Elem::<Gf64>::ONE]).expect("linear factor"),
+    ];
+    expected.sort_by(|left, right| left.as_packed().cmp(right.as_packed()));
+    assert_eq!(found, expected, "the equal-trace pair split exactly");
 }

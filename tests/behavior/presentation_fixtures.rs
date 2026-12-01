@@ -181,7 +181,10 @@ fn assert_evaluation_interpolation_round_trip<F: FieldBuffer>() {
 }
 
 /// Build a 2-linearized polynomial with nonzero coefficients at degrees
-/// one, two, and four, plus an affine constant.
+/// one, two, and four, plus an affine constant planted as `L(r)` for the
+/// first low-order element with a nonzero image, so the linearized
+/// equation `L(x) = affine` has the planted root `r` instead of possibly
+/// reporting no affine roots.
 fn linearized_input<F: FieldBuffer>(seed: u64) -> (Polynomial<F>, Elem<F>) {
     let noise = oracles::noise::<F>(5, seed);
     let mut coefficients = vec![Elem::<F>::ZERO; 5];
@@ -197,7 +200,11 @@ fn linearized_input<F: FieldBuffer>(seed: u64) -> (Polynomial<F>, Elem<F>) {
         noise[4]
     };
     let polynomial = Polynomial::from_coefficients(&coefficients).expect("linearized");
-    let affine = Elem::<F>::from_index(0x2A).expect("index below the field order");
+    let planted = (1..=8_u128)
+        .map(|index| Elem::<F>::from_index(index).expect("index below the field order"))
+        .find(|point| !polynomial.evaluate(*point).is_zero())
+        .expect("a low-order element with a nonzero linearized image");
+    let affine = polynomial.evaluate(planted);
     (polynomial, affine)
 }
 

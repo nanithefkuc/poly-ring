@@ -125,13 +125,14 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// The returned factors are monic and sorted by their canonical packed
     /// coefficient representation. The algorithm uses absolute traces in
     /// characteristic two and quadratic characters in odd characteristic.
-    /// Odd characteristics draw pseudo-random Cantor–Zassenhaus candidates
-    /// from a fixed-seed LCG, each separating a given factor pair with
-    /// probability about one half, and fall back to an exhaustive
-    /// deterministic sweep after 64 failed draws; characteristic two sweeps
-    /// a bounded coordinate-basis set that always contains a separator.
-    /// Every split terminates after at most 64 pseudo-random draws plus one
-    /// exhaustive sweep.
+    /// Odd characteristics try up to 64 fixed pseudo-random
+    /// Cantor–Zassenhaus candidates from a fixed-seed LCG and then run an
+    /// exhaustive deterministic sweep; the stream restarts from the fixed
+    /// seed at every split, so there is no per-input success probability.
+    /// Characteristic two sweeps a bounded coordinate-basis set that always
+    /// contains a separator. Every split terminates after at most 64
+    /// pseudo-random draws plus one exhaustive sweep, whose worst case is
+    /// exponential in the field size.
     ///
     /// # Errors
     ///
@@ -392,11 +393,14 @@ fn split_with_candidate<F: FieldBuffer>(
 /// Split over a binary field by sweeping the bounded trace-basis set.
 ///
 /// The candidates are `from_index(1 << i) · X^k` for `i < F::DEGREE` and
-/// `k < factor degree`. The coordinate unit vectors span the coefficient
-/// field over GF(2), so these monomials span the whole quotient algebra
-/// `F[X]/(factor)`. For two distinct irreducible components the difference
-/// of their absolute-trace functionals is a nonzero linear functional, and
-/// a spanning set cannot lie inside its kernel, so some candidate
+/// `1 <= k < factor degree`. The coordinate unit vectors span the
+/// coefficient field over GF(2), so these monomials span the whole
+/// quotient algebra `F[X]/(factor)` up to constants. Constants are never
+/// candidates: a constant's absolute trace is the same on every
+/// equal-degree component, so a constant candidate separates nothing. For
+/// two distinct irreducible components the difference of their
+/// absolute-trace functionals is a nonzero linear functional, and a
+/// spanning set cannot lie inside its kernel, so some candidate
 /// separates that pair: the sweep splits within `F::DEGREE · degree`
 /// candidates and never needs a fallback.
 fn split_binary_equal_degree<F: FieldBuffer>(
@@ -410,7 +414,7 @@ fn split_binary_equal_degree<F: FieldBuffer>(
         usize::try_from(F::DEGREE).map_err(|_| ConfigError::GeometryOverflow {
             context: "field extension degree",
         })?;
-    for monomial_degree in 0..factor_degree {
+    for monomial_degree in 1..factor_degree {
         for unit in 0..extension_degree {
             let candidate = basis_monomial::<F>(unit, monomial_degree)?;
             if let Some(split) = split_with_candidate(factor, &candidate, irreducible_degree)? {
@@ -434,20 +438,36 @@ fn basis_monomial<F: FieldBuffer>(
     Ok(Polynomial::from_coefficients(&coefficients)?)
 }
 
-/// Split over an odd-characteristic field by Cantor–Zassenhaus draws.
+/// Split over an odd-characteristic field: up to 64 fixed pseudo-random
+/// Cantor–Zassenhaus candidates, then the exhaustive digit-reversed sweep.
 ///
 /// Each draw is a pseudo-random polynomial of degree below the factor
 /// degree, its coefficients read from a fixed-seed LCG over the whole
-/// element index range. Independent draws over the full field separate any
-/// given factor pair with probability about one half, so 64 draws fail
-/// with probability around two to the minus 64. The exhaustive
-/// digit-reversed sweep then runs as a deterministic fallback: it contains
-/// every monic candidate of degree at most the irreducible degree, hence
-/// each irreducible factor itself, so it always splits.
+/// element index range. The stream restarts from a fixed seed for every
+/// split, so the draws are the same sequence for every input and no
+/// per-input success probability holds. The exhaustive digit-reversed
+/// sweep then runs as a deterministic fallback: it contains every monic
+/// candidate of degree at most the irreducible degree, hence each
+/// irreducible factor itself, so it always splits; its worst case is
+/// exponential in the field size.
 fn split_odd_equal_degree<F: FieldBuffer>(
     factor: &Polynomial<F>,
     irreducible_degree: usize,
 ) -> Result<Split<F>, FactorizationError> {
+    if let Some(split) = pseudorandom_split(factor, irreducible_degree)? {
+        return Ok(split);
+    }
+    split_by_sweep(factor, irreducible_degree)
+}
+
+/// The bounded pseudo-random Cantor–Zassenhaus stage over an
+/// odd-characteristic field: at most [`PSEUDORANDOM_DRAWS`] candidates
+/// read from a fresh fixed-seed stream. Returns `None` when every draw
+/// separates nothing, handing the split to the exhaustive sweep.
+fn pseudorandom_split<F: FieldBuffer>(
+    factor: &Polynomial<F>,
+    irreducible_degree: usize,
+) -> Result<Option<Split<F>>, FactorizationError> {
     let factor_degree = factor.degree().ok_or(FactorizationError::Invariant {
         reason: "equal-degree splitting received zero",
     })?;
@@ -455,10 +475,27 @@ fn split_odd_equal_degree<F: FieldBuffer>(
     for _ in 0..PSEUDORANDOM_DRAWS {
         let candidate = stream_candidate::<F>(&mut stream, factor_degree)?;
         if let Some(split) = split_with_candidate(factor, &candidate, irreducible_degree)? {
-            return Ok(split);
+            return Ok(Some(split));
         }
     }
+    Ok(None)
+}
 
+/// The exhaustive digit-reversed fallback sweep over an odd-characteristic
+/// field.
+///
+/// Every monic candidate of degree at most the factor degree, in
+/// digit-reversed index order, runs against [`split_with_candidate`]. The
+/// sweep contains each irreducible factor itself, so it always splits;
+/// its worst case is exponential in the field size, which is why the
+/// bounded pseudo-random stage runs first.
+fn split_by_sweep<F: FieldBuffer>(
+    factor: &Polynomial<F>,
+    irreducible_degree: usize,
+) -> Result<Split<F>, FactorizationError> {
+    let factor_degree = factor.degree().ok_or(FactorizationError::Invariant {
+        reason: "equal-degree splitting received zero",
+    })?;
     let mut digits = try_zeroed::<u128>("factorization candidate digits", factor_degree)?;
     loop {
         for candidate_degree in 1..=factor_degree {
@@ -674,10 +711,149 @@ fn reserve_one<T>(values: &mut Vec<T>, context: &'static str) -> Result<(), Fact
 mod tests {
     use super::*;
 
+    use fgf::FiniteField;
+    use fgf::extension::{Components, Extension, ExtensionSpec, Relation};
+
+    /// Test-local GF(49) = GF(7)[t]/(t² − 3): a small odd-characteristic
+    /// extension whose Frobenius map negates `t`, so base-field-rational
+    /// inputs split into conjugate pairs that no base-field candidate
+    /// separates.
+    struct SweepFieldSpec;
+    impl ExtensionSpec<2> for SweepFieldSpec {
+        type Base = FiniteField<7, 1>;
+        type Storage = Components;
+        const NAME: &'static str = "GF(49) factor sweep";
+        // `t^2 - 3`: constant coefficient `4 = -3` first, then the linear
+        // coefficient.
+        const RELATION: Relation = Relation::from_coordinates(&[4, 0]);
+    }
+
+    /// GF(49) over [`SweepFieldSpec`]; elements are named by their
+    /// presentation index `a + 7·b` for `a + b·t`.
+    type SweepField = FiniteField<7, 2, Extension<SweepFieldSpec, 2>>;
+
+    fn element(index: u128) -> Elem<SweepField> {
+        Elem::<SweepField>::from_index(index).expect("index below the field order")
+    }
+
+    /// Both halves of a split, in the canonical packed order the public
+    /// surface sorts by.
+    fn sorted_split(split: Split<SweepField>) -> [Polynomial<SweepField>; 2] {
+        let (left, right) = split;
+        let mut pair = [left, right];
+        pair.sort_by(|left, right| left.as_packed().cmp(right.as_packed()));
+        pair
+    }
+
     #[test]
-    fn candidate_digits_report_exhaustion() {
+    fn increment_digits_carries_between_digits() {
+        let mut digits = [6_u128, 1];
+        assert!(increment_digits(&mut digits, 7));
+        assert_eq!(digits, [0, 2]);
         let mut digits = [1_u128];
-        assert!(!increment_digits(&mut digits, 2));
+        assert!(increment_digits(&mut digits, 3));
+        assert_eq!(digits, [2]);
+    }
+
+    #[test]
+    fn increment_digits_wraps_at_the_radix_end() {
+        let mut digits = [6_u128, 6];
+        assert!(!increment_digits(&mut digits, 7));
+        assert_eq!(digits, [0, 0]);
+        let mut digits = [2_u128];
+        assert!(!increment_digits(&mut digits, 3));
         assert_eq!(digits, [0]);
+    }
+
+    /// The sweep on a base-field-rational quadratic reaches outside the
+    /// base field and returns the exact conjugate-twisted linear pair.
+    #[test]
+    fn sweep_separates_conjugate_twisted_linear_pair() {
+        // 3 is a quadratic nonresidue mod 7, so Frobenius negates `t` and
+        // the roots `3 + 5·t` and `3 − 5·t` of `X² + X + 4` are conjugate;
+        // no candidate with base-field coefficients separates them.
+        let first = element(3 + 5 * 7);
+        let second = element(3 + 2 * 7);
+        let polynomial = Polynomial::<SweepField>::one()
+            .expect("one")
+            .multiply_x_plus(first.neg())
+            .expect("linear factor")
+            .multiply_x_plus(second.neg())
+            .expect("linear factor");
+        let expected = [
+            Polynomial::<SweepField>::from_coefficients(&[first.neg(), Elem::<SweepField>::ONE])
+                .expect("linear factor"),
+            Polynomial::<SweepField>::from_coefficients(&[second.neg(), Elem::<SweepField>::ONE])
+                .expect("linear factor"),
+        ];
+        let split = split_by_sweep::<SweepField>(&polynomial, 1).expect("the sweep splits");
+        assert_eq!(sorted_split(split), expected);
+    }
+
+    /// The sweep on a product of two irreducible quadratics returns the
+    /// exact pair, so an irreducible-degree-two sweep terminates in the
+    /// equal-degree stage.
+    #[test]
+    fn sweep_separates_pair_of_irreducible_quadratics() {
+        // `X² + (1 + t)` and `X² + (3 + t)` have no root in GF(49).
+        let first = Polynomial::<SweepField>::from_coefficients(&[
+            element(1 + 7),
+            Elem::<SweepField>::ZERO,
+            Elem::<SweepField>::ONE,
+        ])
+        .expect("quadratic");
+        let second = Polynomial::<SweepField>::from_coefficients(&[
+            element(3 + 7),
+            Elem::<SweepField>::ZERO,
+            Elem::<SweepField>::ONE,
+        ])
+        .expect("quadratic");
+        assert!(first.is_irreducible().expect("irreducibility"));
+        assert!(second.is_irreducible().expect("irreducibility"));
+        let polynomial = first.multiply(&second).expect("square-free product");
+        let split = split_by_sweep::<SweepField>(&polynomial, 2).expect("the sweep splits");
+        assert_eq!(sorted_split(split), [first, second]);
+    }
+
+    /// The fixed 64-draw pseudo-random stage separates the regression
+    /// pairs, so the exhaustive sweep stays dormant for them. A change
+    /// that starves the stream of separators fails here instead of
+    /// falling into the sweep.
+    #[test]
+    fn pseudorandom_stage_separates_the_regression_pairs() {
+        let first = element(3 + 5 * 7);
+        let second = element(3 + 2 * 7);
+        let linear_pair = Polynomial::<SweepField>::one()
+            .expect("one")
+            .multiply_x_plus(first.neg())
+            .expect("linear factor")
+            .multiply_x_plus(second.neg())
+            .expect("linear factor");
+        let first_quadratic = Polynomial::<SweepField>::from_coefficients(&[
+            element(1 + 7),
+            Elem::<SweepField>::ZERO,
+            Elem::<SweepField>::ONE,
+        ])
+        .expect("quadratic");
+        let second_quadratic = Polynomial::<SweepField>::from_coefficients(&[
+            element(3 + 7),
+            Elem::<SweepField>::ZERO,
+            Elem::<SweepField>::ONE,
+        ])
+        .expect("quadratic");
+        let quadratic_pair = first_quadratic
+            .multiply(&second_quadratic)
+            .expect("square-free product");
+
+        assert!(
+            pseudorandom_split::<SweepField>(&linear_pair, 1)
+                .expect("pseudo-random split")
+                .is_some()
+        );
+        assert!(
+            pseudorandom_split::<SweepField>(&quadratic_pair, 2)
+                .expect("pseudo-random split")
+                .is_some()
+        );
     }
 }
