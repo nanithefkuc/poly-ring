@@ -74,6 +74,14 @@ All notable changes to this project are documented in this file.
   degrades to "no transform route". `butterfly-fft` 2.0 panics when an NTT
   plan table cannot be allocated and aborts when an additive-FFT plan table
   cannot be allocated.
+- `poly-ring` depends on `gfm =2.0.0` for its GF(2) elimination:
+  subspace-basis independence and the linearized/affine root solver build
+  `gfm::bits::BitMatrix` systems and decompose or solve them with
+  `gfm::bits::Ple`, so no GF(2) elimination remains in this crate. `gfm`
+  types do not appear in the public API. See poly-ring
+  [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
+- `linearized_roots` and the subspace-domain constructors document that
+  `gfm`'s elimination buffers allocate without a fallible path.
 
 ### Fixed
 

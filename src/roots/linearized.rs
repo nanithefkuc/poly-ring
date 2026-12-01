@@ -5,13 +5,16 @@
 //! solving the associated linear system instead of scanning or splitting.
 //! The solver evaluates `L` on the coordinate basis `from_index(1 << i)`,
 //! reads each image's GF(2) coordinates straight off its presentation index
-//! (`to_index`), and eliminates over `u128` bitmask rows — no matrix type is
-//! constructed; the bitmasks are the solver's private scratch.
+//! (`to_index`), and solves the resulting system with [`gfm::bits::Ple`]:
+//! one decomposition yields a particular solution and a right-kernel basis,
+//! whose affine span is the root set.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldBuffer, FieldElem};
+use gfm::bits::{BitMatrix, Ple, PleScratch, SolveScratch};
 
 use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
@@ -40,16 +43,25 @@ use crate::poly::Polynomial;
 /// zero or at a non-power-of-two degree, and [`RootError`] when storage
 /// cannot be reserved.
 ///
+/// # Allocation
+///
+/// The returned root vector is reserved fallibly; failure surfaces as
+/// [`RootError::Polynomial`] wrapping [`ConfigError::AllocationFailed`]. The
+/// GF(2) elimination itself runs through `gfm`, whose working buffers are
+/// allocated without a fallible path: allocation failure aborts.
+///
 /// # Panics
 ///
 /// Panics when an internally constructed presentation index is not below the
-/// field order, which the coordinate basis and the eliminated system
-/// structure make unreachable for a validated binary field.
+/// field order, which the coordinate basis and the solved system structure
+/// make unreachable for a validated binary field, or when the field degree
+/// exceeds the `gfm::bits` matrix capacity, which the 128-bit coordinate
+/// word rules out.
 pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     linearized: &Polynomial<F>,
     affine: Elem<F>,
 ) -> Result<Vec<Elem<F>>, RootError> {
-    let extension_degree = F::ORDER.trailing_zeros() as usize;
+    let extension_degree = F::DEGREE as usize;
     for degree in 0..linearized.coefficient_count() {
         if !linearized.coefficient(degree).is_zero() && !degree.is_power_of_two() {
             return Err(RootError::NotLinearized { degree });
@@ -62,42 +74,26 @@ pub fn linearized_roots<F: BinaryField + FieldBuffer>(
         return Ok(Vec::new());
     }
 
-    // Coordinate basis of GF(2^m) over GF(2): the element whose presentation
-    // index is `1 << i` carries coordinate `i` alone, so the coordinates of
-    // any element in this basis are exactly the bits of its `to_index`.
-    let basis: Vec<Elem<F>> = (0..extension_degree)
-        .map(|index| {
-            Elem::<F>::from_index(1_u128 << index)
-                .expect("coordinate-basis index below the field order")
-        })
-        .collect();
-
-    // Column j of the GF(2) system is the coordinate vector of L(basis[j]);
-    // row i masks the solution coefficients b_0..b_{m-1} whose image has bit
-    // i set, with the affine constant as right-hand side.
-    let affine_coordinates = affine.to_index();
-    let mut rows: Vec<(u128, u128)> = Vec::with_capacity(extension_degree);
-    for row_index in 0..extension_degree {
-        let mut mask = 0_u128;
-        for (column, &basis_element) in basis.iter().enumerate() {
-            let image = evaluate_linearized(linearized, basis_element);
-            if image.to_index() >> row_index & 1 != 0 {
-                mask |= 1_u128 << column;
-            }
-        }
-        let rhs = affine_coordinates >> row_index & 1;
-        rows.push((mask, rhs));
-    }
-
-    eliminate(&mut rows);
+    let basis = coordinate_basis::<F>(extension_degree);
+    let matrix = system_matrix(linearized, &basis, extension_degree);
+    let rhs = affine_rhs(affine, extension_degree);
+    let mut solution = BitMatrix::zeros(extension_degree, 1)
+        .expect("a 128-bit field degree keeps the GF(2) solution vector addressable");
+    let mut decomposition_scratch = PleScratch::new();
+    let decomposition = Ple::decompose(matrix, &mut decomposition_scratch);
+    let mut solve_scratch = SolveScratch::new();
     // An inconsistent system means the affine constant lies outside the
     // image of L: the equation has no solution and the root set is empty.
-    let Some(particular) = back_substitute(&rows) else {
+    if decomposition
+        .solve_into(&rhs, &mut solution, &mut solve_scratch)
+        .is_err()
+    {
         return Ok(Vec::new());
-    };
+    }
+    let particular = particular_solution(&solution, extension_degree);
+    let kernel = kernel_vectors(&decomposition, extension_degree);
 
     // Enumerate the affine root space particular ⊕ ker(L).
-    let kernel = kernel_basis(&rows, extension_degree);
     let combination_count = 1_usize << kernel.len();
     let mut roots = Vec::new();
     roots.try_reserve_exact(combination_count).map_err(|_| {
@@ -124,6 +120,84 @@ pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     roots.sort_by_key(|root| root.to_index());
     roots.dedup();
     Ok(roots)
+}
+
+/// The coordinate basis of GF(2^degree) over GF(2): the element whose
+/// presentation index is `1 << i` carries coordinate `i` alone, so the
+/// coordinates of any element in this basis are exactly the bits of its
+/// `to_index`.
+fn coordinate_basis<F: FieldBuffer>(degree: usize) -> Vec<Elem<F>> {
+    (0..degree)
+        .map(|index| {
+            Elem::<F>::from_index(1_u128 << index)
+                .expect("coordinate-basis index below the field order")
+        })
+        .collect()
+}
+
+/// The GF(2) system whose column `j` is the coordinate vector of
+/// `L(basis[j])`, laid out row-major in `gfm::bits` bit order: element `c`
+/// of a row is bit `c % 8` of byte `c / 8`.
+fn system_matrix<F: FieldBuffer>(
+    linearized: &Polynomial<F>,
+    basis: &[Elem<F>],
+    degree: usize,
+) -> BitMatrix {
+    let row_bytes = degree.div_ceil(8);
+    let mut data = vec![0_u8; degree * row_bytes];
+    for (column, &basis_element) in basis.iter().enumerate() {
+        let image = evaluate_linearized(linearized, basis_element).to_index();
+        for row in 0..degree {
+            if (image >> row) & 1 != 0 {
+                data[row * row_bytes + column / 8] |= 1 << (column % 8);
+            }
+        }
+    }
+    BitMatrix::from_rows(degree, degree, &data)
+        .expect("a 128-bit field degree keeps the GF(2) system matrix addressable")
+}
+
+/// The affine constant as a one-column right-hand side.
+fn affine_rhs<F: FieldBuffer>(affine: Elem<F>, degree: usize) -> BitMatrix {
+    let coordinates = affine.to_index();
+    let data: Vec<u8> = (0..degree)
+        .map(|row| ((coordinates >> row) & 1) as u8)
+        .collect();
+    BitMatrix::from_rows(degree, 1, &data)
+        .expect("a 128-bit field degree keeps the GF(2) right-hand side addressable")
+}
+
+/// The solver's one-column output as a presentation-index bitmask.
+fn particular_solution(solution: &BitMatrix, degree: usize) -> u128 {
+    let mut vector = 0_u128;
+    for row in 0..degree {
+        if solution.get(row, 0) {
+            vector |= 1_u128 << row;
+        }
+    }
+    vector
+}
+
+/// The right-kernel basis as presentation-index bitmasks, one per output
+/// column of `right_kernel_into`.
+fn kernel_vectors(decomposition: &Ple, degree: usize) -> Vec<u128> {
+    let dimension = degree - decomposition.rank();
+    let mut kernel: Vec<u128> = Vec::with_capacity(dimension);
+    if dimension != 0 {
+        let mut matrix = BitMatrix::zeros(degree, dimension)
+            .expect("a 128-bit field degree keeps the GF(2) kernel matrix addressable");
+        decomposition.right_kernel_into(&mut matrix);
+        for column in 0..dimension {
+            let mut vector = 0_u128;
+            for row in 0..degree {
+                if matrix.get(row, column) {
+                    vector |= 1_u128 << row;
+                }
+            }
+            kernel.push(vector);
+        }
+    }
+    kernel
 }
 
 /// Every field element in canonical key order.
@@ -161,86 +235,4 @@ fn evaluate_linearized<F: FieldBuffer>(linearized: &Polynomial<F>, point: Elem<F
         degree *= 2;
     }
     value
-}
-
-/// In-place GF(2) Gaussian elimination, pivoting from the high bit down.
-fn eliminate(rows: &mut [(u128, u128)]) {
-    let mut pivot_row = 0_usize;
-    for pivot_bit in (0..u128::BITS).rev() {
-        let Some(offset) = rows[pivot_row..]
-            .iter()
-            .position(|&(mask, _)| mask >> pivot_bit & 1 != 0)
-        else {
-            continue;
-        };
-        let index = pivot_row + offset;
-        rows.swap(pivot_row, index);
-        for other in (pivot_row + 1)..rows.len() {
-            if rows[other].0 >> pivot_bit & 1 != 0 {
-                rows[other].0 ^= rows[pivot_row].0;
-                rows[other].1 ^= rows[pivot_row].1;
-            }
-        }
-        pivot_row += 1;
-        if pivot_row == rows.len() {
-            break;
-        }
-    }
-}
-
-/// A particular solution of the eliminated system with free variables set
-/// to zero, or `None` when inconsistent (a zero row with a set right-hand
-/// side).
-fn back_substitute(rows: &[(u128, u128)]) -> Option<u128> {
-    let mut solution = 0_u128;
-    for &(mask, rhs) in rows.iter().rev() {
-        if mask == 0 {
-            if rhs != 0 {
-                return None;
-            }
-            continue;
-        }
-        let pivot = u128::BITS - 1 - mask.leading_zeros();
-        let others = mask ^ (1_u128 << pivot);
-        // In GF(2), subtraction is XOR: the pivot bit is the parity of the
-        // right-hand side and the already-solved contributions.
-        let bit = (rhs as u32 ^ (solution & others).count_ones()) & 1;
-        if bit != 0 {
-            solution |= 1_u128 << pivot;
-        }
-    }
-    Some(solution)
-}
-
-/// Basis masks of the null space of the eliminated system.
-///
-/// Each free column yields one kernel vector: the free bit set, then every
-/// pivot bit resolved by back substitution against the already-determined
-/// lower bits (the same reverse-order accumulation as the particular
-/// solution, with zero right-hand side).
-fn kernel_basis(rows: &[(u128, u128)], columns: usize) -> Vec<u128> {
-    let pivots: Vec<usize> = rows
-        .iter()
-        .filter(|&&(mask, _)| mask != 0)
-        .map(|&(mask, _)| (u128::BITS - 1 - mask.leading_zeros()) as usize)
-        .collect();
-    let mut kernel = Vec::new();
-    for column in 0..columns {
-        if pivots.contains(&column) {
-            continue;
-        }
-        let mut vector = 1_u128 << column;
-        for &(mask, _) in rows.iter().rev() {
-            if mask == 0 {
-                continue;
-            }
-            let pivot = u128::BITS - 1 - mask.leading_zeros();
-            let others = mask ^ (1_u128 << pivot);
-            if (vector & others).count_ones() & 1 != 0 {
-                vector |= 1_u128 << pivot;
-            }
-        }
-        kernel.push(vector);
-    }
-    kernel
 }

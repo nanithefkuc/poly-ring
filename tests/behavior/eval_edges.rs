@@ -8,14 +8,14 @@
 //! points.
 
 use crate::fields::Gf8B;
-#[cfg(feature = "fft")]
-use crate::fields::Gf16;
 use crate::fields::Gf16Components;
 #[cfg(feature = "fft")]
 use crate::fields::Gf32;
 #[cfg(feature = "fft")]
 use crate::fields::Gf64;
+use crate::fields::{Gf8Normal, Gf12, Gf16};
 use fgf::FieldBuffer;
+use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
     ConfigError, DomainError, DomainScratch, EvalError, EvaluationBackend, EvaluationDomain,
@@ -420,6 +420,88 @@ fn components_presentation_default_basis_points_follow_the_index() {
             Elem::<Gf16Components>::from_index(index as u128).expect("index below the field order")
         );
     }
+}
+
+/// The coordinate basis prefix `from_index(1 << j)`.
+fn coordinate_basis<F: FieldBuffer>(log_size: u32) -> Vec<Elem<F>> {
+    (0..log_size)
+        .map(|bit| Elem::<F>::from_index(1_u128 << bit).expect("basis index below the order"))
+        .collect()
+}
+
+/// The independent coordinate basis is accepted, while a duplicate and a
+/// non-duplicate linear combination are both rejected.
+fn assert_basis_validation<F: BinaryField + FieldBuffer>(max_log: u32) {
+    for log_size in 1..=max_log {
+        let size = 1usize << log_size;
+        let basis = coordinate_basis::<F>(log_size);
+        EvaluationDomain::<F>::additive_subspace_with_basis(size, &basis)
+            .expect("coordinate basis is independent");
+
+        let mut duplicate = basis.clone();
+        duplicate[log_size as usize - 1] = if log_size == 1 {
+            Elem::<F>::ZERO
+        } else {
+            duplicate[0]
+        };
+        assert_eq!(
+            EvaluationDomain::<F>::additive_subspace_with_basis(size, &duplicate).map(|_| ()),
+            Err(DomainError::NotSubspace { size, limit: size }),
+            "duplicate basis at size {size}"
+        );
+
+        if log_size >= 3 {
+            let mut related = basis.clone();
+            related[log_size as usize - 1] = related[0].add(related[1]);
+            assert_eq!(
+                EvaluationDomain::<F>::additive_subspace_with_basis(size, &related).map(|_| ()),
+                Err(DomainError::NotSubspace { size, limit: size }),
+                "dependent combination at size {size}"
+            );
+        }
+    }
+}
+
+/// A dependent basis is rejected at several sizes over a polynomial,
+/// a flat non-byte-aligned, and a normal-basis presentation.
+#[test]
+fn dependent_bases_are_rejected_at_several_sizes() {
+    assert_basis_validation::<Gf8B>(3);
+    assert_basis_validation::<Gf12>(4);
+    assert_basis_validation::<Gf8Normal>(3);
+}
+
+/// A basis drawn from the field's top coordinates,
+/// `from_index(1 << (DEGREE - 1 - j))`.
+fn high_coordinate_basis<F: BinaryField + FieldBuffer>(log_size: u32) -> Vec<Elem<F>> {
+    (0..log_size)
+        .map(|j| {
+            Elem::<F>::from_index(1_u128 << (F::DEGREE - 1 - j))
+                .expect("top coordinate below the field order")
+        })
+        .collect()
+}
+
+/// The independence check reads the whole coordinate word: a basis built
+/// from the top coordinates is accepted, and a last element equal to the sum
+/// of the two top-coordinate elements is rejected.
+#[test]
+fn high_coordinate_bases_are_accepted_and_dependence_rejected() {
+    fn check<F: BinaryField + FieldBuffer>() {
+        let basis = high_coordinate_basis::<F>(3);
+        assert_eq!(basis[0].to_index(), 1 << (F::DEGREE - 1));
+        EvaluationDomain::<F>::additive_subspace_with_basis(8, &basis)
+            .expect("top-coordinate basis is independent");
+
+        let mut related = basis.clone();
+        related[2] = related[0].add(related[1]);
+        assert_eq!(
+            EvaluationDomain::<F>::additive_subspace_with_basis(8, &related).map(|_| ()),
+            Err(DomainError::NotSubspace { size: 8, limit: 8 })
+        );
+    }
+    check::<Gf12>();
+    check::<Gf16>();
 }
 
 /// A GF(2^64) subspace at 2^63 points exceeds the plan cap before the

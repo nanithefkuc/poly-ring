@@ -18,17 +18,9 @@ lifting). The crate receives polynomials and returns polynomials.
 
 It is not a codec, matrix library, or transform buffer. Field arithmetic and
 packed-buffer kernels belong to `fgf`; subspace/coset transforms belong to
-`butterfly-fft`; matrices belong to `gfm`; wire formats, codes, and decoders
-belong to consumers. Never re-host a lower crate's solved problem.
-
-- **Bit-vector GF(2) reductions stay local (P20 exception).** The
-  `linearized_roots` affine solve and the subspace-basis independence check
-  reduce `u128` presentation indices (`to_index`), not matrices: the
-  byte-oriented field kernels
-  have no bit-packed GF(2) form by design. The non-`fft` build needs the
-  basis check where the transform crate's own validation cannot run. A
-  future move into `gfm` is unblocked on versioning whenever a consumer
-  needs it.
+`butterfly-fft`; matrices and GF(2) elimination belong to `gfm`; wire
+formats, codes, and decoders belong to consumers. Never re-host a lower
+crate's solved problem.
 
 `src/cost.rs` holds pure strategy selectors over explicit cost keys.
 `BackendClass::detect` queries upstream field selection; selectors themselves
@@ -68,6 +60,11 @@ Edition 2024, MSRV 1.93 (the `fgf` floor).
   monomial↔novel conversion under the `fft` feature. The arbitrary-point
   Horner and subproduct-tree paths are this crate's own; there is no second
   additive FFT.
+- **Compose `gfm` for GF(2) elimination.** Subspace-basis independence and
+  the linearized/affine root solver build `gfm::bits::BitMatrix` systems and
+  decompose or solve them with `gfm::bits::Ple`. The basis check is this
+  crate's, including in the non-`fft` build; the elimination is `gfm`'s.
+  No elimination over element keys is local.
 - **One ring, canonical representations.** `Polynomial<F>` stores `fgf`'s
   packed little-endian bytes, low degree first, with no trailing zero
   coefficient surviving any constructor or mutation; the zero polynomial is
@@ -116,8 +113,10 @@ re-export at the crate root; `src/geometry.rs` stays private.
 Features:
 
 - `default = ["std", "simd", "fft"]`.
+- `std` forwards `fgf/std` and `gfm/std`.
 - `simd` implies `std`: `fgf`'s backend cache is a `LazyLock`, and a
-  simd-without-std build would compile and silently run scalar.
+  simd-without-std build would compile and silently run scalar. It forwards
+  `fgf/simd` and `gfm/simd`.
 - `fft` activates the optional `butterfly-fft` dependency and works without
   `std` — the transform core is `no_std`-capable and everything it gates here
   is too. `std` and `simd` forward to it through the weak `butterfly-fft?`

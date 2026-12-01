@@ -57,14 +57,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: default features carry fgf and butterfly-fft only
+      - name: default features carry exactly butterfly-fft, fgf, and gfm
         run: |
-          cargo tree --depth 1 -e normal | tee tree.txt
-          ! grep -Eq 'gfm|sgraph|lattica|syndrome-engine|archmage' tree.txt
-      - name: no-default-features carries fgf only
+          cargo tree --depth 1 -e normal --prefix none --format '{p}' \
+            | tail -n +2 | awk '{print $1}' | sort > deps.txt
+          diff <(printf '%s\n' butterfly-fft fgf gfm) deps.txt
+      - name: no-default-features carries exactly fgf and gfm
         run: |
-          cargo tree --depth 1 -e normal --no-default-features | tee tree-core.txt
-          ! grep -q butterfly-fft tree-core.txt
+          cargo tree --depth 1 -e normal --no-default-features --prefix none --format '{p}' \
+            | tail -n +2 | awk '{print $1}' | sort > deps-core.txt
+          diff <(printf '%s\n' fgf gfm) deps-core.txt
 
   backends:
     name: forced backend panel

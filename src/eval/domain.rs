@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldBuffer, FieldElem};
+use gfm::bits::{BitMatrix, Ple, PleScratch};
 
 #[cfg(feature = "fft")]
 use alloc::boxed::Box;
@@ -414,6 +415,12 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// the field, or — when the `fft` feature is enabled — exceeds the
     /// field's plan cap.
     ///
+    /// # Allocation
+    ///
+    /// The basis independence check is GF(2) elimination through `gfm`,
+    /// whose working buffers are allocated without a fallible path:
+    /// allocation failure aborts.
+    ///
     /// # Examples
     ///
     /// A binary field admits an additive subspace:
@@ -456,6 +463,12 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// the field, the basis prefix is too short or dependent, or — when the
     /// `fft` feature is enabled — exceeds the field's plan cap.
     ///
+    /// # Allocation
+    ///
+    /// The basis independence check is GF(2) elimination through `gfm`,
+    /// whose working buffers are allocated without a fallible path:
+    /// allocation failure aborts.
+    ///
     /// # Panics
     ///
     /// Panics if `butterfly-fft` rejects a basis that this crate's
@@ -478,6 +491,12 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
     /// the field, or — when the `fft` feature is enabled — exceeds the
     /// field's plan cap.
+    ///
+    /// # Allocation
+    ///
+    /// The basis independence check is GF(2) elimination through `gfm`,
+    /// whose working buffers are allocated without a fallible path:
+    /// allocation failure aborts.
     pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, DomainError> {
         let log_size = validate_subspace_size::<F>(size)?;
         let basis = default_bit_basis::<F>(log_size);
@@ -492,6 +511,12 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
     /// the field, the basis prefix is too short or dependent, or exceeds
     /// the field's plan cap.
+    ///
+    /// # Allocation
+    ///
+    /// The basis independence check is GF(2) elimination through `gfm`,
+    /// whose working buffers are allocated without a fallible path:
+    /// allocation failure aborts.
     ///
     /// # Panics
     ///
@@ -646,7 +671,10 @@ fn validate_subspace_size<F: FieldBuffer>(size: usize) -> Result<u32, DomainErro
 ///
 /// The caller's `BinaryField + FieldBuffer` bound makes the additive
 /// geometry well-formed; only the size and the basis remain to check.
-fn validate_basis<F: FieldBuffer>(size: usize, basis: &[Elem<F>]) -> Result<(), DomainError> {
+fn validate_basis<F: BinaryField + FieldBuffer>(
+    size: usize,
+    basis: &[Elem<F>],
+) -> Result<(), DomainError> {
     if size == 0 || !size.is_power_of_two() {
         return Err(DomainError::NotSubspace {
             size,
@@ -660,31 +688,24 @@ fn validate_basis<F: FieldBuffer>(size: usize, basis: &[Elem<F>]) -> Result<(), 
             limit: 1 << log_size,
         });
     }
-    // GF(2) independence over the stable little-endian keys: reduce each
-    // basis element against the pivot rows built so far; an element that
-    // reduces to zero without creating a pivot is dependent.
-    let mut pivots: Vec<u128> = Vec::with_capacity(log_size);
+    // GF(2) independence: one bit row per basis element, laid out in the
+    // field's coordinate word (`to_index`, bit `c` of the row is coordinate
+    // `c`), then a `gfm::bits` rank. A rank below the requested dimension
+    // means the basis prefix is dependent.
+    let columns = F::DEGREE as usize;
+    let row_bytes = columns.div_ceil(8);
+    let mut data = Vec::with_capacity(log_size * row_bytes);
     for &element in &basis[..log_size] {
-        let mut key = element.to_index();
-        let mut independent = false;
-        while let Some(bit) = key.checked_ilog2() {
-            if let Some(index) = pivots
-                .iter()
-                .position(|pivot| pivot.checked_ilog2() == Some(bit))
-            {
-                key ^= pivots[index];
-            } else {
-                pivots.push(key);
-                independent = true;
-                break;
-            }
-        }
-        if !independent {
-            return Err(DomainError::NotSubspace {
-                size,
-                limit: 1 << log_size,
-            });
-        }
+        data.extend_from_slice(&element.to_index().to_le_bytes()[..row_bytes]);
+    }
+    let matrix = BitMatrix::from_rows(log_size, columns, &data)
+        .expect("a 128-bit field degree keeps the GF(2) basis matrix addressable");
+    let mut scratch = PleScratch::new();
+    if Ple::decompose(matrix, &mut scratch).rank() != log_size {
+        return Err(DomainError::NotSubspace {
+            size,
+            limit: 1 << log_size,
+        });
     }
     Ok(())
 }

@@ -24,9 +24,11 @@
 //! Structured-domain (additive subspace / affine coset) evaluation and
 //! interpolation compose `butterfly-fft` transforms under the default-on
 //! `fft` feature; the arbitrary-point Horner and subproduct-tree paths are
-//! this crate's own. Hasse derivatives, jets, and the sparse multivariate
-//! surface are exact over every characteristic — binomial factors are taken
-//! in the field's characteristic, never as parity masks or factorials.
+//! this crate's own. Subspace-basis independence and linearized/affine root
+//! solving compose `gfm::bits` elimination. Hasse derivatives, jets, and the
+//! sparse multivariate surface are exact over every characteristic —
+//! binomial factors are taken in the field's characteristic, never as parity
+//! masks or factorials.
 //!
 //! # Layout
 //!
