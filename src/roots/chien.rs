@@ -20,7 +20,6 @@ use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
 
 use super::BaseFieldRoots;
-use super::equal_degree::element_key;
 
 /// Caller-owned reusable storage for the Chien scan.
 ///
@@ -31,6 +30,7 @@ use super::equal_degree::element_key;
 pub struct ChienScratch<F: FieldBuffer> {
     state: Vec<u8>,
     step: Vec<u8>,
+    fold: Vec<u8>,
     field: core::marker::PhantomData<F>,
 }
 
@@ -41,6 +41,7 @@ impl<F: FieldBuffer> ChienScratch<F> {
         Self {
             state: Vec::new(),
             step: Vec::new(),
+            fold: Vec::new(),
             field: core::marker::PhantomData,
         }
     }
@@ -74,7 +75,7 @@ pub fn chien_roots<F: FieldBuffer + fgf::HasGenerator>(
 /// Write every distinct root of `polynomial` into `roots`, reusing
 /// `scratch`. Returns `true` when every field element is a root (the zero
 /// polynomial); otherwise `roots` holds the root set in the canonical
-/// little-endian element-key order — the same frozen order
+/// element-index order ([`fgf::FieldElem::to_index`]) — the same frozen order
 /// [`crate::base_field_roots`] produces, so the two
 /// backends are drop-in substitutes.
 ///
@@ -91,7 +92,7 @@ pub fn chien_roots_into<F: FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
     scratch: &mut ChienScratch<F>,
 ) -> Result<bool, RootError> {
-    if !F::ORDER.is_power_of_two() || F::BYTES == 0 || F::BYTES > 16 {
+    if !F::ORDER.is_power_of_two() || F::BYTES == 0 {
         return Err(RootError::UnsupportedField {
             field_order: F::ORDER,
             element_bytes: F::BYTES,
@@ -126,6 +127,7 @@ pub fn chien_roots_into<F: FieldBuffer + fgf::HasGenerator>(
     let byte_len = coefficient_count * F::BYTES;
     ensure_len(&mut scratch.state, byte_len, "Chien state")?;
     ensure_len(&mut scratch.step, byte_len, "Chien steps")?;
+    ensure_len(&mut scratch.fold, F::BYTES, "Chien fold")?;
     scratch.state[..byte_len].copy_from_slice(&polynomial.as_packed()[..byte_len]);
     for lane in 0..coefficient_count {
         let factor = Elem::<F>::GENERATOR.pow(lane as u128);
@@ -138,14 +140,14 @@ pub fn chien_roots_into<F: FieldBuffer + fgf::HasGenerator>(
     let mut point = Elem::<F>::ONE;
     let nonzero_points = F::ORDER - 1;
     for _ in 0..nonzero_points {
-        if packed_xor_sum_is_zero(&scratch.state[..byte_len], F::BYTES) {
+        if packed_xor_sum_is_zero(&scratch.state[..byte_len], &mut scratch.fold[..F::BYTES]) {
             roots.push(point);
         }
         point = point.mul(Elem::<F>::GENERATOR);
         ops::mul_elementwise_assign::<F>(&mut scratch.state[..byte_len], &scratch.step[..byte_len]);
     }
 
-    roots.sort_by_key(|root| element_key::<F>(*root));
+    roots.sort_by_key(|root| root.to_index());
     roots.dedup();
     debug_assert!(roots.len() <= degree);
     Ok(false)
@@ -155,11 +157,13 @@ pub fn chien_roots_into<F: FieldBuffer + fgf::HasGenerator>(
 ///
 /// Field addition is bytewise XOR, so the evaluation at the current point —
 /// the sum of the running terms — is the bytewise fold of the buffer; the
-/// point is a root exactly when that fold is zero.
-fn packed_xor_sum_is_zero(bytes: &[u8], element_bytes: usize) -> bool {
-    let mut fold = [0_u8; 16];
-    for chunk in bytes.chunks_exact(element_bytes) {
-        for (accumulator, byte) in fold.iter_mut().zip(chunk) {
+/// point is a root exactly when that fold is zero. The fold buffer is
+/// caller-owned scratch sized by the field's own lane width, so no maximum
+/// element width is assumed.
+fn packed_xor_sum_is_zero(bytes: &[u8], fold: &mut [u8]) -> bool {
+    fold.fill(0);
+    for element in bytes.chunks_exact(fold.len()) {
+        for (accumulator, byte) in fold.iter_mut().zip(element) {
             *accumulator ^= byte;
         }
     }

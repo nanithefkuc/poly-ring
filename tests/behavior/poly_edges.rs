@@ -38,7 +38,7 @@ fn zero_dividend_divides_to_zero() {
 /// multiplication, and the zeroth power is one modulo the modulus.
 #[test]
 fn modular_arithmetic_matches_repeated_multiplication() {
-    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+    fn check<F: FieldBuffer>() {
         let base = noise_poly::<F>(7, 0xF010);
         let factor = noise_poly::<F>(5, 0xF011);
         let modulus = noise_poly::<F>(9, 0xF012);
@@ -115,7 +115,7 @@ fn clone_from_reuses_the_destination_buffer() {
 /// point does, and a zero slope collapses to the constant value.
 #[test]
 fn linear_composition_substitutes_the_point() {
-    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+    fn check<F: FieldBuffer>() {
         let polynomial = noise_poly::<F>(7, 0xF040);
         let constant = noise::<F>(1, 0xF041)[0];
         let linear = noise::<F>(1, 0xF042)[0];

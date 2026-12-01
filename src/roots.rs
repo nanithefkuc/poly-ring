@@ -7,7 +7,6 @@ mod lift;
 mod linearized;
 
 pub use chien::{ChienScratch, chien_roots, chien_roots_into};
-pub(crate) use equal_degree::element_key;
 pub use equal_degree::{BinaryRootScratch, base_field_roots, binary_field_roots_into};
 #[cfg(feature = "fft")]
 pub use lift::{

@@ -20,7 +20,7 @@ use poly_ring::{
 use crate::oracles;
 
 #[cfg(feature = "internals")]
-fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
+fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
     for (slot, value) in packed.chunks_exact_mut(F::BYTES).zip(coefficients) {
         F::encode(slot, *value);
@@ -44,7 +44,7 @@ fn scalar_product<F: poly_ring::PolynomialField>(
 }
 
 #[cfg(feature = "internals")]
-fn check_route<F: poly_ring::PolynomialField + fgf::HasGenerator>(route: ProductRoute) {
+fn check_route<F: poly_ring::PolynomialField>(route: ProductRoute) {
     for (left_len, right_len) in [(1_usize, 1), (5, 9), (33, 64), (100, 7)] {
         let left = oracles::noise::<F>(left_len, 0xD001 + left_len as u64);
         let right = oracles::noise::<F>(right_len, 0xD002 + right_len as u64);

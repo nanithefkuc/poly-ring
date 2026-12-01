@@ -15,11 +15,7 @@ use oracles::noise_poly;
 
 /// Pack one polynomial as coefficient-major rows of `batch` lanes.
 #[cfg(feature = "fft")]
-fn rows<F: fgf::FieldBuffer + fgf::HasGenerator>(
-    polynomial: &Polynomial<F>,
-    count: usize,
-    batch: usize,
-) -> Vec<u8> {
+fn rows<F: fgf::FieldBuffer>(polynomial: &Polynomial<F>, count: usize, batch: usize) -> Vec<u8> {
     let packed = polynomial.as_packed();
     let mut out = vec![0_u8; count * batch * F::BYTES];
     for degree in 0..count {

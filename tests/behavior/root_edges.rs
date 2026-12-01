@@ -8,7 +8,7 @@
 
 use crate::fields::{Gf8B, Gf16, Mersenne31};
 use fgf::FieldBuffer;
-use fgf::{Elem, Field};
+use fgf::{Elem, Field, FieldElem};
 use poly_ring::{BaseFieldRoots, BinaryRootScratch, ChienScratch, Polynomial, RootError};
 
 use crate::oracles;
@@ -180,7 +180,7 @@ fn zero_linearized_splits_on_affine_constant() {
     assert_eq!(all.len(), Gf8B::ORDER as usize);
     // Canonical key order: sorted, deduplicated, frozen.
     let mut sorted = all.clone();
-    sorted.sort_by_key(|element: &Elem<Gf8B>| poly_ring::internals::element_key::<Gf8B>(*element));
+    sorted.sort_by_key(|element: &Elem<Gf8B>| element.to_index());
     sorted.dedup();
     assert_eq!(all, sorted);
 }

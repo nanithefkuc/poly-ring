@@ -32,11 +32,11 @@ fn element<F: Field + fgf::HasGenerator>(exponent: u64) -> Elem<F> {
     Elem::<F>::GENERATOR.pow(u128::from(exponent))
 }
 
-fn one<F: Field>() -> Elem<F> {
+fn one<F: Field + fgf::HasGenerator>() -> Elem<F> {
     Elem::<F>::ONE
 }
 
-fn zero<F: Field>() -> Elem<F> {
+fn zero<F: Field + fgf::HasGenerator>() -> Elem<F> {
     Elem::<F>::ZERO
 }
 
@@ -127,7 +127,7 @@ fn rootless_y_quadratic<F: FieldBuffer + fgf::HasGenerator>() -> (Elem<F>, Elem<
 /// little-endian element key the whole crate shares.
 fn planted_list<F: FieldBuffer + fgf::HasGenerator>(roots: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut list = roots.to_vec();
-    list.sort_by_key(|root| poly_ring::internals::element_key::<F>(*root));
+    list.sort_by_key(|root| root.to_index());
     list.dedup();
     list
 }

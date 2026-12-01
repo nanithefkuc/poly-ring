@@ -21,7 +21,7 @@ fn gf8b(value: u8) -> Elem<Gf8B> {
 }
 
 /// Scalar rows for `Q(X,Y) = Σ rows[j](X)·Y^j`.
-fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))
@@ -31,7 +31,7 @@ fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePol
 
 /// The direct bivariate Hasse value, as the defining binomial sum:
 /// `Σ C(k,r)·C(j,s)·q_{j,k}·x^{k−r}·y^{j−s}`.
-fn direct_hasse<F: FieldBuffer + fgf::HasGenerator>(
+fn direct_hasse<F: FieldBuffer>(
     polynomial: &BivariatePolynomial<F>,
     x: Elem<F>,
     y: Elem<F>,
@@ -259,7 +259,7 @@ fn affine_substitution_scalar_and_batched_agree_over_binary() {
 
     fn check<F>()
     where
-        F: FieldBuffer + fgf::HasGenerator + BinaryField,
+        F: FieldBuffer + BinaryField + fgf::HasGenerator,
     {
         let prefix = Polynomial::<F>::from_coefficients(&[
             Elem::<F>::GENERATOR,

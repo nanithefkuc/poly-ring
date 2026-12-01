@@ -19,7 +19,7 @@ fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
 
-fn rows<F: FieldBuffer + fgf::HasGenerator>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
+fn rows<F: FieldBuffer>(rows: &[&[Elem<F>]]) -> BivariatePolynomial<F> {
     BivariatePolynomial::from_y_coefficients(
         rows.iter()
             .map(|row| Polynomial::from_coefficients(row).expect("row"))

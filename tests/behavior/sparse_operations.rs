@@ -18,10 +18,7 @@ fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
 
-fn term<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
-    exponents: [usize; N],
-    coefficient: Elem<F>,
-) -> Term<F, N> {
+fn term<F: FieldBuffer, const N: usize>(exponents: [usize; N], coefficient: Elem<F>) -> Term<F, N> {
     Term {
         exponents: MultiIndex::new(exponents),
         coefficient,

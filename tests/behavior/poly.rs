@@ -11,7 +11,7 @@ use poly_ring::{Polynomial, PolynomialError, binomial};
 use crate::oracles;
 use oracles::{naive_div_rem, naive_evaluate, naive_gcd_ext, naive_multiply, noise, noise_poly};
 
-fn assert_ring_identities<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_ring_identities<F: FieldBuffer>() {
     let p = oracles::noise_poly::<F>(11, 0x5EED_0001);
     let q = oracles::noise_poly::<F>(7, 0x5EED_0002);
     let scale = noise::<F>(1, 0x5EED_0003)[0];
@@ -259,7 +259,7 @@ fn packed_buffer_round_trips() {
 
 #[test]
 fn prime_products_match_independent_schoolbook() {
-    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+    fn check<F: FieldBuffer>() {
         for (left_len, right_len) in [(1, 1), (2, 3), (7, 5), (48, 48), (97, 60), (300, 211)] {
             let left = noise_poly::<F>(left_len, 0x5EED_0100 + left_len as u64);
             let right = noise_poly::<F>(right_len, 0x5EED_0200 + right_len as u64);
@@ -326,7 +326,7 @@ fn prime_square_and_binomial_expansion() {
 
 #[test]
 fn prime_division_satisfies_the_euclidean_identity() {
-    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+    fn check<F: FieldBuffer>() {
         for (dividend_len, divisor_len) in [(9, 4), (17, 17), (64, 5), (3, 9)] {
             let dividend = noise_poly::<F>(dividend_len, 0x5EED_0300 + dividend_len as u64);
             let divisor = noise_poly::<F>(divisor_len, 0x5EED_0400 + divisor_len as u64);

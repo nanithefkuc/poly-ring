@@ -9,7 +9,7 @@ use poly_ring::{Polynomial, PolynomialError, truncated_eea};
 use crate::oracles;
 use oracles::{naive_series_inverse, noise, noise_unit, reference_berlekamp_massey};
 
-fn assert_series_identities<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_series_identities<F: FieldBuffer>() {
     for (len, t) in [(8, 8), (17, 16), (33, 40), (64, 63)] {
         let unit = noise_unit::<F>(len, 0x5EED_1000 + len as u64);
         let inverse = unit.inverse_mod_x_power(t).expect("series inverse");
@@ -73,11 +73,11 @@ fn assert_series_identities<F: FieldBuffer + fgf::HasGenerator>() {
     assert!(Polynomial::<F>::zero().reverse().is_zero());
 }
 
-trait TruncateCheck<F: FieldBuffer + fgf::HasGenerator> {
+trait TruncateCheck<F: FieldBuffer> {
     fn matches_mod_x_power(&self, other: &Self, t: usize) -> bool;
 }
 
-impl<F: FieldBuffer + fgf::HasGenerator> TruncateCheck<F> for Polynomial<F> {
+impl<F: FieldBuffer> TruncateCheck<F> for Polynomial<F> {
     fn matches_mod_x_power(&self, other: &Self, t: usize) -> bool {
         for degree in 0..t {
             if self.coefficient(degree) != other.coefficient(degree) {
@@ -97,7 +97,7 @@ fn series_identities_hold_across_fields() {
     assert_series_identities::<FanPaar8>();
 }
 
-fn assert_truncated_eea_identities<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_truncated_eea_identities<F: FieldBuffer>() {
     // Padé identity on (x^{2t}, S): remainder ≡ b_cofactor · S (mod x^{2t})
     // with deg remainder < t — the key equation — checked by the truncated
     // multiply rather than a rerun.
@@ -165,7 +165,7 @@ fn assert_truncated_eea_identities<F: FieldBuffer + fgf::HasGenerator>() {
     assert_eq!(step.b_cofactor, Polynomial::one().expect("one"));
 }
 
-fn monomial<F: FieldBuffer + fgf::HasGenerator>(degree: usize) -> Polynomial<F> {
+fn monomial<F: FieldBuffer>(degree: usize) -> Polynomial<F> {
     let mut coefficients = vec![Elem::<F>::ZERO; degree + 1];
     coefficients[degree] = Elem::<F>::ONE;
     Polynomial::from_coefficients(&coefficients).expect("monomial")
@@ -187,7 +187,7 @@ fn prime_series_inverse_matches_the_geometric_series() {
     // (1 − X)^{-1} = 1 + X + X² + … The characteristic-two update
     // `b ← a·b²` is wrong here; the general Newton step `b ← b·(2 − a·b)` is
     // what produces the all-ones prefix.
-    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+    fn check<F: FieldBuffer>() {
         let one = Elem::<F>::ONE;
         let unit = Polynomial::<F>::from_coefficients(&[one, one.neg()]).expect("1 − X");
         let inverse = unit.inverse_mod_x_power(5).expect("inverse");
@@ -204,7 +204,7 @@ fn prime_series_inverse_matches_the_geometric_series() {
 
 #[test]
 fn prime_series_identities_hold() {
-    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+    fn check<F: FieldBuffer>() {
         for (len, t) in [(8, 8), (17, 16), (33, 40), (64, 63)] {
             let unit = noise_unit::<F>(len, 0x5EED_3000 + len as u64);
             let inverse = unit.inverse_mod_x_power(t).expect("series inverse");

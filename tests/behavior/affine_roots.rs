@@ -2,6 +2,7 @@
 
 use crate::fields::{Gf8B, Gf16};
 use fgf::Elem;
+use fgf::FieldElem;
 use poly_ring::{Polynomial, linearized_roots};
 
 use crate::oracles;
@@ -20,7 +21,7 @@ fn zero_map_kernel_is_the_whole_field() {
     let roots = linearized_roots(&Polynomial::<Gf8B>::zero(), b(0)).expect("all");
     assert_eq!(roots.len(), 256);
     let mut sorted = roots.clone();
-    sorted.sort_by_key(|e| poly_ring::internals::element_key::<Gf8B>(*e));
+    sorted.sort_by_key(|e| e.to_index());
     sorted.dedup();
     assert_eq!(roots, sorted);
     // Nonzero affine shift of the zero map is inconsistent: empty set.

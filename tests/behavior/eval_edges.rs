@@ -19,7 +19,7 @@ use poly_ring::{
     MultipointScratch, NewtonBasis, Polynomial, evaluate_multipoint_into, interpolate_lagrange,
 };
 
-fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -32,7 +32,7 @@ fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<
         .collect()
 }
 
-fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn distinct_points<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -48,7 +48,7 @@ fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) ->
     points
 }
 
-fn noise_poly<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
+fn noise_poly<F: FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
     Polynomial::from_coefficients(&noise::<F>(len, seed)).expect("noise polynomial")
 }
 

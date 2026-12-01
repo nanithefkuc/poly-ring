@@ -23,7 +23,8 @@ belong to consumers. Never re-host a lower crate's solved problem.
 
 - **Bit-vector GF(2) reductions stay local (P20 exception).** The
   `linearized_roots` affine solve and the subspace-basis independence check
-  reduce `u128` element keys, not matrices: the byte-oriented field kernels
+  reduce `u128` presentation indices (`to_index`), not matrices: the
+  byte-oriented field kernels
   have no bit-packed GF(2) form by design. The non-`fft` build needs the
   basis check where the transform crate's own validation cannot run. A
   future move into `gfm` is unblocked on versioning whenever a consumer
@@ -122,7 +123,7 @@ Features:
   is too. `std` and `simd` forward to it through the weak `butterfly-fft?`
   activation only when `fft` selected the dependency.
 - `internals = []` exposes this crate's own unstable surface
-  (`karatsuba_multiply`, `ProductRoute`, `binomial_odd`, `element_key`, the
+  (`karatsuba_multiply`, `ProductRoute`, `binomial_odd`, the
   affine `Y` substitution) as a re-export-only facade. It activates no
   dependencies and never enables `fgf`'s `internals`. Stable APIs do not
   depend on it. The self dev-dependency turns the feature on for tests and

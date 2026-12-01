@@ -11,6 +11,7 @@ use std::cell::Cell;
 
 use fgf::Elem;
 use fgf::FieldBuffer;
+use fgf::FieldElem;
 use fields::{Gf8B, Gf16};
 use poly_ring::{
     BaseFieldRoots, BinaryRootScratch, Polynomial, RootError, base_field_roots,
@@ -104,7 +105,7 @@ fn g16(value: u16) -> Elem<Gf16> {
 }
 
 /// The product of `X + root` over every planted root.
-fn with_planted_roots<F: FieldBuffer + fgf::HasGenerator>(roots: &[Elem<F>]) -> Polynomial<F> {
+fn with_planted_roots<F: FieldBuffer>(roots: &[Elem<F>]) -> Polynomial<F> {
     let mut polynomial = Polynomial::one().expect("one");
     for root in roots {
         polynomial = polynomial.multiply_x_plus(*root).expect("X + root");
@@ -123,9 +124,9 @@ fn chien_list<F: FieldBuffer + fgf::HasGenerator>(polynomial: &Polynomial<F>) ->
 
 /// Every root of a polynomial whose roots all lie in the coefficient field:
 /// the planted set itself.
-fn planted_list<F: FieldBuffer + fgf::HasGenerator>(roots: &[Elem<F>]) -> Vec<Elem<F>> {
+fn planted_list<F: FieldBuffer>(roots: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut list = roots.to_vec();
-    list.sort_by_key(|root| poly_ring::internals::element_key::<F>(*root));
+    list.sort_by_key(|root| root.to_index());
     list.dedup();
     list
 }

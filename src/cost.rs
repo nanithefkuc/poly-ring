@@ -139,13 +139,23 @@ pub struct BaseRootCostKey {
 /// factorization for base-field roots, on GF(2^8). Scales with the field
 /// order because Chien's cost is `O(|F| * deg)` while the equal-degree route
 /// is `O(deg^2)`-dominated. Measured; see `BENCHMARKS.md`.
+///
+/// `None` when the threshold exceeds the address range: the field is so
+/// wide that a full-field Chien scan is out of the question, and the
+/// caller must take the equal-degree route.
 #[must_use]
-pub fn chien_equal_degree_crossover(field_order: u128) -> usize {
+pub fn chien_equal_degree_crossover(field_order: u128) -> Option<usize> {
     // The scan visits every field element; the split route performs
     // O(m) modular Frobenius chains of length log2(|F|) per split level.
     // Chien wins while the polynomial is small relative to the field.
     let bits = u128::from(field_order.checked_ilog2().map_or(0, u32::from));
-    ((field_order / (bits * bits)).max(8)) as usize
+    // An unrepresentable threshold means the crossover itself exceeds every
+    // polynomial degree a `usize` can name, so the equal-degree route wins
+    // outright; mapping it to `usize::MAX` would instead route every
+    // degree to the full-field Chien scan.
+    usize::try_from(field_order / (bits * bits))
+        .ok()
+        .map(|crossover| crossover.max(8))
 }
 
 /// AFFT product crossover in full-product coefficients for a batch bucket.
@@ -301,12 +311,15 @@ pub fn select_root_lifting(key: RootLiftingCostKey) -> RootLiftingBackend {
 }
 
 /// Choose the base-field root backend. Pure. See `BENCHMARKS.md`.
+///
+/// An unrepresentable Chien crossover routes to the equal-degree backend:
+/// the threshold only grows past `usize` for fields so wide that a
+/// full-field scan is never the right answer.
 #[must_use]
 pub fn select_base_roots(key: BaseRootCostKey) -> BaseRootBackend {
-    if key.degree >= chien_equal_degree_crossover(key.field_order) {
-        BaseRootBackend::EqualDegree
-    } else {
-        BaseRootBackend::Chien
+    match chien_equal_degree_crossover(key.field_order) {
+        Some(crossover) if key.degree < crossover => BaseRootBackend::Chien,
+        Some(_) | None => BaseRootBackend::EqualDegree,
     }
 }
 
@@ -347,6 +360,33 @@ mod tests {
             ..key
         };
         assert_eq!(select_product(small), ProductBackend::Schoolbook);
+    }
+
+    #[test]
+    fn unrepresentable_chien_crossover_routes_to_equal_degree() {
+        // A field order wide enough that the Chien crossover itself
+        // exceeds `usize`: the selector must take the equal-degree route,
+        // never a full-field scan. The selectors are pure functions of the
+        // cost keys, so no narrow host is needed to exercise the branch.
+        let wide_order = 0xFFFF_FFFF_0000_0001_u128.pow(2);
+        assert_eq!(chien_equal_degree_crossover(wide_order), None);
+        assert_eq!(
+            select_base_roots(BaseRootCostKey {
+                degree: 1,
+                field_order: wide_order,
+            }),
+            BaseRootBackend::EqualDegree
+        );
+        // Representable thresholds keep their routing: bits = 8 for GF(2^8),
+        // 256 / 64 = 4, floored at 8.
+        assert_eq!(chien_equal_degree_crossover(256), Some(8));
+        assert_eq!(
+            select_base_roots(BaseRootCostKey {
+                degree: 1,
+                field_order: 256,
+            }),
+            BaseRootBackend::Chien
+        );
     }
 
     #[cfg(feature = "fft")]

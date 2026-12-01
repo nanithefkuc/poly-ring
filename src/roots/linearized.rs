@@ -3,10 +3,10 @@
 //! A 2-linearized polynomial `L(X) = Σ_k a_k X^(2^k)` is GF(2)-linear: its
 //! root set is an affine GF(2)-subspace of the field, found directly by
 //! solving the associated linear system instead of scanning or splitting.
-//! The solver evaluates `L` on the power basis `1, γ, …, γ^(m-1)`, reduces
-//! the images to GF(2) coordinate vectors, and eliminates over `u128`
-//! bitmask rows — no matrix type is constructed; the bitmasks are the
-//! solver's private scratch.
+//! The solver evaluates `L` on the coordinate basis `from_index(1 << i)`,
+//! reads each image's GF(2) coordinates straight off its presentation index
+//! (`to_index`), and eliminates over `u128` bitmask rows — no matrix type is
+//! constructed; the bitmasks are the solver's private scratch.
 
 use alloc::vec::Vec;
 
@@ -16,15 +16,14 @@ use fgf::{Elem, FieldElem};
 use crate::error::{ConfigError, RootError};
 use crate::poly::Polynomial;
 
-use super::equal_degree::element_key;
-
 /// Return every root of the affine 2-linearized polynomial
 /// `L(X) + affine`, where `L` is given in ordinary polynomial form with
 /// nonzero coefficients only at power-of-two degrees and a zero constant
 /// term.
 ///
-/// The roots are returned in the canonical little-endian element-key order —
-/// the same frozen order the Chien and equal-degree backends produce, and
+/// The roots are returned in the canonical element-index order
+/// ([`fgf::FieldElem::to_index`]) — the same frozen order the Chien and
+/// equal-degree backends produce, and
 /// the solver agrees with [`super::chien::chien_roots`] on every affine
 /// input.
 ///
@@ -43,13 +42,14 @@ use super::equal_degree::element_key;
 ///
 /// # Panics
 ///
-/// The internal span expectations hold for a validated binary field basis,
-/// which every `fgf` field provides.
-pub fn linearized_roots<F: FieldBuffer + fgf::HasGenerator>(
+/// Panics when an internally constructed presentation index is not below the
+/// field order, which the coordinate basis and the eliminated system
+/// structure make unreachable for a validated binary field.
+pub fn linearized_roots<F: FieldBuffer>(
     linearized: &Polynomial<F>,
     affine: Elem<F>,
 ) -> Result<Vec<Elem<F>>, RootError> {
-    if !F::ORDER.is_power_of_two() || F::BYTES == 0 || F::BYTES > 16 {
+    if !F::ORDER.is_power_of_two() || F::BYTES == 0 {
         return Err(RootError::UnsupportedField {
             field_order: F::ORDER,
             element_bytes: F::BYTES,
@@ -68,35 +68,26 @@ pub fn linearized_roots<F: FieldBuffer + fgf::HasGenerator>(
         return Ok(Vec::new());
     }
 
-    // Power basis of GF(2^m) over GF(2): 1, γ, ..., γ^(m-1).
+    // Coordinate basis of GF(2^m) over GF(2): the element whose presentation
+    // index is `1 << i` carries coordinate `i` alone, so the coordinates of
+    // any element in this basis are exactly the bits of its `to_index`.
     let basis: Vec<Elem<F>> = (0..extension_degree)
-        .map(|exponent| Elem::<F>::GENERATOR.pow(exponent as u128))
+        .map(|index| {
+            Elem::<F>::from_index(1_u128 << index)
+                .expect("coordinate-basis index below the field order")
+        })
         .collect();
-
-    // Reduced table for coordinate extraction: pairs (element key,
-    // combination mask over the power basis) with distinct pivot bits.
-    let mut reduction: Vec<(u128, u128)> = Vec::new();
-    for (index, &basis_element) in basis.iter().enumerate() {
-        reduce_element(
-            &mut reduction,
-            element_key::<F>(basis_element),
-            1_u128 << index,
-        );
-    }
 
     // Column j of the GF(2) system is the coordinate vector of L(basis[j]);
     // row i masks the solution coefficients b_0..b_{m-1} whose image has bit
     // i set, with the affine constant as right-hand side.
-    let affine_coordinates = coordinates_of(&reduction, element_key::<F>(affine))
-        .expect("every field element lies in the power-basis span");
+    let affine_coordinates = affine.to_index();
     let mut rows: Vec<(u128, u128)> = Vec::with_capacity(extension_degree);
     for row_index in 0..extension_degree {
         let mut mask = 0_u128;
         for (column, &basis_element) in basis.iter().enumerate() {
             let image = evaluate_linearized(linearized, basis_element);
-            let coordinates = coordinates_of(&reduction, element_key::<F>(image))
-                .expect("every field element lies in the power-basis span");
-            if coordinates >> row_index & 1 != 0 {
+            if image.to_index() >> row_index & 1 != 0 {
                 mask |= 1_u128 << column;
             }
         }
@@ -131,10 +122,12 @@ pub fn linearized_roots<F: FieldBuffer + fgf::HasGenerator>(
             }
             digits >>= 1;
         }
-        roots.push(element_from_coordinates::<F>(&basis, solution));
+        // The solution mask reads directly as the presentation index of the
+        // root in the coordinate basis.
+        roots.push(Elem::<F>::from_index(solution).expect("solution bits below the field order"));
     }
 
-    roots.sort_by_key(|root| element_key::<F>(*root));
+    roots.sort_by_key(|root| root.to_index());
     roots.dedup();
     Ok(roots)
 }
@@ -155,7 +148,7 @@ fn enumerate_field<F: FieldBuffer>() -> Result<Vec<Elem<F>>, RootError> {
         })
     })?;
     for key in 0..F::ORDER {
-        all.push(element_from_key::<F>(key));
+        all.push(Elem::<F>::from_index(key).expect("enumerated index below the field order"));
     }
     Ok(all)
 }
@@ -174,39 +167,6 @@ fn evaluate_linearized<F: FieldBuffer>(linearized: &Polynomial<F>, point: Elem<F
         degree *= 2;
     }
     value
-}
-
-/// Reduce `key` against the reduced table, accumulating the combination
-/// mask; pushes a new pivot row when the key does not reduce to zero.
-fn reduce_element(reduction: &mut Vec<(u128, u128)>, key: u128, mask: u128) {
-    let mut key = key;
-    let mut mask = mask;
-    while let Some(pivot) = key.checked_ilog2() {
-        let Some(&(row_key, row_mask)) = reduction
-            .iter()
-            .find(|&&(row_key, _)| row_key.checked_ilog2() == Some(pivot))
-        else {
-            reduction.push((key, mask));
-            return;
-        };
-        key ^= row_key;
-        mask ^= row_mask;
-    }
-}
-
-/// The combination mask expressing the element with key `key` in the power
-/// basis, or `None` when the key does not reduce to zero.
-fn coordinates_of(reduction: &[(u128, u128)], key: u128) -> Option<u128> {
-    let mut key = key;
-    let mut mask = 0_u128;
-    while let Some(pivot) = key.checked_ilog2() {
-        let &(row_key, row_mask) = reduction
-            .iter()
-            .find(|&&(row_key, _)| row_key.checked_ilog2() == Some(pivot))?;
-        key ^= row_key;
-        mask ^= row_mask;
-    }
-    Some(mask)
 }
 
 /// In-place GF(2) Gaussian elimination, pivoting from the high bit down.
@@ -289,21 +249,4 @@ fn kernel_basis(rows: &[(u128, u128)], columns: usize) -> Vec<u128> {
         kernel.push(vector);
     }
     kernel
-}
-
-/// Decode a field element from its power-basis coordinate mask.
-fn element_from_coordinates<F: FieldBuffer>(basis: &[Elem<F>], mask: u128) -> Elem<F> {
-    let mut element = Elem::<F>::ZERO;
-    for (index, &basis_element) in basis.iter().enumerate() {
-        if mask >> index & 1 != 0 {
-            element = element.add(basis_element);
-        }
-    }
-    element
-}
-
-/// Decode a field element from its canonical little-endian key.
-fn element_from_key<F: FieldBuffer>(key: u128) -> Elem<F> {
-    let bytes = key.to_le_bytes();
-    F::decode(&bytes[..F::BYTES])
 }

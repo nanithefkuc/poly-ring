@@ -15,7 +15,7 @@
 
 use alloc::vec::Vec;
 
-use fgf::{Elem, FieldBuffer};
+use fgf::{Elem, FieldBuffer, FieldElem};
 
 #[cfg(feature = "fft")]
 use butterfly_fft::transform::TransformPlan;
@@ -719,7 +719,7 @@ fn validate_basis<F: FieldBuffer>(size: usize, basis: &[Elem<F>]) -> Result<(), 
     // reduces to zero without creating a pivot is dependent.
     let mut pivots: Vec<u128> = Vec::with_capacity(log_size);
     for &element in &basis[..log_size] {
-        let mut key = crate::roots::element_key::<F>(element);
+        let mut key = element.to_index();
         let mut independent = false;
         while let Some(bit) = key.checked_ilog2() {
             if let Some(index) = pivots
@@ -758,7 +758,6 @@ fn enumerate_subspace<F: FieldBuffer>(
     basis: &[Elem<F>],
     size: usize,
 ) -> Result<Vec<Elem<F>>, DomainError> {
-    use fgf::{Elem, FieldElem as _};
     let mut points = Vec::new();
     points.try_reserve_exact(size).map_err(|_| {
         DomainError::Config(ConfigError::AllocationFailed {

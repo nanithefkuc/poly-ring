@@ -12,7 +12,7 @@ use proptest::test_runner::RngSeed;
 
 /// The independent oracle: Taylor translation by the Horner recurrence on
 /// jets, one scalar element operation at a time.
-fn horner_jet<F: FieldBuffer + fgf::HasGenerator>(
+fn horner_jet<F: FieldBuffer>(
     coefficients: &[Elem<F>],
     point: Elem<F>,
     multiplicity: usize,
@@ -31,7 +31,7 @@ fn horner_jet<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 /// The full request oracle: every point's jet, concatenated in caller order.
-fn horner_weighted<F: FieldBuffer + fgf::HasGenerator>(
+fn horner_weighted<F: FieldBuffer>(
     coefficients: &[Elem<F>],
     points: &[Elem<F>],
     multiplicities: &[usize],
@@ -43,7 +43,7 @@ fn horner_weighted<F: FieldBuffer + fgf::HasGenerator>(
     expected
 }
 
-fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -56,7 +56,7 @@ fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<
         .collect()
 }
 
-fn check_request<F: poly_ring::PolynomialField + fgf::HasGenerator>(
+fn check_request<F: poly_ring::PolynomialField>(
     coefficients: &[Elem<F>],
     points: &[Elem<F>],
     multiplicities: &[usize],
@@ -90,7 +90,7 @@ fn production_jet<F: poly_ring::PolynomialField>(
     output
 }
 
-fn small_points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
+fn small_points<F: FieldBuffer>(count: usize) -> Vec<Elem<F>> {
     // Small canonical representatives as distinct points, by field value.
     (0..count)
         .map(|index| {
@@ -105,7 +105,7 @@ fn small_points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>
 
 #[test]
 fn weighted_tree_matches_the_oracle_across_fields() {
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check<F: poly_ring::PolynomialField>() {
         for seed in 0..4 {
             let coefficients = noise::<F>(17 + 9 * seed, 0x5EED_0000 + seed as u64);
             let points = small_points::<F>(5);
@@ -200,7 +200,7 @@ fn degenerate_requests_hold_their_contracts() {
 
 #[test]
 fn scalar_and_batch_lanes_agree_for_distinct_polynomials() {
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check<F: poly_ring::PolynomialField>() {
         let batch = 4_usize;
         let count = 13_usize;
         let lanes: Vec<Vec<Elem<F>>> = (0..batch)
@@ -345,7 +345,7 @@ fn errors_reject_before_mutating_and_scratch_survives() {
 /// value rows are the same evaluations) and with the scalar oracle.
 #[test]
 fn single_weight_lane_route_matches_the_descent_and_the_oracle() {
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check<F: poly_ring::PolynomialField>() {
         for seed in 0..3 {
             let coefficients = noise::<F>(11 + 5 * seed, 0x5EED_0500 + seed as u64);
             let points = small_points::<F>(6);
@@ -473,7 +473,7 @@ proptest! {
         // and the neighbouring weights are all generated, and the whole
         // request goes through check_request — production plan against the
         // Horner-jet oracle — over a binary and a prime field.
-        fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>(seed: u64, count: usize, multiplicity: usize) {
+        fn check<F: poly_ring::PolynomialField>(seed: u64, count: usize, multiplicity: usize) {
             let coefficients = noise::<F>(count, seed);
             let points = noise::<F>(3, seed ^ 0x600D);
             check_request::<F>(&coefficients, &points, &[multiplicity, 1, multiplicity - 16]);

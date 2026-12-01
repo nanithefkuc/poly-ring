@@ -21,17 +21,14 @@ fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
 
-fn term<F: FieldBuffer + fgf::HasGenerator, const N: usize>(
-    exponents: [usize; N],
-    coefficient: Elem<F>,
-) -> Term<F, N> {
+fn term<F: FieldBuffer, const N: usize>(exponents: [usize; N], coefficient: Elem<F>) -> Term<F, N> {
     Term {
         exponents: MultiIndex::new(exponents),
         coefficient,
     }
 }
 
-fn poly2<F: FieldBuffer + fgf::HasGenerator>(terms: Vec<Term<F, 2>>) -> SparsePolynomial<F, 2> {
+fn poly2<F: FieldBuffer>(terms: Vec<Term<F, 2>>) -> SparsePolynomial<F, 2> {
     SparsePolynomial::from_terms(terms)
 }
 

@@ -90,10 +90,7 @@ fn m31_poly(coefficients: &[u32]) -> Polynomial<Mersenne31> {
         .expect("prime-field polynomial")
 }
 
-fn power<F: fgf::FieldBuffer + fgf::HasGenerator>(
-    factor: &Polynomial<F>,
-    exponent: usize,
-) -> Polynomial<F> {
+fn power<F: fgf::FieldBuffer>(factor: &Polynomial<F>, exponent: usize) -> Polynomial<F> {
     let mut result = Polynomial::one().expect("one");
     for _ in 0..exponent {
         result = result.multiply(factor).expect("power");
@@ -178,7 +175,7 @@ fn square_free_stage_maps_constants_to_no_factors() {
     assert!(factors.is_empty());
 }
 
-fn undefined_stage_inputs_reject_for<F: fgf::FieldBuffer + fgf::HasGenerator + PartialEq>() {
+fn undefined_stage_inputs_reject_for<F: fgf::FieldBuffer + PartialEq>() {
     assert_eq!(
         Polynomial::<F>::zero().distinct_degree_factorization(),
         Err(FactorizationError::ZeroPolynomial)

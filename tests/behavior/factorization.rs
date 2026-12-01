@@ -2,6 +2,7 @@
 
 use crate::fields::{Gf8B, Mersenne31};
 use fgf::Elem;
+use fgf::FieldElem;
 use poly_ring::{BaseFieldRoots, FactorizationError, Polynomial, base_field_roots};
 
 fn b(value: u8) -> Elem<Gf8B> {
@@ -12,10 +13,7 @@ fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
 }
 
-fn power<F: fgf::FieldBuffer + fgf::HasGenerator>(
-    factor: &Polynomial<F>,
-    exponent: usize,
-) -> Polynomial<F> {
+fn power<F: fgf::FieldBuffer>(factor: &Polynomial<F>, exponent: usize) -> Polynomial<F> {
     let mut result = Polynomial::one().expect("one");
     for _ in 0..exponent {
         result = result.multiply(factor).expect("product");
@@ -202,7 +200,7 @@ fn allocating_root_extraction_supports_prime_fields() {
         .unwrap();
 
     let mut expected = vec![root_a, root_b];
-    expected.sort_by_key(|root| poly_ring::internals::element_key::<Mersenne31>(*root));
+    expected.sort_by_key(|root| root.to_index());
     assert_eq!(
         base_field_roots(&input).expect("prime roots"),
         BaseFieldRoots::Finite(expected)

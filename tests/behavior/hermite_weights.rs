@@ -16,7 +16,7 @@ fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
 
-fn taylor_jets<F: FieldBuffer + fgf::HasGenerator>(
+fn taylor_jets<F: FieldBuffer>(
     expected: &Polynomial<F>,
     points: &[Elem<F>],
     weights: &[usize],

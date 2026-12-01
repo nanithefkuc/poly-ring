@@ -14,10 +14,7 @@ use poly_ring::{Polynomial, PolynomialError, ProductError, RemainderTree};
 // ---------------------------------------------------------------------------
 // Independent oracle: long division by hand over scalar elements.
 
-fn oracle_remainder<F: FieldBuffer + fgf::HasGenerator>(
-    dividend: &[Elem<F>],
-    divisor: &[Elem<F>],
-) -> Vec<Elem<F>> {
+fn oracle_remainder<F: FieldBuffer>(dividend: &[Elem<F>], divisor: &[Elem<F>]) -> Vec<Elem<F>> {
     let divisor_degree = divisor.len() - 1;
     let mut remainder: Vec<Elem<F>> = dividend.to_vec();
     let leading = divisor[divisor_degree];
@@ -37,7 +34,7 @@ fn oracle_remainder<F: FieldBuffer + fgf::HasGenerator>(
     remainder
 }
 
-fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut state = seed;
     (0..len)
         .map(|_| {
@@ -50,11 +47,11 @@ fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<
         .collect()
 }
 
-fn poly<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Polynomial<F> {
+fn poly<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Polynomial<F> {
     Polynomial::from_coefficients(coefficients).expect("polynomial")
 }
 
-fn small_points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
+fn small_points<F: FieldBuffer>(count: usize) -> Vec<Elem<F>> {
     (0..count)
         .map(|index| {
             let mut value = Elem::<F>::ONE;
@@ -68,7 +65,7 @@ fn small_points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>
 
 /// Run the tree over every lane and compare against the oracle per lane,
 /// declaring an explicit coefficient capacity for the prepared tree.
-fn check_tree_with_capacity<F: poly_ring::PolynomialField + fgf::HasGenerator>(
+fn check_tree_with_capacity<F: poly_ring::PolynomialField>(
     dividend: &[Elem<F>],
     moduli: &[Vec<Elem<F>>],
     batch: usize,
@@ -121,7 +118,7 @@ fn check_tree_with_capacity<F: poly_ring::PolynomialField + fgf::HasGenerator>(
 
 /// Run the tree over every lane and compare against the oracle per lane,
 /// with the capacity padded just past the dividend length.
-fn check_tree<F: poly_ring::PolynomialField + fgf::HasGenerator>(
+fn check_tree<F: poly_ring::PolynomialField>(
     dividend: &[Elem<F>],
     moduli: &[Vec<Elem<F>>],
     batch: usize,
@@ -131,7 +128,7 @@ fn check_tree<F: poly_ring::PolynomialField + fgf::HasGenerator>(
 
 #[test]
 fn remainders_match_long_division_across_fields() {
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check<F: poly_ring::PolynomialField>() {
         let dividend = noise::<F>(23, 0x5EED_0001);
         let points = small_points::<F>(4);
         // Nonmonic moduli (X − a)·c, a constant, and a cubic.
@@ -240,7 +237,7 @@ fn input_lengths_straddle_the_product_crossovers() {
 
 #[test]
 fn short_dividends_reduce_under_oversized_capacity() {
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check<F: poly_ring::PolynomialField>() {
         let points = small_points::<F>(6);
         // Two monic heavies whose degrees exceed a short dividend, a
         // constant that contributes an empty output range, and mixed
@@ -467,7 +464,7 @@ where
 
 #[test]
 fn prepared_remainders_are_steady_state_zero_alloc() {
-    fn run<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn run<F: poly_ring::PolynomialField>() {
         let points = small_points::<F>(4);
         let moduli: Vec<Polynomial<F>> = vec![
             Polynomial::from_coefficients(&[points[0].neg(), Elem::<F>::ONE]).unwrap(),
@@ -537,7 +534,7 @@ fn forced_transform_products_match_schoolbook() {
     use poly_ring::ConvolutionScratch;
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
 
-    fn check<F: poly_ring::PolynomialField + fgf::HasGenerator>() {
+    fn check<F: poly_ring::PolynomialField>() {
         for (left_count, right_count) in [(1_usize, 1), (5, 9), (33, 64), (100, 7)] {
             let full = left_count + right_count - 1;
             let left: Vec<u8> = (0..left_count)

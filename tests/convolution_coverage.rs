@@ -27,7 +27,7 @@ mod oracles;
 // ---------------------------------------------------------------------------
 // Local packing helpers: coefficient-major lane rows for the prepared engine.
 
-fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
+fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut rows = vec![0_u8; coefficients.len() * F::BYTES];
     for (degree, value) in coefficients.iter().enumerate() {
         F::encode(&mut rows[degree * F::BYTES..][..F::BYTES], *value);
@@ -36,7 +36,7 @@ fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8>
 }
 
 /// Pack `lanes` independent coefficient lists into coefficient-major rows.
-fn pack_batch<F: FieldBuffer + fgf::HasGenerator>(lanes: &[Vec<Elem<F>>]) -> Vec<u8> {
+fn pack_batch<F: FieldBuffer>(lanes: &[Vec<Elem<F>>]) -> Vec<u8> {
     let batch = lanes.len();
     let count = lanes[0].len();
     let mut rows = vec![0_u8; count * batch * F::BYTES];
@@ -52,7 +52,7 @@ fn pack_batch<F: FieldBuffer + fgf::HasGenerator>(lanes: &[Vec<Elem<F>>]) -> Vec
     rows
 }
 
-fn lane_coefficient<F: FieldBuffer + fgf::HasGenerator>(
+fn lane_coefficient<F: FieldBuffer>(
     rows: &[u8],
     batch: usize,
     degree: usize,
@@ -62,10 +62,7 @@ fn lane_coefficient<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 /// Naive per-coefficient convolution over scalar elements.
-fn naive_product<F: FieldBuffer + fgf::HasGenerator>(
-    left: &[Elem<F>],
-    right: &[Elem<F>],
-) -> Vec<Elem<F>> {
+fn naive_product<F: FieldBuffer>(left: &[Elem<F>], right: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut product = vec![Elem::<F>::ZERO; left.len() + right.len().saturating_sub(1)];
     for (left_index, a) in left.iter().enumerate() {
         for (right_index, b) in right.iter().enumerate() {
@@ -78,10 +75,7 @@ fn naive_product<F: FieldBuffer + fgf::HasGenerator>(
 
 /// Composition by its definition: Horner over the outer coefficients using
 /// only public polynomial operations and the shared naive product.
-fn naive_compose<F: FieldBuffer + fgf::HasGenerator>(
-    outer: &Polynomial<F>,
-    inner: &Polynomial<F>,
-) -> Polynomial<F> {
+fn naive_compose<F: FieldBuffer>(outer: &Polynomial<F>, inner: &Polynomial<F>) -> Polynomial<F> {
     let mut result = Polynomial::zero();
     for coefficient in outer.coefficients().rev() {
         let scaled = oracles::naive_multiply(&result, inner);
@@ -727,7 +721,7 @@ fn composition_reports_the_coefficient_reserve_failure() {
 /// the zero polynomial and a non-unit constant is refused.
 #[test]
 fn series_inversion_matches_the_linear_solver() {
-    fn check_at_precisions<F: FieldBuffer + fgf::HasGenerator>(unit: &Polynomial<F>, field: &str) {
+    fn check_at_precisions<F: FieldBuffer>(unit: &Polynomial<F>, field: &str) {
         let len = unit.coefficient_count();
         for precision in [0_usize, 1, 2, 3, 5, 8, 16, 17, len, len + 4] {
             let newton = unit

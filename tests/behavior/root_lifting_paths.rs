@@ -30,10 +30,7 @@ fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
 
-fn compose<F: fgf::FieldBuffer + fgf::HasGenerator>(
-    rows: &[Polynomial<F>],
-    candidate: &Polynomial<F>,
-) -> bool {
+fn compose<F: fgf::FieldBuffer>(rows: &[Polynomial<F>], candidate: &Polynomial<F>) -> bool {
     let mut result = Polynomial::<F>::zero();
     for row in rows.iter().rev() {
         result = result.multiply(candidate).expect("multiply");
@@ -42,9 +39,7 @@ fn compose<F: fgf::FieldBuffer + fgf::HasGenerator>(
     result.is_zero()
 }
 
-fn bivariate_with_roots<F: fgf::FieldBuffer + fgf::HasGenerator>(
-    roots: &[&[Elem<F>]],
-) -> Vec<Polynomial<F>> {
+fn bivariate_with_roots<F: fgf::FieldBuffer>(roots: &[&[Elem<F>]]) -> Vec<Polynomial<F>> {
     let width = roots.len() + 1;
     let mut rows = vec![Polynomial::one().expect("one")];
     rows.resize_with(width, Polynomial::zero);

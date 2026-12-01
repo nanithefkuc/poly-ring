@@ -104,7 +104,7 @@ impl<F: FieldBuffer> Default for BinaryRootScratch<F> {
 /// # Errors
 ///
 /// Returns [`RootError`] when supporting arithmetic or factorization fails.
-pub fn base_field_roots<F: FieldBuffer + fgf::HasGenerator>(
+pub fn base_field_roots<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
 ) -> Result<BaseFieldRoots<Elem<F>>, RootError> {
     if F::ORDER.is_power_of_two() {
@@ -125,7 +125,7 @@ pub fn base_field_roots<F: FieldBuffer + fgf::HasGenerator>(
             roots.push(entry.factor.coefficient(0).neg());
         }
     }
-    roots.sort_by_key(|root| element_key::<F>(*root));
+    roots.sort_by_key(|root| root.to_index());
     roots.dedup();
     debug_assert!(
         roots
@@ -138,7 +138,7 @@ pub fn base_field_roots<F: FieldBuffer + fgf::HasGenerator>(
 /// Write every distinct base-field root of a binary polynomial into `roots`,
 /// reusing `scratch`. Returns `true` when every field element is a root (the
 /// zero polynomial); otherwise `roots` holds the sorted, deduplicated finite
-/// set, ordered by the canonical little-endian element key.
+/// set, ordered by the canonical element index ([`FieldElem::to_index`]).
 ///
 /// The enumeration order is a frozen wire property: consumers map roots to
 /// positions, so it is stable across runs, backends, and the Chien backend
@@ -149,7 +149,7 @@ pub fn base_field_roots<F: FieldBuffer + fgf::HasGenerator>(
 ///
 /// Returns [`RootError`] when supporting arithmetic fails, the field is not a
 /// supported binary extension field, or a factorization invariant breaks.
-pub fn binary_field_roots_into<F: FieldBuffer + fgf::HasGenerator>(
+pub fn binary_field_roots_into<F: FieldBuffer>(
     roots: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     scratch: &mut BinaryRootScratch<F>,
@@ -202,7 +202,7 @@ pub fn binary_field_roots_into<F: FieldBuffer + fgf::HasGenerator>(
         outcome?;
     }
 
-    roots.sort_by_key(|root| element_key::<F>(*root));
+    roots.sort_by_key(|root| root.to_index());
     roots.dedup();
     debug_assert!(
         roots
@@ -212,7 +212,7 @@ pub fn binary_field_roots_into<F: FieldBuffer + fgf::HasGenerator>(
     Ok(false)
 }
 
-fn process_factor<F: FieldBuffer + fgf::HasGenerator>(
+fn process_factor<F: FieldBuffer>(
     factor: &Polynomial<F>,
     extension_degree: usize,
     scratch: &mut BinaryRootScratch<F>,
@@ -280,19 +280,21 @@ fn pow_x_field_order_mod<F: FieldBuffer>(
 /// Split a square-free product of at least two base-field linear factors,
 /// leaving the two factors in `scratch.split_left` and `scratch.split_right`.
 ///
-/// The powers `1, generator, ..., generator^(m-1)` form a basis of
-/// `GF(2^m)` over `GF(2)`. For two distinct roots, nondegeneracy of the trace
-/// pairing guarantees that one basis seed separates them. Thus at most `m`
+/// The coordinate basis `from_index(1 << i)` for `i in 0..m` spans `GF(2^m)`
+/// over `GF(2)`. For two distinct roots, nondegeneracy of the trace pairing
+/// guarantees that one basis seed separates them: the seed-to-trace map of
+/// the root difference is a nonzero linear functional. Thus at most `m`
 /// deterministic trace attempts are required; field-element enumeration is
-/// never needed.
-fn split_factor_into<F: FieldBuffer + fgf::HasGenerator>(
+/// never needed, and no field generator is read.
+fn split_factor_into<F: FieldBuffer>(
     factor: &Polynomial<F>,
     factor_degree: usize,
     extension_degree: usize,
     scratch: &mut BinaryRootScratch<F>,
 ) -> Result<(), RootError> {
-    let mut seed = Elem::<F>::ONE;
-    for _ in 0..extension_degree {
+    for basis_index in 0..extension_degree {
+        let seed = Elem::<F>::from_index(1_u128 << basis_index)
+            .expect("coordinate-basis index below the field order");
         trace_polynomial_into(factor, seed, extension_degree, scratch)?;
         gcd_into(
             factor,
@@ -313,7 +315,6 @@ fn split_factor_into<F: FieldBuffer + fgf::HasGenerator>(
             debug_assert!(scratch.gcd_rem.is_zero());
             return Ok(());
         }
-        seed = seed.mul(Elem::<F>::GENERATOR);
     }
     unreachable!("the trace basis separates distinct roots")
 }
@@ -434,7 +435,7 @@ fn reserve_elements<E>(
 }
 
 pub(super) fn validate_binary_field<F: FieldBuffer>() -> Result<(), RootError> {
-    if !F::ORDER.is_power_of_two() || F::BYTES == 0 || F::BYTES > 16 {
+    if !F::ORDER.is_power_of_two() || F::BYTES == 0 {
         Err(RootError::UnsupportedField {
             field_order: F::ORDER,
             element_bytes: F::BYTES,
@@ -442,17 +443,4 @@ pub(super) fn validate_binary_field<F: FieldBuffer>() -> Result<(), RootError> {
     } else {
         Ok(())
     }
-}
-
-/// The canonical little-endian ordering key of a field element.
-///
-/// Root enumeration order is derived from this key everywhere in the crate,
-/// so the Chien scan, the equal-degree split, and the linearized solver
-/// produce identical ordered sets.
-#[must_use]
-pub fn element_key<F: FieldBuffer>(element: Elem<F>) -> u128 {
-    debug_assert!(F::BYTES <= 16);
-    let mut bytes = [0_u8; 16];
-    F::encode(&mut bytes[..F::BYTES], element);
-    u128::from_le_bytes(bytes)
 }

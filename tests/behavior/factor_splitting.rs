@@ -1,6 +1,6 @@
 //! Factor splitting behavior and error boundaries.
 
-use crate::fields::{Gf8B, Gf16};
+use crate::fields::{Gf8B, Gf16, Gf64};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{BaseFieldRoots, Polynomial, base_field_roots, binary_field_roots_into};
@@ -34,9 +34,9 @@ fn many_planted_roots_split_repeatedly() {
     let (polynomial, planted) = with_roots::<Gf16>(0xF201, 24);
     let found = base_field_roots(&polynomial).expect("roots");
     let mut list = found.into_finite().expect("finite");
-    list.sort_by_key(|e| poly_ring::internals::element_key::<Gf16>(*e));
+    list.sort_by_key(|e| e.to_index());
     let mut expected = planted;
-    expected.sort_by_key(|e| poly_ring::internals::element_key::<Gf16>(*e));
+    expected.sort_by_key(|e| e.to_index());
     expected.dedup();
     assert_eq!(list, expected);
 
@@ -137,4 +137,34 @@ fn zero_and_constant_extremes_hold() {
             .expect("zero into")
     );
     let _ = poly_ring::BinaryRootScratch::<Gf8B>::default();
+}
+
+/// Two linear factors whose roots share an absolute trace: no trace
+/// candidate built from the constant monomial separates `r` from `r + 1`,
+/// so the trace-basis sweep must separate the pair through unit multiples
+/// of a higher monomial degree. The factorization terminates with the
+/// exact two linear factors, each of multiplicity one.
+#[test]
+fn equal_trace_linear_pair_splits_over_gf64() {
+    // The absolute trace of 1 in GF(2^64) is 64 mod 2 = 0, so `r` and
+    // `r + 1` carry the same absolute trace and differ from it by a
+    // trace-zero element.
+    let first = Elem::<Gf64>::from_index(0x0123_4567_89AB_CDEF).expect("index below the order");
+    let second = first.add(Elem::<Gf64>::ONE);
+    let polynomial = Polynomial::<Gf64>::one()
+        .expect("one")
+        .multiply_x_plus(first)
+        .expect("linear factor")
+        .multiply_x_plus(second)
+        .expect("linear factor");
+    let factors = polynomial.factor().expect("factorization");
+    assert!(factors.iter().all(|entry| entry.multiplicity == 1));
+    let mut found: Vec<Polynomial<Gf64>> = factors.into_iter().map(|entry| entry.factor).collect();
+    found.sort_by(|left, right| left.as_packed().cmp(right.as_packed()));
+    let mut expected = vec![
+        Polynomial::<Gf64>::from_coefficients(&[first, Elem::<Gf64>::ONE]).expect("linear factor"),
+        Polynomial::<Gf64>::from_coefficients(&[second, Elem::<Gf64>::ONE]).expect("linear factor"),
+    ];
+    expected.sort_by(|left, right| left.as_packed().cmp(right.as_packed()));
+    assert_eq!(found, expected, "the equal-trace pair split exactly");
 }

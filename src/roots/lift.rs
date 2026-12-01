@@ -35,9 +35,7 @@ use crate::poly::binomial_odd;
 #[cfg(feature = "fft")]
 use crate::poly::substitute_y_affine_rows_truncated_into;
 
-use super::equal_degree::{
-    BinaryRootScratch, binary_field_roots_into, element_key, validate_binary_field,
-};
+use super::equal_degree::{BinaryRootScratch, binary_field_roots_into, validate_binary_field};
 
 /// Caller-provided limits for Roth–Ruckenstein prefix lifting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,7 +172,7 @@ impl<F: FieldBuffer> Frame<F> {
 /// Returns [`RootError`] when supporting arithmetic fails, the rows are
 /// empty, a caller-provided limit is reached, or the field is not a binary
 /// extension field ([`RootError::UnsupportedField`]).
-pub fn roth_ruckenstein_roots<F: FieldBuffer + fgf::HasGenerator>(
+pub fn roth_ruckenstein_roots<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: RothRuckensteinLimits,
@@ -204,7 +202,7 @@ pub fn roth_ruckenstein_roots<F: FieldBuffer + fgf::HasGenerator>(
 // A faithful lift of gs-engine's iterative prefix lifting; the explicit
 // frame loop reads as one traversal.
 #[allow(clippy::too_many_lines)]
-pub fn roth_ruckenstein_roots_into<F: FieldBuffer + fgf::HasGenerator>(
+pub fn roth_ruckenstein_roots_into<F: FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     rows: &[Polynomial<F>],
     max_degree: usize,
@@ -381,7 +379,7 @@ pub fn roth_ruckenstein_roots_into<F: FieldBuffer + fgf::HasGenerator>(
     Ok(())
 }
 
-fn fill_frame_roots<F: FieldBuffer + fgf::HasGenerator>(
+fn fill_frame_roots<F: FieldBuffer>(
     transformed: &[Polynomial<F>],
     coeffs: &mut Vec<Elem<F>>,
     constant_y: &mut Polynomial<F>,
@@ -425,16 +423,18 @@ fn constant_y_polynomial_into<F: FieldBuffer>(
 }
 
 /// Order polynomial candidates deterministically: lexicographically by
-/// canonical little-endian element key from the low degree up over the
-/// shared prefix, then by coefficient count.
+/// canonical element index ([`fgf::FieldElem::to_index`]) from the low
+/// degree up over the shared prefix, then by coefficient count.
 pub(super) fn compare_polynomials<F: FieldBuffer>(
     left: &Polynomial<F>,
     right: &Polynomial<F>,
 ) -> Ordering {
     let shared = left.coefficient_count().min(right.coefficient_count());
     for degree in 0..shared {
-        let ordering = element_key::<F>(left.coefficient(degree))
-            .cmp(&element_key::<F>(right.coefficient(degree)));
+        let ordering = left
+            .coefficient(degree)
+            .to_index()
+            .cmp(&right.coefficient(degree).to_index());
         if ordering != Ordering::Equal {
             return ordering;
         }
@@ -812,7 +812,7 @@ impl<F: BinaryField + FieldBuffer> Default for AlekhnovichScratch<F> {
 /// Returns [`RootError`] when supporting arithmetic fails, the rows are
 /// empty, or a caller-provided limit is reached.
 #[cfg(feature = "fft")]
-pub fn alekhnovich_roots<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
+pub fn alekhnovich_roots<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: AlekhnovichLimits,
@@ -837,7 +837,7 @@ pub fn alekhnovich_roots<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
 /// Returns [`RootError`] when supporting arithmetic fails, the rows are
 /// empty, or a caller-provided limit is reached.
 #[cfg(feature = "fft")]
-pub fn alekhnovich_roots_into<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
+pub fn alekhnovich_roots_into<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     rows: &[Polynomial<F>],
     max_degree: usize,
@@ -854,7 +854,7 @@ pub fn alekhnovich_roots_into<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
 // A faithful lift of gs-engine's divide-and-conquer driver; the frame
 // state machine is one traversal over its work stack.
 #[allow(clippy::too_many_lines)]
-fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
+fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: AlekhnovichLimits,

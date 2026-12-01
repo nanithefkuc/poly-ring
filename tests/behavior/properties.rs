@@ -7,7 +7,7 @@ use fgf::FieldBuffer;
 use poly_ring::Polynomial;
 use proptest::prelude::*;
 
-fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Polynomial<F> {
+fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
     let mut state = seed;
     let coefficients: Vec<Elem<F>> = (0..len)
         .map(|_| {
@@ -25,10 +25,7 @@ fn coefficients_strategy(max_len: usize) -> impl Strategy<Value = Vec<u8>> {
     (1..max_len).prop_flat_map(|len| proptest::collection::vec(any::<u8>(), len))
 }
 
-fn poly_from_bytes<F: FieldBuffer + fgf::HasGenerator>(
-    bytes: &[u8],
-    width: usize,
-) -> Polynomial<F> {
+fn poly_from_bytes<F: FieldBuffer>(bytes: &[u8], width: usize) -> Polynomial<F> {
     let coefficients: Vec<Elem<F>> = bytes
         .chunks(width)
         .map(|chunk| {

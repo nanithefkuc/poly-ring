@@ -235,7 +235,7 @@ fn dense_truncation_preserves_retained_coefficients() {
 /// packed-kernel scale path agrees with the scalar one.
 #[test]
 fn square_and_scale_match_the_oracles() {
-    fn check<F: FieldBuffer + fgf::HasGenerator>() {
+    fn check<F: FieldBuffer>() {
         let polynomial = noise_poly::<F>(9, 0xC104);
         // square == multiply by self exactly.
         assert_eq!(

@@ -6,12 +6,13 @@
 //! and the binary-only constructors' rejections — that characteristic two
 //! cannot distinguish.
 
-use crate::fields::{Goldilocks, Mersenne31};
+use crate::fields::{Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31, characteristic};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    DerivativePlan, NewtonBasis, Polynomial, PolynomialField, RootError, RothRuckensteinLimits,
-    base_field_roots, binomial, interpolate_lagrange, interpolate_newton, roth_ruckenstein_roots,
+    BaseFieldRoots, DerivativePlan, NewtonBasis, Polynomial, PolynomialField, RootError,
+    RothRuckensteinLimits, base_field_roots, binomial, interpolate_lagrange, interpolate_newton,
+    roth_ruckenstein_roots,
 };
 #[cfg(not(feature = "fft"))]
 use poly_ring::{DomainError, EvaluationDomain};
@@ -31,11 +32,9 @@ fn gld(value: u64) -> Elem<Goldilocks> {
 /// Newton and Lagrange interpolation reproduce the values at every support
 /// point, agree with each other, and the Newton vanishing polynomial
 /// vanishes over the support. The support must contain a negated pair and
-/// a zero: the pre-fix Newton basis confused `a` with `−a`.
-fn assert_interpolation_signs<F: PolynomialField + fgf::HasGenerator>(
-    points: &[Elem<F>],
-    seed: u64,
-) {
+/// a zero: a Newton basis whose duplicate detection confuses `a` with
+/// `−a` builds a wrong interpolation over odd characteristics.
+fn assert_interpolation_signs<F: PolynomialField>(points: &[Elem<F>], seed: u64) {
     let values = oracles::noise::<F>(points.len(), seed);
     let newton = interpolate_newton::<F>(points, &values).expect("newton");
     let lagrange = interpolate_lagrange::<F>(points, &values).expect("lagrange");
@@ -77,7 +76,7 @@ fn interpolation_carries_signs_over_goldilocks() {
 
 /// Planted linear factors `X − r` are recovered as roots, in canonical key
 /// order, and every extracted root annihilates the polynomial.
-fn assert_planted_roots<F: PolynomialField + fgf::HasGenerator>(planted: &[Elem<F>]) {
+fn assert_planted_roots<F: PolynomialField>(planted: &[Elem<F>]) {
     let mut polynomial = Polynomial::<F>::one().expect("one");
     for root in planted {
         polynomial = polynomial
@@ -113,10 +112,7 @@ fn base_field_roots_carry_signs_over_goldilocks() {
 /// coefficient. The definition is exact in every characteristic; the
 /// multiplicity-≥-characteristic vanishing case needs a small odd
 /// characteristic, which no `fgf` prime field provides.
-fn assert_hasse_matches_binomials<F: PolynomialField + fgf::HasGenerator>(
-    point: Elem<F>,
-    seed: u64,
-) {
+fn assert_hasse_matches_binomials<F: PolynomialField>(point: Elem<F>, seed: u64) {
     let order = 3;
     let polynomial = oracles::noise_poly::<F>(12, seed);
     let plan = DerivativePlan::<F>::new(order, 12).expect("plan");
@@ -189,4 +185,63 @@ fn root_lifting_rejects_nonbinary_fields() {
             element_bytes: Mersenne31::BYTES,
         })
     );
+}
+
+// ---------------------------------------------------------------------------
+// Equal-degree splitting termination regressions.
+// ---------------------------------------------------------------------------
+
+/// Assert that the two planted linear roots of `(X − first)(X − second)`
+/// are recovered exactly, including pairs that no candidate confined to
+/// the base-field coefficient line can separate: the digit-reversed sweep
+/// must reach candidates whose coefficients leave the base field.
+fn assert_two_linear_roots_recover<F: FieldBuffer>(first: Elem<F>, second: Elem<F>) {
+    let polynomial = Polynomial::<F>::one()
+        .expect("one")
+        .multiply_x_plus(first.neg())
+        .expect("linear factor")
+        .multiply_x_plus(second.neg())
+        .expect("linear factor");
+    let BaseFieldRoots::Finite(found) = base_field_roots(&polynomial).expect("roots") else {
+        panic!("a nonzero polynomial vanished everywhere");
+    };
+    let mut expected = vec![first, second];
+    expected.sort_by_key(|root| root.to_index());
+    assert_eq!(found, expected, "the planted root pair was not recovered");
+    for root in &found {
+        assert!(polynomial.evaluate(*root).is_zero());
+    }
+}
+
+/// For `t² = n` with `n` a quadratic non-residue, Frobenius maps
+/// `t → −t`, and for `r1`, `r2 = −σ(r1)` every candidate on the line
+/// `x + c·t` carries the same quadratic character at both roots: the
+/// line-by-line sweep never separates the pair.
+#[test]
+fn twisted_conjugate_pair_splits_over_quad_mersenne31() {
+    let p = u128::from(characteristic::<QuadMersenne31>());
+    let first = Elem::<QuadMersenne31>::from_index(3 + 5 * p).expect("index below the order");
+    let second = first.pow(p).neg();
+    assert_two_linear_roots_recover(first, second);
+}
+
+#[test]
+fn twisted_conjugate_pair_splits_over_quad_goldilocks() {
+    let p = u128::from(characteristic::<QuadGoldilocks>());
+    let first = Elem::<QuadGoldilocks>::from_index(3 + 5 * p).expect("index below the order");
+    let second = first.pow(p).neg();
+    assert_two_linear_roots_recover(first, second);
+}
+
+/// Roots `a·t` and `b·t` with `a = ⌊p/2⌋`,
+/// `b = a − 1`. Every `x + c·t` candidate evaluates to a scalar multiple
+/// of `t` at both roots, and the quadratic character of `u·t` is
+/// independent of `u`, so the line never separates the pair either.
+#[test]
+fn t_line_pair_splits_over_quad_goldilocks() {
+    let p = u128::from(characteristic::<QuadGoldilocks>());
+    let a = p / 2;
+    let first = Elem::<QuadGoldilocks>::from_index(a * p).expect("index below the order");
+    let second = Elem::<QuadGoldilocks>::from_index((a - 1) * p).expect("index below the order");
+    assert_two_linear_roots_recover(first, second);
 }

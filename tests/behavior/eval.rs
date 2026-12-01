@@ -14,7 +14,7 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{naive_evaluate, noise, noise_poly};
 
-fn assert_multipoint<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_multipoint<F: FieldBuffer>() {
     for len in [1, 2, 5, 8, 16, 17, 31, 40] {
         let polynomial = noise_poly::<F>(len + 3, 0x3000 + len as u64);
         let points: Vec<Elem<F>> = distinct_points::<F>(len, 0x3100 + len as u64);
@@ -29,7 +29,7 @@ fn assert_multipoint<F: FieldBuffer + fgf::HasGenerator>() {
     }
 }
 
-fn assert_interpolation<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_interpolation<F: FieldBuffer>() {
     for len in [1, 2, 3, 7, 8, 9, 20, 33] {
         let points: Vec<Elem<F>> = distinct_points::<F>(len, 0x3200 + len as u64);
         let values = noise::<F>(len, 0x3300 + len as u64);
@@ -65,7 +65,7 @@ fn assert_interpolation<F: FieldBuffer + fgf::HasGenerator>() {
     );
 }
 
-fn assert_newton_basis_reuse<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_newton_basis_reuse<F: FieldBuffer>() {
     let points: Vec<Elem<F>> = distinct_points::<F>(12, 0x3500);
     let basis = NewtonBasis::<F>::new(&points).expect("basis");
     let mut output = Polynomial::<F>::zero();
@@ -95,7 +95,7 @@ fn assert_newton_basis_reuse<F: FieldBuffer + fgf::HasGenerator>() {
 }
 
 #[cfg(feature = "fft")]
-fn assert_domain_paths<F: BinaryField + FieldBuffer + fgf::HasGenerator>() {
+fn assert_domain_paths<F: BinaryField + FieldBuffer>() {
     let mut scratch = DomainScratch::<F>::new();
     let polynomial = noise_poly::<F>(20, 0x3800);
 
@@ -169,7 +169,7 @@ fn assert_domain_paths<F: BinaryField + FieldBuffer + fgf::HasGenerator>() {
     );
 }
 
-fn distinct_points<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
+fn distinct_points<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
     let mut points = Vec::new();
     let mut state = seed;
     while points.len() < len {
@@ -223,7 +223,7 @@ fn domain_paths_agree_across_fields() {
 }
 
 #[cfg(not(feature = "fft"))]
-fn assert_domain_paths_nofft<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_domain_paths_nofft<F: FieldBuffer>() {
     let mut scratch = DomainScratch::<F>::new();
     let polynomial = noise_poly::<F>(20, 0x3800);
     let points: Vec<Elem<F>> = distinct_points::<F>(24, 0x3810);
@@ -285,7 +285,7 @@ fn multipoint_scratch_reuse_is_exact() {
     assert_ne!(values, warmed);
 }
 
-fn assert_lane_route<F: FieldBuffer + fgf::HasGenerator>() {
+fn assert_lane_route<F: FieldBuffer>() {
     let mut scratch = MultipointScratch::<F>::new();
     // Point counts on both sides of the per-point crossover: above
     // `MULTIPOINT_EVAL_CROSSOVER` the lane-parallel Horner route takes the
@@ -344,7 +344,7 @@ fn lane_route_matches_horner_across_fields() {
 /// tree; the tree route still agrees with the scalar oracle there.
 #[test]
 fn tree_route_agrees_above_lane_step_crossover() {
-    fn assert_tree_route<F: FieldBuffer + fgf::HasGenerator>() {
+    fn assert_tree_route<F: FieldBuffer>() {
         let coefficient_count = MULTIPOINT_LANE_STEP_CROSSOVER / 40 + 1;
         let points = distinct_points::<F>(40, 0x3D80);
         let polynomial = noise_poly::<F>(coefficient_count, 0x3D90);

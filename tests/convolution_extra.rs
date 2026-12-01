@@ -21,7 +21,7 @@ use poly_ring::{ConfigError, ConvolutionScratch, ProductError, multiply_rows_int
 
 mod oracles;
 
-fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8> {
+fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
     for (slot, value) in packed.chunks_exact_mut(F::BYTES).zip(coefficients) {
         F::encode(slot, *value);
@@ -29,10 +29,7 @@ fn pack<F: FieldBuffer + fgf::HasGenerator>(coefficients: &[Elem<F>]) -> Vec<u8>
     packed
 }
 
-fn naive_product<F: FieldBuffer + fgf::HasGenerator>(
-    left: &[Elem<F>],
-    right: &[Elem<F>],
-) -> Vec<Elem<F>> {
+fn naive_product<F: FieldBuffer>(left: &[Elem<F>], right: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut product = vec![Elem::<F>::ZERO; left.len() + right.len() - 1];
     for (i, a) in left.iter().enumerate() {
         for (j, b) in right.iter().enumerate() {
@@ -42,7 +39,7 @@ fn naive_product<F: FieldBuffer + fgf::HasGenerator>(
     product
 }
 
-fn check_decode<F: FieldBuffer + fgf::HasGenerator>(output: &[u8], expected: &[Elem<F>]) {
+fn check_decode<F: FieldBuffer>(output: &[u8], expected: &[Elem<F>]) {
     assert_eq!(output.len(), expected.len() * F::BYTES);
     for (degree, want) in expected.iter().enumerate() {
         assert_eq!(
