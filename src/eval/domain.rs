@@ -7,11 +7,12 @@
 //! `BinaryField + FieldBuffer` fields; a non-binary field is rejected at
 //! compile time rather than at construction.
 //!
-//! The `fft` feature changes only the execution of a structured domain: with
-//! it, a subspace or coset domain carries a `butterfly-fft` plan and evaluates
-//! through the transform; without it, the same constructors enumerate the
-//! identical points (transform index order — a frozen wire property) and
-//! every operation runs the arbitrary-point paths over them.
+//! The `fft` feature selects the structured fast path: with it, a subspace or
+//! coset domain carries a `butterfly-fft` plan and evaluates through the
+//! transform, the constructors reject sizes beyond the field's plan cap, and
+//! `transform_plan()` exposes the plan; without it, the same constructors
+//! enumerate the identical points (transform index order — a frozen wire
+//! property) and every operation runs the arbitrary-point paths over them.
 
 use alloc::vec::Vec;
 
@@ -22,6 +23,8 @@ use fgf::{Elem, FieldBuffer, FieldElem};
 use alloc::boxed::Box;
 #[cfg(feature = "fft")]
 use core::any::Any;
+#[cfg(feature = "fft")]
+use core::panic::AssertUnwindSafe;
 
 #[cfg(feature = "fft")]
 use butterfly_fft::transform::TransformPlan;
@@ -48,43 +51,82 @@ pub enum EvaluationBackend {
     ButterflyFftAffineCoset,
 }
 
-/// Erased transform evaluation for one structured domain.
-#[cfg(feature = "fft")]
-type EvaluatePlan<F> = fn(
-    &dyn Any,
-    bool,
-    &mut Vec<Elem<F>>,
-    &Polynomial<F>,
-    &mut TransformScratch,
-) -> Result<(), PolynomialError>;
-
-/// Erased transform interpolation for one structured domain.
-#[cfg(feature = "fft")]
-type InterpolatePlan<F> = fn(
-    &dyn Any,
-    &mut Polynomial<F>,
-    &[Elem<F>],
-    &mut TransformScratch,
-) -> Result<(), PolynomialError>;
-
-/// Erased plan cloning for one structured domain.
-#[cfg(feature = "fft")]
-type ClonePlan = fn(&dyn Any) -> Box<dyn Any + Send + Sync>;
-
-/// The execution state of a subspace or coset domain.
+/// Type-erased structured execution for one subspace or coset domain.
 ///
-/// Under `fft` this holds the type-erased transform plan and the
-/// monomorphized operations that use it. The public domain is bounded by
-/// `FieldBuffer`, while the plan's type requires `BinaryField`; erasing the
-/// plan keeps the public type well-formed for prime fields without exposing
-/// the plan's bound.
+/// The public domain is bounded by `FieldBuffer`, while the concrete plan
+/// requires `BinaryField`; erasing through this private trait keeps
+/// `EvaluationDomain<F>` well formed for prime fields without exposing the
+/// plan's bound. The supertraits preserve the domain's `Send`, `Sync`, and
+/// `Debug` contract.
+#[cfg(feature = "fft")]
+trait StructuredPlan<F: FieldBuffer>: core::fmt::Debug + Send + Sync {
+    /// Write the transform evaluations for `affine` into `values`.
+    fn evaluate_into(
+        &self,
+        affine: bool,
+        values: &mut Vec<Elem<F>>,
+        polynomial: &Polynomial<F>,
+        scratch: &mut TransformScratch,
+    ) -> Result<(), PolynomialError>;
+
+    /// Write the transform interpolant into `output`.
+    fn interpolate_into(
+        &self,
+        output: &mut Polynomial<F>,
+        values: &[Elem<F>],
+        scratch: &mut TransformScratch,
+    ) -> Result<(), PolynomialError>;
+
+    /// Clone the plan behind the same erased interface.
+    fn clone_box(&self) -> Box<dyn StructuredPlan<F>>;
+
+    /// Downcast target for `EvaluationDomain::transform_plan`.
+    fn as_any(&self) -> &dyn Any;
+}
+
+#[cfg(feature = "fft")]
+impl<F: BinaryField + FieldBuffer> StructuredPlan<F> for TransformPlan<F> {
+    fn evaluate_into(
+        &self,
+        affine: bool,
+        values: &mut Vec<Elem<F>>,
+        polynomial: &Polynomial<F>,
+        scratch: &mut TransformScratch,
+    ) -> Result<(), PolynomialError> {
+        if affine {
+            crate::eval::transform::evaluate_coset_into(values, polynomial, self, scratch)
+        } else {
+            crate::eval::transform::evaluate_subspace_into(values, polynomial, self, scratch)
+        }
+    }
+
+    fn interpolate_into(
+        &self,
+        output: &mut Polynomial<F>,
+        values: &[Elem<F>],
+        scratch: &mut TransformScratch,
+    ) -> Result<(), PolynomialError> {
+        crate::eval::transform::interpolate_subspace_into(output, self, values, scratch)
+    }
+
+    fn clone_box(&self) -> Box<dyn StructuredPlan<F>> {
+        Box::new(self.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// The execution state of a subspace or coset domain under `fft`.
+///
+/// The plan is immutable after construction: no method exposes it mutably,
+/// so an unwinding caller cannot observe or leave a partially mutated plan.
+/// That invariance is what `AssertUnwindSafe` records here.
 #[cfg(feature = "fft")]
 struct Structured<F: FieldBuffer> {
     affine: bool,
-    plan: Box<dyn Any + Send + Sync>,
-    evaluate: EvaluatePlan<F>,
-    interpolate: InterpolatePlan<F>,
-    clone_plan: ClonePlan,
+    plan: AssertUnwindSafe<Box<dyn StructuredPlan<F>>>,
 }
 
 #[cfg(feature = "fft")]
@@ -103,14 +145,10 @@ impl<F: FieldBuffer> Structured<F> {
         scratch: &mut DomainScratch<F>,
         values: &mut Vec<Elem<F>>,
     ) -> Result<(), EvalError> {
-        (self.evaluate)(
-            &*self.plan,
-            self.affine,
-            values,
-            polynomial,
-            &mut scratch.transform,
-        )
-        .map_err(EvalError::Polynomial)
+        self.plan
+            .0
+            .evaluate_into(self.affine, values, polynomial, &mut scratch.transform)
+            .map_err(EvalError::Polynomial)
     }
 
     fn interpolate_into(
@@ -119,7 +157,9 @@ impl<F: FieldBuffer> Structured<F> {
         scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
     ) -> Result<(), EvalError> {
-        (self.interpolate)(&*self.plan, output, values, &mut scratch.transform)
+        self.plan
+            .0
+            .interpolate_into(output, values, &mut scratch.transform)
             .map_err(EvalError::Polynomial)
     }
 }
@@ -129,10 +169,7 @@ impl<F: FieldBuffer> Clone for Structured<F> {
     fn clone(&self) -> Self {
         Self {
             affine: self.affine,
-            plan: (self.clone_plan)(&*self.plan),
-            evaluate: self.evaluate,
-            interpolate: self.interpolate,
-            clone_plan: self.clone_plan,
+            plan: AssertUnwindSafe(self.plan.0.clone_box()),
         }
     }
 }
@@ -143,21 +180,33 @@ impl<F: FieldBuffer> core::fmt::Debug for Structured<F> {
         formatter
             .debug_struct("Structured")
             .field("affine", &self.affine)
-            .finish_non_exhaustive()
+            .field("plan", &self.plan.0)
+            .finish()
     }
 }
 
-/// The execution state of a subspace or coset domain without the transform.
-#[cfg(not(feature = "fft"))]
-#[derive(Clone, Debug)]
-struct Structured<F: FieldBuffer> {
-    marker: core::marker::PhantomData<fn() -> F>,
-}
-
+#[cfg(feature = "fft")]
 #[derive(Clone, Debug)]
 enum DomainKind<F: FieldBuffer> {
     Arbitrary,
     Structured(Structured<F>),
+}
+
+#[cfg(not(feature = "fft"))]
+#[derive(Clone, Debug)]
+enum DomainKind<F: FieldBuffer> {
+    Arbitrary(core::marker::PhantomData<fn() -> F>),
+}
+
+/// Build the domain kind for arbitrary points.
+#[cfg(feature = "fft")]
+fn arbitrary_kind<F: FieldBuffer>() -> DomainKind<F> {
+    DomainKind::Arbitrary
+}
+
+#[cfg(not(feature = "fft"))]
+fn arbitrary_kind<F: FieldBuffer>() -> DomainKind<F> {
+    DomainKind::Arbitrary(core::marker::PhantomData)
 }
 
 #[cfg(feature = "fft")]
@@ -202,7 +251,7 @@ impl<F: FieldBuffer> DomainKind<F> {
 impl<F: FieldBuffer> DomainKind<F> {
     fn backend(&self, points: usize) -> EvaluationBackend {
         match self {
-            Self::Arbitrary | Self::Structured(_) => arbitrary_backend(points),
+            Self::Arbitrary(_) => arbitrary_backend(points),
         }
     }
 
@@ -214,7 +263,7 @@ impl<F: FieldBuffer> DomainKind<F> {
         values: &mut Vec<Elem<F>>,
     ) -> Result<(), EvalError> {
         match self {
-            Self::Arbitrary | Self::Structured(_) => {
+            Self::Arbitrary(_) => {
                 evaluate_arbitrary_into(polynomial, points, &mut scratch.multipoint, values)
             }
         }
@@ -228,7 +277,7 @@ impl<F: FieldBuffer> DomainKind<F> {
         output: &mut Polynomial<F>,
     ) -> Result<(), EvalError> {
         match self {
-            Self::Arbitrary | Self::Structured(_) => interpolate_arbitrary(points, values, output),
+            Self::Arbitrary(_) => interpolate_arbitrary(points, values, output),
         }
     }
 }
@@ -256,7 +305,7 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
         validate_points::<F>(&points)?;
         Ok(Self {
             points,
-            kind: DomainKind::Arbitrary,
+            kind: arbitrary_kind::<F>(),
         })
     }
 
@@ -362,7 +411,8 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// # Errors
     ///
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or exceeds the field's plan cap.
+    /// the field, or — when the `fft` feature is enabled — exceeds the
+    /// field's plan cap.
     ///
     /// # Examples
     ///
@@ -403,8 +453,8 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// # Errors
     ///
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, the basis prefix is too short or dependent, or exceeds the
-    /// field's plan cap.
+    /// the field, the basis prefix is too short or dependent, or — when the
+    /// `fft` feature is enabled — exceeds the field's plan cap.
     ///
     /// # Panics
     ///
@@ -415,6 +465,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         basis: &[Elem<F>],
     ) -> Result<Self, DomainError> {
         validate_basis::<F>(size, basis)?;
+        check_transform_cap::<F>(size)?;
         let points = enumerate_subspace::<F>(basis, size)?;
         let kind = structured_kind::<F>(size, basis, Elem::<F>::ZERO, false)?;
         Ok(Self { points, kind })
@@ -425,7 +476,8 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// # Errors
     ///
     /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or exceeds the field's plan cap.
+    /// the field, or — when the `fft` feature is enabled — exceeds the
+    /// field's plan cap.
     pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, DomainError> {
         let log_size = validate_subspace_size::<F>(size)?;
         let basis = default_bit_basis::<F>(log_size);
@@ -451,6 +503,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         shift: Elem<F>,
     ) -> Result<Self, DomainError> {
         validate_basis::<F>(size, basis)?;
+        check_transform_cap::<F>(size)?;
         let mut points = enumerate_subspace::<F>(basis, size)?;
         for point in &mut points {
             *point = fgf::FieldElem::add(shift, *point);
@@ -467,9 +520,11 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     pub fn transform_plan(&self) -> Option<&TransformPlan<F>> {
         match &self.kind {
             DomainKind::Arbitrary => None,
-            DomainKind::Structured(structured) => {
-                structured.plan.downcast_ref::<TransformPlan<F>>()
-            }
+            DomainKind::Structured(structured) => structured
+                .plan
+                .0
+                .as_any()
+                .downcast_ref::<TransformPlan<F>>(),
         }
     }
 }
@@ -634,6 +689,26 @@ fn validate_basis<F: FieldBuffer>(size: usize, basis: &[Elem<F>]) -> Result<(), 
     Ok(())
 }
 
+/// Reject a power-of-two size beyond the field's transform plan cap before
+/// the constructors reserve any points.
+///
+/// The cap belongs to the `fft` build's `butterfly-fft` plan; without that
+/// feature every power-of-two size within the field is representable.
+#[cfg(feature = "fft")]
+fn check_transform_cap<F: BinaryField + FieldBuffer>(size: usize) -> Result<(), DomainError> {
+    let cap = TransformPlan::<F>::MAX_SIZE;
+    if size > cap {
+        return Err(DomainError::TransformPlan { size, cap });
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "fft"))]
+#[allow(clippy::extra_unused_type_parameters, clippy::unnecessary_wraps)]
+fn check_transform_cap<F: BinaryField + FieldBuffer>(_size: usize) -> Result<(), DomainError> {
+    Ok(())
+}
+
 /// Reject a power-of-two size beyond the field's transform plan cap, then
 /// build the structured execution state.
 #[cfg(feature = "fft")]
@@ -655,17 +730,15 @@ fn structured_kind<F: BinaryField + FieldBuffer>(
     .expect("validate_basis proved the basis independent");
     Ok(DomainKind::Structured(Structured {
         affine,
-        plan: Box::new(plan),
-        evaluate: evaluate_plan::<F>,
-        interpolate: interpolate_plan::<F>,
-        clone_plan: clone_plan::<F>,
+        plan: AssertUnwindSafe(Box::new(plan)),
     }))
 }
 
 /// Build the transform-free execution state for a structured domain.
 ///
-/// The transform-free build cannot reject a plan size, but the shared
-/// constructors return `Result` for the `fft` build's plan-cap error.
+/// Without `fft` there is no plan: every operation runs the arbitrary-point
+/// paths over the enumerated points, so the domain is stored as
+/// `DomainKind::Arbitrary`.
 #[cfg(not(feature = "fft"))]
 #[allow(clippy::unnecessary_wraps)]
 fn structured_kind<F: BinaryField + FieldBuffer>(
@@ -674,57 +747,13 @@ fn structured_kind<F: BinaryField + FieldBuffer>(
     _shift: Elem<F>,
     _affine: bool,
 ) -> Result<DomainKind<F>, DomainError> {
-    Ok(DomainKind::Structured(Structured {
-        marker: core::marker::PhantomData,
-    }))
+    Ok(arbitrary_kind::<F>())
 }
 
-#[cfg(feature = "fft")]
-fn evaluate_plan<F: BinaryField + FieldBuffer>(
-    plan: &dyn Any,
-    affine: bool,
-    values: &mut Vec<Elem<F>>,
-    polynomial: &Polynomial<F>,
-    scratch: &mut TransformScratch,
-) -> Result<(), PolynomialError> {
-    let plan = plan
-        .downcast_ref::<TransformPlan<F>>()
-        .expect("structured domain holds its field's transform plan");
-    if affine {
-        crate::eval::transform::evaluate_coset_into(values, polynomial, plan, scratch)
-    } else {
-        crate::eval::transform::evaluate_subspace_into(values, polynomial, plan, scratch)
-    }
-}
-
-#[cfg(feature = "fft")]
-fn interpolate_plan<F: BinaryField + FieldBuffer>(
-    plan: &dyn Any,
-    output: &mut Polynomial<F>,
-    values: &[Elem<F>],
-    scratch: &mut TransformScratch,
-) -> Result<(), PolynomialError> {
-    let plan = plan
-        .downcast_ref::<TransformPlan<F>>()
-        .expect("structured domain holds its field's transform plan");
-    crate::eval::transform::interpolate_subspace_into(output, plan, values, scratch)
-}
-
-#[cfg(feature = "fft")]
-fn clone_plan<F: BinaryField + FieldBuffer>(plan: &dyn Any) -> Box<dyn Any + Send + Sync> {
-    let plan = plan
-        .downcast_ref::<TransformPlan<F>>()
-        .expect("structured domain holds its field's transform plan");
-    Box::new(plan.clone())
-}
-
-/// The default bit basis `β_j = element with stable value 1 << j`.
+/// The default bit basis `β_j = element with presentation index 1 << j`.
 fn default_bit_basis<F: FieldBuffer>(log_size: u32) -> Vec<Elem<F>> {
     (0..log_size)
-        .map(|bit| {
-            let bytes = (1_u128 << bit).to_le_bytes();
-            F::decode(&bytes[..F::BYTES])
-        })
+        .map(|bit| Elem::<F>::from_index(1_u128 << bit).expect("basis index below the field order"))
         .collect()
 }
 

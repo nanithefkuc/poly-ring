@@ -236,7 +236,9 @@ pub enum ProductError {
     /// Supporting polynomial arithmetic failed.
     Polynomial(PolynomialError),
     /// The requested transform size exceeds what the field can represent.
-    #[cfg(feature = "fft")]
+    ///
+    /// Produced only when the `fft` feature is enabled; the variant exists in
+    /// every build so a consumer matches one stable error surface.
     Plan {
         /// Rejected transform size, in elements.
         size: usize,
@@ -244,10 +246,8 @@ pub enum ProductError {
         cap: usize,
     },
     /// Reserved; not produced.
-    #[cfg(feature = "fft")]
     Transform,
     /// Reserved; not produced.
-    #[cfg(feature = "fft")]
     Ntt,
 }
 
@@ -271,14 +271,11 @@ impl fmt::Display for ProductError {
         match self {
             Self::Config(error) => error.fmt(formatter),
             Self::Polynomial(error) => error.fmt(formatter),
-            #[cfg(feature = "fft")]
             Self::Plan { size, cap } => write!(
                 formatter,
                 "transform size {size} exceeds the field's plan cap {cap}"
             ),
-            #[cfg(feature = "fft")]
             Self::Ntt => formatter.write_str("a multiplicative transform plan failed"),
-            #[cfg(feature = "fft")]
             Self::Transform => formatter.write_str("a transform buffer's geometry is inconsistent"),
         }
     }
@@ -400,7 +397,9 @@ pub enum DomainError {
         limit: usize,
     },
     /// The requested domain size exceeds what the field's plan represents.
-    #[cfg(feature = "fft")]
+    ///
+    /// Produced only when the `fft` feature is enabled; the variant exists in
+    /// every build so a consumer matches one stable error surface.
     TransformPlan {
         /// Rejected domain size, in points.
         size: usize,
@@ -436,7 +435,6 @@ impl fmt::Display for DomainError {
                     "size {size} is not a subspace size (limit {limit})"
                 )
             }
-            #[cfg(feature = "fft")]
             Self::TransformPlan { size, cap } => write!(
                 formatter,
                 "domain size {size} exceeds the field's plan cap {cap}"

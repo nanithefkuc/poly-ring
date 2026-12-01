@@ -9,8 +9,8 @@ use crate::fields::{Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31, char
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    BaseFieldRoots, DerivativePlan, NewtonBasis, Polynomial, PolynomialField, base_field_roots,
-    binomial, interpolate_lagrange, interpolate_newton,
+    BaseFieldRoots, DerivativePlan, DomainScratch, EvaluationDomain, NewtonBasis, Polynomial,
+    PolynomialField, base_field_roots, binomial, interpolate_lagrange, interpolate_newton,
 };
 
 use crate::oracles;
@@ -200,4 +200,52 @@ fn t_line_pair_splits_over_quad_goldilocks() {
     let first = Elem::<QuadGoldilocks>::from_index(a * p).expect("index below the order");
     let second = Elem::<QuadGoldilocks>::from_index((a - 1) * p).expect("index below the order");
     assert_two_linear_roots_recover(first, second);
+}
+
+/// An arbitrary-point prime-field domain evaluates through the scalar path
+/// with Horner agreement and interpolates back to the input polynomial.
+fn assert_prime_domain_round_trip<F: PolynomialField>(points: &[Elem<F>], seed: u64) {
+    let polynomial = oracles::noise_poly::<F>(points.len() - 1, seed);
+    let domain = EvaluationDomain::<F>::arbitrary(points.to_vec()).expect("domain");
+    let mut scratch = DomainScratch::<F>::new();
+    let values = domain
+        .evaluate(&polynomial, &mut scratch)
+        .expect("evaluate");
+    for (point, value) in points.iter().zip(&values) {
+        assert_eq!(*value, polynomial.evaluate(*point));
+    }
+    let interpolant = domain
+        .interpolate(&values, &mut scratch)
+        .expect("interpolate");
+    assert_eq!(interpolant, polynomial);
+}
+
+#[test]
+fn arbitrary_domain_agrees_with_horner_over_mersenne31() {
+    let points = [
+        m31(0),
+        m31(1),
+        m31(5),
+        m31(5).neg(),
+        m31(123),
+        m31(1 << 20),
+        m31(77),
+        m31(3),
+    ];
+    assert_prime_domain_round_trip::<Mersenne31>(&points, 0x0DD_0003);
+}
+
+#[test]
+fn arbitrary_domain_agrees_with_horner_over_goldilocks() {
+    let points = [
+        gld(0),
+        gld(1),
+        gld(5),
+        gld(5).neg(),
+        gld(123),
+        gld(1 << 40),
+        gld(77),
+        gld(3),
+    ];
+    assert_prime_domain_round_trip::<Goldilocks>(&points, 0x0DD_0004);
 }

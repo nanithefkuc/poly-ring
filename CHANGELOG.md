@@ -38,19 +38,23 @@ All notable changes to this project are documented in this file.
   little-endian bytes uses `Elem::to_raw` instead.
 - **Breaking:** Binary-only operations now require
   `F: fgf::binary::BinaryField` in addition to `FieldBuffer`, and the Chien
-  search also keeps `F: fgf::HasGenerator`: `EvaluationDomain`'s
+  search also requires `F: fgf::HasGenerator`: `EvaluationDomain`'s
   `additive_subspace`, `additive_subspace_with_basis`, `affine_coset`, and
   `affine_coset_with_basis`; `chien_roots` and `chien_roots_into`;
-  `linearized_roots`; `binary_field_roots_into`; and
+  `linearized_roots`; and
   `roth_ruckenstein_roots` / `roth_ruckenstein_roots_into`.
-  `EvaluationDomain<F>` is one type bounded by `FieldBuffer` in every feature
-  set, so arbitrary-point domains over prime fields compile with and without
-  `fft`; the `fft` feature now only selects the transform fast path for
-  structured domains. `DomainError::FieldNotBinary` and
-  `RootError::UnsupportedField` are removed. Migration: non-binary callers
-  never had working results for these operations; use
+  `binary_field_roots_into` instead requires the exact characteristic-two
+  bound `F: Field<Characteristic = fgf::prime::PrimeCharacteristic<2>>`, so
+  characteristic-two `Components` presentations without a packed binary
+  layout remain accepted. `EvaluationDomain<F>` is one type bounded by
+  `FieldBuffer` in every feature set, so arbitrary-point domains over prime
+  fields compile with and without `fft`; the `fft` feature selects the
+  structured fast path for subspace and coset domains, and adds that path's
+  plan cap and `transform_plan()` accessor. `RootError::UnsupportedField` is
+  removed. Migration: for a prime field, use
   `EvaluationDomain::arbitrary` for arbitrary-point evaluation and
-  interpolation over a prime field.
+  interpolation, and `base_field_roots` for root extraction; non-binary
+  callers never had working results for the binary-only operations.
 - **Breaking:** `chien_equal_degree_crossover` returns `Option<usize>`
   instead of `usize`: `None` means the Chien-versus-equal-degree threshold
   overflows `usize`, which happens only for fields so wide that a
@@ -85,10 +89,10 @@ All notable changes to this project are documented in this file.
   detection (which matched `a` against `−a`), and the interpolant itself
   were wrong. The basis is now `∏(X − α_j)` and the discrepancy subtracts;
   binary results are bit-identical.
-- Roth–Ruckenstein root lifting is restricted to binary fields through the
-  `BinaryField + FieldBuffer` bound. Its lifted `Y` substitution selects
-  terms by binomial parity, which is exact in characteristic two and was
-  previously applied to non-binary inputs after a runtime check.
+- In 1.0.0 the parity-selected `Y` substitution dropped terms outside
+  characteristic two; the bound now rejects those fields at compile time.
+- Without `fft`, subspace and coset domains accepted non-binary fields; the
+  constructors now require `BinaryField` in every build.
 
 ## [1.0.0] - 2026-09-26
 

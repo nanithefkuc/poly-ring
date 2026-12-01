@@ -10,10 +10,13 @@
 use crate::fields::Gf8B;
 #[cfg(feature = "fft")]
 use crate::fields::Gf16;
+use crate::fields::Gf16Components;
 #[cfg(feature = "fft")]
 use crate::fields::Gf32;
-use fgf::Elem;
+#[cfg(feature = "fft")]
+use crate::fields::Gf64;
 use fgf::FieldBuffer;
+use fgf::{Elem, FieldElem};
 use poly_ring::{
     ConfigError, DomainError, DomainScratch, EvalError, EvaluationBackend, EvaluationDomain,
     MultipointScratch, NewtonBasis, Polynomial, evaluate_multipoint_into, interpolate_lagrange,
@@ -403,4 +406,40 @@ fn default_domain_scratch_evaluates() {
     for (point, value) in points.iter().zip(&values) {
         assert_eq!(*value, polynomial.evaluate(*point));
     }
+}
+
+/// The default-bit-basis constructor enumerates a `Components` binary
+/// presentation by element index, not by packed byte position.
+#[test]
+fn components_presentation_default_basis_points_follow_the_index() {
+    let domain = EvaluationDomain::<Gf16Components>::additive_subspace(16).expect("subspace");
+    assert_eq!(domain.len(), 16);
+    for (index, point) in domain.points().iter().enumerate() {
+        assert_eq!(
+            *point,
+            Elem::<Gf16Components>::from_index(index as u128).expect("index below the field order")
+        );
+    }
+}
+
+/// A GF(2^64) subspace at 2^63 points exceeds the plan cap before the
+/// constructor enumerates or reserves any point, so the error is the plan
+/// rejection rather than an allocation failure.
+#[cfg(feature = "fft")]
+#[test]
+fn oversized_gf64_subspace_rejects_before_point_enumeration() {
+    assert_eq!(
+        EvaluationDomain::<Gf64>::additive_subspace(1 << 63).map(|_| ()),
+        Err(DomainError::TransformPlan {
+            size: 1 << 63,
+            cap: 1 << 20,
+        })
+    );
+    assert_eq!(
+        EvaluationDomain::<Gf64>::affine_coset(1 << 63, Elem::<Gf64>::ZERO).map(|_| ()),
+        Err(DomainError::TransformPlan {
+            size: 1 << 63,
+            cap: 1 << 20,
+        })
+    );
 }

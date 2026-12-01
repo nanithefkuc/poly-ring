@@ -67,17 +67,13 @@ impl<F: FieldBuffer> Default for ChienScratch<F> {
 /// ```
 /// use fgf::binary::Rijndael16;
 /// use fgf::extension::Extension;
-/// use fgf::{Elem, FieldElem, FiniteField};
+/// use fgf::FiniteField;
 /// use poly_ring::{Polynomial, chien_roots};
 ///
 /// type Gf16 = FiniteField<2, 16, Extension<Rijndael16, 2>>;
-/// let polynomial = Polynomial::<Gf16>::from_coefficients(&[
-///     Elem::<Gf16>::ONE,
-///     Elem::<Gf16>::ONE,
-/// ])
-/// .unwrap();
+/// let polynomial = Polynomial::<Gf16>::one().unwrap();
 /// let roots = chien_roots(&polynomial).unwrap();
-/// assert!(roots.as_slice().is_some());
+/// assert_eq!(roots.as_slice(), Some(&[][..]));
 /// ```
 ///
 /// A prime field does not:

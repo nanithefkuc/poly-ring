@@ -357,3 +357,15 @@ fn tree_route_agrees_above_lane_step_crossover() {
     assert_tree_route::<Gf8B>();
     assert_tree_route::<Goldilocks>();
 }
+
+/// The public domain keeps the standard auto traits in every feature build,
+/// including the erased immutable transform plan under `fft`.
+#[test]
+fn evaluation_domain_keeps_auto_traits() {
+    fn assert_auto_traits<
+        T: Send + Sync + Unpin + std::panic::UnwindSafe + std::panic::RefUnwindSafe,
+    >() {
+    }
+    assert_auto_traits::<EvaluationDomain<Gf16>>();
+    assert_auto_traits::<EvaluationDomain<Goldilocks>>();
+}
