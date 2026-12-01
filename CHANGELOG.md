@@ -74,6 +74,13 @@ All notable changes to this project are documented in this file.
   degrades to "no transform route". `butterfly-fft` 2.0 panics when an NTT
   plan table cannot be allocated and aborts when an additive-FFT plan table
   cannot be allocated.
+- `poly-ring` now depends on `gfm =2.0.0` for its GF(2) elimination.
+  Subspace-basis independence and the linearized/affine root solver build
+  `gfm::bits::BitMatrix` systems and decompose or solve them with
+  `gfm::bits::Ple`; the private `u128` reductions are removed, so no GF(2)
+  elimination remains in this crate. The exact pin tracks the release in
+  `Cargo.toml`. Migration: pin `gfm =2.0.0` alongside the other exact pins.
+  `gfm` types do not appear in `poly-ring`'s public API.
 
 ### Fixed
 

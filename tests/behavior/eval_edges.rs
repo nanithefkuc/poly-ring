@@ -15,7 +15,9 @@ use crate::fields::Gf16Components;
 use crate::fields::Gf32;
 #[cfg(feature = "fft")]
 use crate::fields::Gf64;
+use crate::fields::{Gf8Normal, Gf12};
 use fgf::FieldBuffer;
+use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
     ConfigError, DomainError, DomainScratch, EvalError, EvaluationBackend, EvaluationDomain,
@@ -420,6 +422,55 @@ fn components_presentation_default_basis_points_follow_the_index() {
             Elem::<Gf16Components>::from_index(index as u128).expect("index below the field order")
         );
     }
+}
+
+/// The coordinate basis prefix `from_index(1 << j)`.
+fn coordinate_basis<F: FieldBuffer>(log_size: u32) -> Vec<Elem<F>> {
+    (0..log_size)
+        .map(|bit| Elem::<F>::from_index(1_u128 << bit).expect("basis index below the order"))
+        .collect()
+}
+
+/// The independent coordinate basis is accepted, while a duplicate and a
+/// non-duplicate linear combination are both rejected.
+fn assert_basis_validation<F: BinaryField + FieldBuffer>(max_log: u32) {
+    for log_size in 1..=max_log {
+        let size = 1usize << log_size;
+        let basis = coordinate_basis::<F>(log_size);
+        EvaluationDomain::<F>::additive_subspace_with_basis(size, &basis)
+            .expect("coordinate basis is independent");
+
+        let mut duplicate = basis.clone();
+        duplicate[log_size as usize - 1] = if log_size == 1 {
+            Elem::<F>::ZERO
+        } else {
+            duplicate[0]
+        };
+        assert_eq!(
+            EvaluationDomain::<F>::additive_subspace_with_basis(size, &duplicate).map(|_| ()),
+            Err(DomainError::NotSubspace { size, limit: size }),
+            "duplicate basis at size {size}"
+        );
+
+        if log_size >= 3 {
+            let mut related = basis.clone();
+            related[log_size as usize - 1] = related[0].add(related[1]);
+            assert_eq!(
+                EvaluationDomain::<F>::additive_subspace_with_basis(size, &related).map(|_| ()),
+                Err(DomainError::NotSubspace { size, limit: size }),
+                "dependent combination at size {size}"
+            );
+        }
+    }
+}
+
+/// A dependent basis is rejected at several sizes over a polynomial,
+/// a flat non-byte-aligned, and a normal-basis presentation.
+#[test]
+fn dependent_bases_are_rejected_at_several_sizes() {
+    assert_basis_validation::<Gf8B>(3);
+    assert_basis_validation::<Gf12>(4);
+    assert_basis_validation::<Gf8Normal>(3);
 }
 
 /// A GF(2^64) subspace at 2^63 points exceeds the plan cap before the

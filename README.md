@@ -21,6 +21,7 @@ factor, find roots, and work modulo an arbitrary polynomial or `x^t`.
 | --- | --- |
 | Checked public API | Typed errors describe invalid polynomial, buffer, workspace, and domain geometry. |
 | Composed field arithmetic | Coefficient operations use `fgf` scalar elements and packed kernels. |
+| Composed elimination | Subspace-basis independence and linearized/affine root solving build and solve `gfm::bits` systems; no GF(2) elimination is local. |
 | Reusable workspace | Prepared products and weighted evaluation have scratch-backed execution, covered by counting-allocator tests. |
 | Structured domains | Subspace and coset evaluation and interpolation compose `butterfly-fft` under the `fft` feature; the Horner and subproduct-tree paths are this crate's own. |
 | Characteristic-exact | Hasse derivatives, `Y` substitutions, and root signs take binomial factors in the field's characteristic, never as parity masks or factorials. |
@@ -32,8 +33,9 @@ coding matrices, own shards, transform buffers, or matrix layouts, or run a
 recovery protocol: field arithmetic lives in
 [`fgf`](https://github.com/nanithefkuc/fgf), transforms in
 [`butterfly-fft`](https://github.com/nanithefkuc/butterfly-fft), and linear
-algebra in [`gfm`](https://github.com/nanithefkuc/gfm). This crate receives
-polynomials and returns polynomials.
+algebra and GF(2) elimination in
+[`gfm`](https://github.com/nanithefkuc/gfm). This crate receives polynomials
+and returns polynomials.
 
 ## Installation
 
@@ -43,10 +45,13 @@ The minimum supported Rust version is 1.93, edition 2024.
 [dependencies]
 poly-ring = "2.0"
 fgf = "=4.1.0"
+gfm = "=2.0.0"
 ```
 
-The exact `fgf` pin keeps one field-type copy across the graph; it tracks
-the release in `Cargo.toml`.
+The exact pins keep one field-type copy across the graph and track the
+releases in `Cargo.toml`. `gfm` supplies the GF(2) elimination behind the
+basis check and the root solver; its types do not appear in this crate's
+public API.
 
 For the portable `no_std` core ring without the transform feature:
 
@@ -54,6 +59,7 @@ For the portable `no_std` core ring without the transform feature:
 [dependencies]
 poly-ring = { version = "2.0", default-features = false }
 fgf = { version = "=4.1.0", default-features = false }
+gfm = { version = "=2.0.0", default-features = false }
 ```
 
 ## Quick start
@@ -138,8 +144,8 @@ prepared products use schoolbook and Karatsuba.
 | Feature | Effect |
 | --- | --- |
 | default (`std`, `simd`, `fft`) | full ring, transforms, Hasse plans, roots |
-| `std` | `fgf` runtime support |
-| `simd` | `fgf` and `butterfly-fft` architecture kernels; implies `std` |
+| `std` | `fgf` and `gfm` runtime support |
+| `simd` | `fgf`, `gfm`, and `butterfly-fft` architecture kernels; implies `std` |
 | `fft` | structured evaluation, additive and multiplicative product transforms, and transform-backed lifting; works without `std` |
 | `internals` | this crate's own unstable benchmarking surface, never `fgf`'s; no compatibility promise |
 
@@ -152,8 +158,9 @@ arithmetic, and power series, with no `butterfly-fft`. There is no separate
 
 `poly-ring` owns no SIMD kernels and adds no CPU detector. Packed
 coefficient work runs on `fgf`'s selected field kernels; subspace and coset
-transforms run on `butterfly-fft`'s additive butterflies.
-`fgf::backend_for::<F>()` reports the upstream field backend.
+transforms run on `butterfly-fft`'s additive butterflies; GF(2) elimination
+runs on `gfm::bits`. `fgf::backend_for::<F>()` reports the upstream field
+backend.
 
 `cost::BackendClass::detect` classifies the cached upstream selection.
 The cost selectors choose routes as pure functions of explicit capability
