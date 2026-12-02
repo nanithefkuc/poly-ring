@@ -17,6 +17,12 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- Documentation states the crate's object — 𝔽[x] over one
+  `fgf::FieldBuffer` presentation, its row and sparse forms, its quotients
+  and truncations, evaluation, and Hasse derivatives — and the ownership of
+  transforms, field presentations and maps, matrices and GF(2) elimination,
+  ideals and Gröbner bases, 𝔽[x]-modules, and decoding pipelines. See
+  poly-ring [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
 - **Breaking:** Every stable item has exactly one public path. The
   crate-root re-exports are removed except the shared error types; each item
   lives at its module path, and the measured crossovers, backend classes, and

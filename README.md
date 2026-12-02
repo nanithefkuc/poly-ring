@@ -10,12 +10,21 @@
 
 # poly-ring — The Polynomial Ring over Finite Fields
 
-`poly-ring` provides univariate and multivariate polynomial arithmetic,
-evaluation, interpolation, and factorization over finite fields. The dense
-monomial-basis `Polynomial<F>`, the row-canonical `BivariatePolynomial<F>`,
-and the sparse `SparsePolynomial<F, N>` with explicit monomial orders share
-one ring object: multiply, divide, differentiate, evaluate, interpolate,
-factor, find roots, and work modulo an arbitrary polynomial or `x^t`.
+`poly-ring` computes in 𝔽[x] and its quotients over any `fgf::FieldBuffer`
+field; it receives polynomials and returns polynomials or facts about them —
+values, roots, factors. The object is 𝔽[x] over one presentation 𝔽, together
+with its row form 𝔽[x][y], its sparse form 𝔽[x₁…xₙ], its quotients 𝔽[x]/(m)
+for any runtime modulus m, its truncations 𝔽[x]/(xᵗ), evaluation at points
+of 𝔽, and Hasse derivatives. Power-series inversion and Roth–Ruckenstein and
+Alekhnovich lifting are computations in the truncated quotient, not a second
+object.
+
+The dense monomial-basis `Polynomial<F>`, the row-canonical
+`BivariatePolynomial<F>`, and the sparse `SparsePolynomial<F, N>` with
+explicit monomial orders share that ring object: multiply, divide,
+differentiate, evaluate, interpolate, factor, find roots, and work in a
+quotient. Conversions between the dense and sparse forms are explicit and
+lossless.
 
 | Main property | What it provides |
 | --- | --- |
@@ -28,14 +37,15 @@ factor, find roots, and work modulo an arbitrary polynomial or `x^t`.
 | Runtime SIMD | `fgf` field kernels and `butterfly-fft` additive butterflies are selected upstream; the crate owns no kernels and no detector. |
 | Portable builds | `no_std` plus `alloc` core ring; the `fft` feature composes transforms without `std`. |
 
-`poly-ring` is a ring library, not a codec. It does not construct codes or
-coding matrices, own shards, transform buffers, or matrix layouts, or run a
-recovery protocol: field arithmetic lives in
-[`fgf`](https://github.com/nanithefkuc/fgf), transforms in
-[`butterfly-fft`](https://github.com/nanithefkuc/butterfly-fft), and linear
-algebra and GF(2) elimination in
-[`gfm`](https://github.com/nanithefkuc/gfm). This crate receives polynomials
-and returns polynomials.
+`poly-ring` is a ring library, not a codec, matrix library, or transform
+buffer. Structured transforms belong to
+[`butterfly-fft`](https://github.com/nanithefkuc/butterfly-fft); field
+presentations and maps to [`fgf`](https://github.com/nanithefkuc/fgf);
+matrices and GF(2) elimination to
+[`gfm`](https://github.com/nanithefkuc/gfm). Ideals and Gröbner bases belong
+to `order-domain`; 𝔽[x]-modules to `polymat`; decoding pipelines to engines.
+Linearized solving stays here because it reads an ordinary polynomial; the
+composition ring of linearized polynomials is out of scope.
 
 ## Installation
 
@@ -99,25 +109,27 @@ assert!(step.remainder.degree().is_none_or(|d| d < 4));
 
 ## Supported fields
 
-Ring operations use `fgf` field types implementing `FieldBuffer`. The sealed
-prepared product engine accepts every packed byte-lane presentation; the
-table lists the measured transform fast paths. Bit-packed GF(2) is outside
-that engine's scope.
+Ring operations admit every `fgf` field type implementing `FieldBuffer`:
+arithmetic, division, gcd, factorization, evaluation, interpolation, and the
+sealed prepared product engine. The table lists the measured transform fast
+paths by their public presentation; every other presentation uses schoolbook
+and Karatsuba. GF(2) itself has no packed byte lane and is outside the
+product engine.
 
-| Field | `fgf` type | Available prepared transform with `fft` |
+| Field | Presentation | Prepared transform with `fft` |
 | --- | --- | --- |
 | GF(2^8), AES polynomial | `FiniteField<2, 8, Polynomial<{ AES }>>` | additive transform |
 | GF(2^16) | `FiniteField<2, 16, Extension<Rijndael16, 2>>` | additive transform |
 | GF(2^32) | `FiniteField<2, 32, Extension<Rijndael32, 2>>` | additive transform |
 | GF(2^64) | `FiniteField<2, 64, Extension<Rijndael64, 2>>` | additive transform |
-| Fan–Paar GF(2^N), `N` in 8–64 | `FiniteField<2, N, Extension<FanPaarN, 2>>` | additive transform |
-| GF(2^64 − 2^32 + 1) | `prime::Goldilocks` | number-theoretic transform |
-| GF((2^31 − 1)²) | `extension::QuadMersenne31` | number-theoretic transform |
-| GF(2^31 − 1) | `prime::Mersenne31` | embedded into `QuadMersenne31` |
+| Fan–Paar GF(2^N), `N` in {8, 16, 32, 64} | `FiniteField<2, N, Extension<FanPaarN, 2>>` | additive transform |
+| GF(2^64 − 2^32 + 1) | `FiniteField<0xFFFF_FFFF_0000_0001, 1, prime::GoldilocksFold>` | number-theoretic transform |
+| GF((2^31 − 1)²) | `FiniteField<0x7FFF_FFFF, 2, Extension<extension::ComplexMersenne31, 2>>` | number-theoretic transform |
+| GF(2^31 − 1) | `FiniteField<0x7FFF_FFFF, 1, prime::MersenneFold>` | embedded into the QM31 transform |
 | GF(2^8), polynomial `0x11D` | `FiniteField<2, 8, Polynomial<{ RS }>>` | schoolbook/Karatsuba only |
 
-Every other `FieldBuffer` presentation — flat binary fields of any degree,
-`Normal` and `Cantor` bases, generic prime residues, and `Components`
+Every other `FieldBuffer` presentation — flat binary fields of every admitted
+degree, `Normal` and `Cantor` bases, generic prime residues, and `Components`
 extensions — is a `PolynomialField` with schoolbook and Karatsuba products
 and no transform route.
 
@@ -146,15 +158,16 @@ prepared products use schoolbook and Karatsuba.
 | Feature | Effect |
 | --- | --- |
 | default (`std`, `simd`, `fft`) | full ring, transforms, Hasse plans, roots |
-| `std` | `fgf` and `gfm` runtime support |
+| `std` | `fgf`, `gfm`, and `butterfly-fft` runtime support |
 | `simd` | `fgf`, `gfm`, and `butterfly-fft` architecture kernels; implies `std` |
 | `fft` | structured evaluation, additive and multiplicative product transforms, and transform-backed lifting; works without `std` |
 | `internals` | this crate's own unstable benchmarking surface, never `fgf`'s; no compatibility promise |
 
-Without default features the crate builds `no_std` plus `alloc`: gcd/EEA,
-division, Chien search, Horner evaluation, Hasse plans, sparse multivariate
-arithmetic, and power series, with no `butterfly-fft`. There is no separate
-`alloc` feature: polynomial storage always allocates.
+Without default features the crate builds the `no_std` plus `alloc` core
+ring with `gfm`: gcd/EEA, division, Chien search, Horner evaluation, Hasse
+plans, sparse multivariate arithmetic, and power series, with no
+`butterfly-fft`. There is no separate `alloc` feature: polynomial storage
+always allocates.
 
 ## Platforms and backends
 
@@ -196,8 +209,8 @@ the internal timings. `hasse` measures weighted evaluation and construction,
 and `competitors` runs the dev-only comparison panel:
 
 ```sh
-FEC_GOLDEN_CORE=3 just bench-save poly
-FEC_GOLDEN_CORE=3 just bench poly
+FEC_GOLDEN_CORE=8 just bench-save poly
+FEC_GOLDEN_CORE=8 just bench poly
 ```
 
 ## Building
