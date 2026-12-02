@@ -615,10 +615,9 @@ fn embed_rows(
     for degree in 0..count {
         for lane in 0..batch {
             let source = (degree * batch + lane) * Mersenne31::BYTES;
-            let wide = Elem::<QuadMersenne31>::from_components([
-                Mersenne31::decode(&rows[source..source + Mersenne31::BYTES]),
-                Elem::<Mersenne31>::ZERO,
-            ]);
+            let wide = map.embed(Mersenne31::decode(
+                &rows[source..source + Mersenne31::BYTES],
+            ));
             let target = degree * wide_row + lane * QuadMersenne31::BYTES;
             QuadMersenne31::encode(
                 &mut destination[target..target + QuadMersenne31::BYTES],
