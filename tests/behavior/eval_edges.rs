@@ -14,14 +14,15 @@ use crate::fields::Gf32;
 #[cfg(feature = "fft")]
 use crate::fields::Gf64;
 use crate::fields::{Gf8Normal, Gf12, Gf16};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
 use poly_ring::internals::{EvaluationBackend, evaluation_backend};
 use poly_ring::{
-    ConfigError, DomainError, EvalError, eval::DomainScratch, eval::EvaluationDomain,
-    eval::MultipointScratch, eval::NewtonBasis, eval::evaluate_multipoint_into,
-    eval::interpolate_lagrange, poly::Polynomial,
+    ArbitraryDomainError, DependentBasisError, DuplicatePointError, SubspaceDomainError,
+    eval::DomainScratch, eval::EvaluationDomain, eval::MultipointScratch, eval::NewtonBasis,
+    eval::evaluate_multipoint_into, eval::interpolate_lagrange, poly::Polynomial,
 };
 
 fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
@@ -61,31 +62,20 @@ fn noise_poly<F: FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
 /// three distinct rejections.
 #[test]
 fn newton_basis_construction_rejects_degenerate_supports() {
-    assert_eq!(
-        NewtonBasis::<Gf8B>::new(&[]).map(|_| ()),
-        Err(EvalError::Domain(DomainError::Config(
-            ConfigError::ZeroParameter {
-                parameter: "interpolation support",
-            }
-        )))
-    );
+    panics_with("NewtonBasis::new", || {
+        let _ = NewtonBasis::<Gf8B>::new(&[]);
+    });
 
     let overfull = noise::<Gf8B>(300, 0xE001);
-    assert_eq!(
-        NewtonBasis::<Gf8B>::new(&overfull).map(|_| ()),
-        Err(EvalError::Domain(DomainError::Config(
-            ConfigError::FieldCapacityExceeded {
-                points: 300,
-                field_order: 256,
-            }
-        )))
-    );
+    panics_with("field capacity", || {
+        let _ = NewtonBasis::<Gf8B>::new(&overfull);
+    });
 
     let mut repeated = distinct_points::<Gf8B>(4, 0xE002);
     repeated[3] = repeated[1];
     assert_eq!(
         NewtonBasis::<Gf8B>::new(&repeated).map(|_| ()),
-        Err(EvalError::Domain(DomainError::DuplicatePoint {
+        Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
             first: 1,
             second: 3
         }))
@@ -112,13 +102,9 @@ fn newton_basis_accessors_report_the_support() {
 fn lagrange_rejects_mismatched_lengths() {
     let points = distinct_points::<Gf8B>(3, 0xE020);
     let values = noise::<Gf8B>(2, 0xE021);
-    assert_eq!(
-        interpolate_lagrange::<Gf8B>(&points, &values).map(|_| ()),
-        Err(EvalError::Domain(DomainError::LengthMismatch {
-            expected: 3,
-            found: 2
-        }))
-    );
+    panics_with("interpolate_lagrange: values", || {
+        let _ = interpolate_lagrange::<Gf8B>(&points, &values);
+    });
 }
 
 /// The default multipoint scratch evaluates exactly like a fresh one.
@@ -143,60 +129,46 @@ fn default_multipoint_scratch_evaluates() {
 /// Arbitrary point sets are validated before any domain exists.
 #[test]
 fn arbitrary_domains_reject_empty_and_overfull_supports() {
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::arbitrary(Vec::new()).map(|_| ()),
-        Err(DomainError::Config(ConfigError::ZeroParameter {
-            parameter: "evaluation-domain length",
-        }))
-    );
+    panics_with("EvaluationDomain::arbitrary", || {
+        let _ = EvaluationDomain::<Gf8B>::arbitrary(Vec::new());
+    });
     let overfull = noise::<Gf8B>(300, 0xE040);
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::arbitrary(overfull).map(|_| ()),
-        Err(DomainError::Config(ConfigError::FieldCapacityExceeded {
-            points: 300,
-            field_order: 256,
-        }))
-    );
+    panics_with("field capacity", || {
+        let _ = EvaluationDomain::<Gf8B>::arbitrary(overfull);
+    });
 }
 
 /// Subspace sizes are validated against the field before any basis runs.
 #[test]
 fn subspace_sizes_reject_non_subspaces_and_overcapacity() {
-    // A short basis names the size and the power-of-two limit.
+    // A short basis is caller-known geometry and panics.
     let short = noise::<Gf8B>(1, 0xE050);
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short).map(|_| ()),
-        Err(DomainError::NotSubspace { size: 8, limit: 8 })
-    );
-    // A repeated basis vector is linearly dependent.
+    panics_with("basis holds", || {
+        let _ = EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short);
+    });
+    // A repeated basis vector at full length is linearly dependent.
     let generator = Elem::<Gf8B>::GENERATOR;
     assert_eq!(
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(4, &[generator, generator])
             .map(|_| ()),
-        Err(DomainError::NotSubspace { size: 4, limit: 4 })
-    );
-    // 512 points cannot fit in a 256-element field.
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::additive_subspace(512).map(|_| ()),
-        Err(DomainError::Config(ConfigError::FieldCapacityExceeded {
-            points: 512,
-            field_order: 256,
+        Err(SubspaceDomainError::DependentBasis(DependentBasisError {
+            size: 4
         }))
     );
+    // 512 points cannot fit in a 256-element field.
+    panics_with("field capacity", || {
+        let _ = EvaluationDomain::<Gf8B>::additive_subspace(512);
+    });
 }
 
 #[cfg(feature = "fft")]
 #[test]
 fn oversized_subspace_reports_the_plan_failure() {
     // 2^21 points fit in GF(2^32) but exceed the transform domain cap of
-    // 2^20: the plan construction fails and the domain reports it.
-    assert_eq!(
-        EvaluationDomain::<Gf32>::additive_subspace(1 << 21).map(|_| ()),
-        Err(DomainError::TransformPlan {
-            size: 1 << 21,
-            cap: 1 << 20,
-        })
-    );
+    // 2^20: caller-known geometry panics.
+    panics_with("transform plan cap", || {
+        let _ = EvaluationDomain::<Gf32>::additive_subspace(1 << 21);
+    });
 }
 
 /// An affine coset beyond the field's plan cap reports the rejected size and
@@ -210,14 +182,10 @@ fn oversized_affine_coset_reports_the_plan_cap() {
             <Gf32 as FieldBuffer>::decode(&bytes[..Gf32::BYTES])
         })
         .collect();
-    assert_eq!(
-        EvaluationDomain::<Gf32>::affine_coset_with_basis(1 << 21, &basis, Elem::<Gf32>::ZERO)
-            .map(|_| ()),
-        Err(DomainError::TransformPlan {
-            size: 1 << 21,
-            cap: 1 << 20,
-        })
-    );
+    panics_with("transform plan cap", || {
+        let _ =
+            EvaluationDomain::<Gf32>::affine_coset_with_basis(1 << 21, &basis, Elem::<Gf32>::ZERO);
+    });
 }
 
 /// Small arbitrary domains evaluate through Horner and interpolate through
@@ -344,15 +312,9 @@ fn transform_free_domains_evaluate_and_interpolate() {
         .expect("interpolate into");
     assert_eq!(output, interpolant);
     // A short value vector names both lengths.
-    assert_eq!(
-        domain
-            .interpolate(&noise::<Gf8B>(2, 0xE092), &mut scratch)
-            .map(|_| ()),
-        Err(EvalError::Domain(DomainError::LengthMismatch {
-            expected: 5,
-            found: 2
-        }))
-    );
+    panics_with("interpolate_arbitrary: values", || {
+        let _ = domain.interpolate(&noise::<Gf8B>(2, 0xE092), &mut scratch);
+    });
 }
 
 /// The subspace interpolant inverts the subspace evaluation, checked by
@@ -374,14 +336,9 @@ fn subspace_interpolation_inverts_subspace_evaluation() {
     }
 
     // A short value vector is a geometry failure carrying the plan size.
-    assert_eq!(
-        interpolate_subspace(&plan, &values[..7], &mut scratch).map(|_| ()),
-        Err(poly_ring::PolynomialError::Config(
-            ConfigError::GeometryOverflow {
-                context: "subspace interpolation values",
-            }
-        ))
-    );
+    panics_with("interpolate_subspace_into", || {
+        let _ = interpolate_subspace(&plan, &values[..7], &mut scratch);
+    });
 }
 
 /// The default transform scratch evaluates exactly like a fresh one.
@@ -454,7 +411,9 @@ fn assert_basis_validation<F: BinaryField + FieldBuffer>(max_log: u32) {
         };
         assert_eq!(
             EvaluationDomain::<F>::additive_subspace_with_basis(size, &duplicate).map(|_| ()),
-            Err(DomainError::NotSubspace { size, limit: size }),
+            Err(SubspaceDomainError::DependentBasis(DependentBasisError {
+                size
+            })),
             "duplicate basis at size {size}"
         );
 
@@ -463,7 +422,9 @@ fn assert_basis_validation<F: BinaryField + FieldBuffer>(max_log: u32) {
             related[log_size as usize - 1] = related[0].add(related[1]);
             assert_eq!(
                 EvaluationDomain::<F>::additive_subspace_with_basis(size, &related).map(|_| ()),
-                Err(DomainError::NotSubspace { size, limit: size }),
+                Err(SubspaceDomainError::DependentBasis(DependentBasisError {
+                    size
+                })),
                 "dependent combination at size {size}"
             );
         }
@@ -505,7 +466,9 @@ fn high_coordinate_bases_are_accepted_and_dependence_rejected() {
         related[2] = related[0].add(related[1]);
         assert_eq!(
             EvaluationDomain::<F>::additive_subspace_with_basis(8, &related).map(|_| ()),
-            Err(DomainError::NotSubspace { size: 8, limit: 8 })
+            Err(SubspaceDomainError::DependentBasis(DependentBasisError {
+                size: 8
+            }))
         );
     }
     check::<Gf12>();
@@ -518,18 +481,10 @@ fn high_coordinate_bases_are_accepted_and_dependence_rejected() {
 #[cfg(feature = "fft")]
 #[test]
 fn oversized_gf64_subspace_rejects_before_point_enumeration() {
-    assert_eq!(
-        EvaluationDomain::<Gf64>::additive_subspace(1 << 63).map(|_| ()),
-        Err(DomainError::TransformPlan {
-            size: 1 << 63,
-            cap: 1 << 20,
-        })
-    );
-    assert_eq!(
-        EvaluationDomain::<Gf64>::affine_coset(1 << 63, Elem::<Gf64>::ZERO).map(|_| ()),
-        Err(DomainError::TransformPlan {
-            size: 1 << 63,
-            cap: 1 << 20,
-        })
-    );
+    panics_with("transform plan cap", || {
+        let _ = EvaluationDomain::<Gf64>::additive_subspace(1 << 63);
+    });
+    panics_with("transform plan cap", || {
+        let _ = EvaluationDomain::<Gf64>::affine_coset(1 << 63, Elem::<Gf64>::ZERO);
+    });
 }

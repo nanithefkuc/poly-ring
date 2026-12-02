@@ -11,8 +11,6 @@ use core::cmp::Ordering;
 use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 
-use crate::error::ConfigError;
-
 /// The exponent vector of one monomial: `X0^e0 · … · Xn^{en−1}`.
 ///
 /// The arity is a const generic, so a `MultiIndex<3>` never mixes with a
@@ -33,40 +31,25 @@ impl<const N: usize> MultiIndex<N> {
         &self.0
     }
 
-    /// The componentwise sum, rejecting overflow instead of wrapping.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigError::GeometryOverflow`] when any component sum
-    /// exceeds `usize`.
-    pub fn checked_add(&self, rhs: &Self) -> Result<Self, ConfigError> {
+    /// The componentwise sum, or `None` when any component sum exceeds
+    /// `usize`.
+    #[must_use]
+    pub fn checked_add(&self, rhs: &Self) -> Option<Self> {
         let mut summed = [0_usize; N];
         for (index, (low, high)) in self.0.iter().zip(rhs.0.iter()).enumerate() {
-            summed[index] = low
-                .checked_add(*high)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "multivariate exponent sum",
-                })?;
+            summed[index] = low.checked_add(*high)?;
         }
-        Ok(Self(summed))
+        Some(Self(summed))
     }
 
     /// The sum of all exponents: the total degree of the monomial.
     ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigError::GeometryOverflow`] when the sum exceeds
-    /// `usize`.
-    pub fn total_degree(&self) -> Result<usize, ConfigError> {
-        let mut total = 0_usize;
-        for exponent in &self.0 {
-            total = total
-                .checked_add(*exponent)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "multivariate total degree",
-                })?;
-        }
-        Ok(total)
+    /// The sum is computed in `u128`, so it is exact for every representable
+    /// exponent vector; `N` entries cannot exceed the `u128` range because
+    /// the array itself must fit in the address space.
+    #[must_use]
+    pub fn total_degree(&self) -> u128 {
+        self.0.iter().map(|&exponent| exponent as u128).sum()
     }
 }
 
@@ -100,50 +83,48 @@ impl<const N: usize> MonomialOrder<N> {
     /// Rank `a` against `b`: [`Ordering::Greater`] means `a` is the larger
     /// monomial under this order.
     ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigError::GeometryOverflow`] when a weighted degree or a
-    /// total degree cannot be represented.
-    pub(crate) fn compare(
-        &self,
-        a: &MultiIndex<N>,
-        b: &MultiIndex<N>,
-    ) -> Result<Ordering, ConfigError> {
+    /// Total degrees are computed exactly in `u128`. A weighted dot product
+    /// that exceeds `u128` is compared as an exact `(carry, low)` pair, so
+    /// two overflowing totals never tie by saturation.
+    pub(crate) fn compare(&self, a: &MultiIndex<N>, b: &MultiIndex<N>) -> Ordering {
         match self {
-            Self::Lex => Ok(a.exponents().cmp(b.exponents())),
+            Self::Lex => a.exponents().cmp(b.exponents()),
             Self::GradedLex => {
-                let a_degree = a.total_degree()?;
-                let b_degree = b.total_degree()?;
-                Ok(a_degree
+                let a_degree = a.total_degree();
+                let b_degree = b.total_degree();
+                a_degree
                     .cmp(&b_degree)
-                    .then_with(|| a.exponents().cmp(b.exponents())))
+                    .then_with(|| a.exponents().cmp(b.exponents()))
             }
             Self::Weighted(weights) => {
-                let a_degree = weighted_degree(a, weights)?;
-                let b_degree = weighted_degree(b, weights)?;
-                Ok(a_degree
+                let a_degree = weighted_degree(a, weights);
+                let b_degree = weighted_degree(b, weights);
+                a_degree
                     .cmp(&b_degree)
-                    .then_with(|| a.exponents().iter().rev().cmp(b.exponents().iter().rev())))
+                    .then_with(|| a.exponents().iter().rev().cmp(b.exponents().iter().rev()))
             }
         }
     }
 }
 
-/// The checked dot product `weights · exponents`.
+/// The exact dot product `weights · exponents` as `(carry count, low word)`.
+///
+/// A product of two `usize` values always fits `u128`; carries accumulate
+/// one per overflowing addition, so the pair compares the true sum without
+/// saturation.
 fn weighted_degree<const N: usize>(
     exponents: &MultiIndex<N>,
     weights: &[usize; N],
-) -> Result<usize, ConfigError> {
-    let mut total = 0_usize;
+) -> (usize, u128) {
+    let mut carries = 0_usize;
+    let mut low = 0_u128;
     for (weight, exponent) in weights.iter().zip(exponents.exponents()) {
-        total = weight
-            .checked_mul(*exponent)
-            .and_then(|product| total.checked_add(product))
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "weighted monomial degree",
-            })?;
+        let addend = (*weight as u128) * (*exponent as u128);
+        let (sum, overflow) = low.overflowing_add(addend);
+        low = sum;
+        carries += usize::from(overflow);
     }
-    Ok(total)
+    (carries, low)
 }
 
 /// Embed the integer `n` into the field by double-and-add over `ONE`.

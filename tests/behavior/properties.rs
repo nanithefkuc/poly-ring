@@ -6,6 +6,7 @@ use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::poly::Polynomial;
 use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 
 fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
     let mut state = seed;
@@ -38,7 +39,11 @@ fn poly_from_bytes<F: FieldBuffer>(bytes: &[u8], width: usize) -> Polynomial<F> 
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(ProptestConfig {
+        cases: 64,
+        rng_seed: RngSeed::Fixed(0x5EED_C0FF_EE02_0001),
+        ..ProptestConfig::default()
+    })]
 
     #[test]
     fn multiplication_is_commutative_and_distributive_gf8(a in coefficients_strategy(24), b in coefficients_strategy(24), c in coefficients_strategy(24)) {

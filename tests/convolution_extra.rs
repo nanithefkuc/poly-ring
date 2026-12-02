@@ -17,9 +17,10 @@ use fgf::{Elem, FieldElem};
 use fields::Gf8B;
 #[cfg(feature = "fft")]
 use fields::{Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::{ConfigError, ProductError, poly::ConvolutionScratch, poly::multiply_rows_into};
+use poly_ring::{poly::ConvolutionScratch, poly::multiply_rows_into};
 
 mod oracles;
+use oracles::panics_with;
 
 fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     let mut packed = vec![0_u8; coefficients.len() * F::BYTES];
@@ -76,15 +77,9 @@ fn product_row_overflow_is_a_checked_failure() {
     // `usize::MAX` the lane product `count * batch` overflows, naming the
     // left-operand-rows context; a buffer can never match it, so the
     // length check reports expected `usize::MAX` vs actual 0.
-    assert_eq!(
-        multiply_rows_into::<Gf8B>(&mut [], &[], 1, &[], 1, usize::MAX, 1, &mut scratch)
-            .map(|_| ()),
-        Err(ProductError::Config(ConfigError::BufferLength {
-            context: "prepared left operand rows",
-            expected: usize::MAX,
-            actual: 0,
-        }))
-    );
+    panics_with("multiply_rows_into: left operand", || {
+        let _ = multiply_rows_into::<Gf8B>(&mut [], &[], 1, &[], 1, usize::MAX, 1, &mut scratch);
+    });
     // Scratch still multiplies exactly afterwards (fresh caps).
     let mut scratch = ConvolutionScratch::<Gf8B>::new(5, 4, 1).expect("scratch");
     let left = oracles::noise::<Gf8B>(5, 0xF101);
@@ -110,57 +105,15 @@ fn product_row_overflow_is_a_checked_failure() {
 /// context with the byte count.
 #[test]
 fn scratch_construction_reports_lane_geometry_overflow() {
-    assert_eq!(
-        ConvolutionScratch::<Gf8B>::new(usize::MAX, 1, 1).map(|_| ()),
-        Err(ProductError::Config(ConfigError::AllocationFailed {
-            context: "prepared operand lanes",
-            elements: usize::MAX,
-            element_size: 1,
-        }))
-    );
+    panics_with("prepared operand lanes", || {
+        let _ = ConvolutionScratch::<Gf8B>::new(usize::MAX, 1, 1);
+    });
 }
 
 /// Lane-buffer growth reports its reservation failure with the lane context;
 /// once restored the same scratch multiplies exactly.
 #[test]
 fn lane_buffer_growth_reports_allocation_failure() {
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::cell::Cell;
-
-    struct Gate;
-    thread_local! {
-        static THRESHOLD: Cell<usize> = const { Cell::new(usize::MAX) };
-    }
-    unsafe impl GlobalAlloc for Gate {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            let refused = THRESHOLD
-                .try_with(|threshold| layout.size() > threshold.get())
-                .unwrap_or(false)
-                && !std::thread::panicking();
-            if refused {
-                std::ptr::null_mut()
-            } else {
-                unsafe { System.alloc(layout) }
-            }
-        }
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-    #[global_allocator]
-    static GLOBAL: Gate = Gate;
-    struct Disarm;
-    impl Drop for Disarm {
-        fn drop(&mut self) {
-            THRESHOLD.with(|threshold| threshold.set(usize::MAX));
-        }
-    }
-    fn with_gate<R>(bytes: usize, operation: impl FnOnce() -> R) -> R {
-        THRESHOLD.with(|threshold| threshold.set(bytes));
-        let _disarm = Disarm;
-        operation()
-    }
-
     // Scratch prepared for 4x4 lanes must grow its lane buffers to run an
     // 8x8 product: under a closed gate the growth names the operand lanes
     // (9 bytes: 8 coefficients of one byte each plus one more requested
@@ -174,8 +127,8 @@ fn lane_buffer_growth_reports_allocation_failure() {
     let packed_left = pack::<Gf8B>(&left);
     let packed_right = pack::<Gf8B>(&right);
     let mut output = vec![0_u8; full * Gf8B::BYTES];
-    let result = with_gate(0, || {
-        multiply_rows_into::<Gf8B>(
+    panics_with("prepared operand coefficient capacity", || {
+        let _ = multiply_rows_into::<Gf8B>(
             &mut output,
             &packed_left,
             8,
@@ -184,21 +137,8 @@ fn lane_buffer_growth_reports_allocation_failure() {
             1,
             full,
             &mut scratch,
-        )
-        .map(|_| ())
+        );
     });
-    // Either the operand-capacity validation fires first (scratch caps are
-    // 4x4, operands are 8x8) or the growth reports the allocation: both
-    // name the failure precisely; assert the observed one is the capacity
-    // check, since validation precedes growth by construction.
-    assert_eq!(
-        result,
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared operand coefficient capacity",
-            required: 8,
-            available: 4,
-        }))
-    );
     // A scratch at capacity grows nothing and stays exact.
     let mut scratch = ConvolutionScratch::<Gf8B>::new(8, 8, 1).expect("scratch");
     let mut output = vec![0_u8; full * Gf8B::BYTES];
@@ -232,26 +172,18 @@ fn transform_work_sizing_overflow_stays_exact_afterwards() {
     // Without `internals` there is no forced route; the `Auto` path with
     // an oversized batch fails at the operand-row validation with the
     // left-operand context (expected bytes overflow vs actual).
-    let result = multiply_rows_into::<Goldilocks>(
-        &mut [],
-        &pack::<Goldilocks>(&left),
-        6,
-        &pack::<Goldilocks>(&right),
-        5,
-        huge_batch,
-        full,
-        &mut scratch,
-    )
-    .map(|_| ());
-    assert!(
-        matches!(
-            result,
-            Err(ProductError::Config(
-                ConfigError::GeometryOverflow { .. } | ConfigError::BufferLength { .. }
-            ))
-        ),
-        "oversized transform sizing must fail as geometry/buffer error, got {result:?}"
-    );
+    panics_with("multiply_rows_into: left operand", || {
+        let _ = multiply_rows_into::<Goldilocks>(
+            &mut [],
+            &pack::<Goldilocks>(&left),
+            6,
+            &pack::<Goldilocks>(&right),
+            5,
+            huge_batch,
+            full,
+            &mut scratch,
+        );
+    });
     // The scratch is undisturbed: an ordinary product matches the oracle.
     let expected = naive_product::<Goldilocks>(&left, &right);
     let full = 6 + 5 - 1;
@@ -270,12 +202,11 @@ fn transform_work_sizing_overflow_stays_exact_afterwards() {
     check_decode::<Goldilocks>(&output, &expected);
 }
 
-/// An undersized cached transform buffer is a `ScratchTooSmall` error naming
-/// the transform buffers; the product matches the oracle once the buffers
-/// are warm again.
+/// A forced transform reuses its cached plan exactly; an unrepresentable
+/// batch geometry panics instead of falling back.
 #[cfg(all(feature = "fft", feature = "internals"))]
 #[test]
-fn undersized_cached_transform_buffers_are_an_error() {
+fn huge_batch_geometry_panics_after_cached_transform_reuse() {
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
 
     // Prepare a Goldilocks scratch at batch capacity 1, then force a
@@ -336,26 +267,18 @@ fn undersized_cached_transform_buffers_are_an_error() {
     let huge_batch = usize::MAX / Goldilocks::BYTES;
     // Without `internals` the forced route is unavailable; drive the same
     // overflow through the `Auto` path, which fails at operand validation.
-    let result = multiply_rows_into::<Goldilocks>(
-        &mut [],
-        &pack::<Goldilocks>(&left),
-        6,
-        &pack::<Goldilocks>(&right),
-        5,
-        huge_batch,
-        full,
-        &mut scratch,
-    )
-    .map(|_| ());
-    assert!(
-        matches!(
-            result,
-            Err(ProductError::Config(
-                ConfigError::GeometryOverflow { .. } | ConfigError::BufferLength { .. }
-            ))
-        ),
-        "oversized forced batch must fail as geometry/buffer error, got {result:?}"
-    );
+    panics_with("multiply_rows_into: left operand", || {
+        let _ = multiply_rows_into::<Goldilocks>(
+            &mut [],
+            &pack::<Goldilocks>(&left),
+            6,
+            &pack::<Goldilocks>(&right),
+            5,
+            huge_batch,
+            full,
+            &mut scratch,
+        );
+    });
 }
 
 /// Mersenne31 and QuadMersenne31 engine products match the scalar oracle at

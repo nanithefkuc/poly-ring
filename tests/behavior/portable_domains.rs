@@ -3,6 +3,7 @@
 #[cfg(feature = "fft")]
 use crate::fields::Gf16;
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::eval::{DomainScratch, EvaluationDomain};
@@ -98,23 +99,24 @@ fn transform_free_cosets_shift_the_span() {
 #[cfg(not(feature = "fft"))]
 #[test]
 fn transform_free_subspace_validation() {
-    use poly_ring::DomainError;
-
     let short = noise::<Gf8B>(1, 0xE102);
-    assert_eq!(
-        EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short).map(|_| ()),
-        Err(DomainError::NotSubspace { size: 8, limit: 8 })
-    );
+    panics_with("basis holds", || {
+        let _ = EvaluationDomain::<Gf8B>::additive_subspace_with_basis(8, &short);
+    });
     let generator = Elem::<Gf8B>::GENERATOR;
     assert_eq!(
         EvaluationDomain::<Gf8B>::additive_subspace_with_basis(4, &[generator, generator])
             .map(|_| ()),
-        Err(DomainError::NotSubspace { size: 4, limit: 4 })
+        Err(poly_ring::SubspaceDomainError::DependentBasis(
+            poly_ring::DependentBasisError { size: 4 }
+        ))
     );
-    assert!(
-        EvaluationDomain::<Gf8B>::additive_subspace(512).is_err()
-            && EvaluationDomain::<Gf8B>::affine_coset(512, generator).is_err()
-    );
+    panics_with("field capacity", || {
+        let _ = EvaluationDomain::<Gf8B>::additive_subspace(512);
+    });
+    panics_with("field capacity", || {
+        let _ = EvaluationDomain::<Gf8B>::affine_coset(512, generator);
+    });
 }
 
 /// With the transform, subspace and coset domains evaluate and interpolate
@@ -155,8 +157,12 @@ fn structured_domains_evaluate_and_reject_length_mismatch() {
     }
     // Short value vectors surface the interpolation geometry failure.
     let short = noise::<Gf16>(3, 0xE105);
-    assert!(subspace.interpolate(&short, &mut scratch).is_err());
-    assert!(coset.interpolate(&short, &mut scratch).is_err());
+    panics_with("interpolate_subspace_into", || {
+        let _ = subspace.interpolate(&short, &mut scratch);
+    });
+    panics_with("interpolate_subspace_into", || {
+        let _ = coset.interpolate(&short, &mut scratch);
+    });
     // Explicit-basis forms enumerate the same points as the defaults.
     let one = Elem::<Gf16>::ONE;
     let generator = Elem::<Gf16>::GENERATOR;

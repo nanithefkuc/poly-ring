@@ -16,7 +16,7 @@ use fgf::{Elem, FieldElem};
 
 use super::lane::{LaneScratch, evaluate_lane_into};
 use super::tree::{ProductNode, TreePool};
-use crate::error::{ConfigError, DomainError, EvalError, PolynomialError};
+use crate::error::{AllocationError, ArbitraryDomainError, DuplicatePointError, RemainderError};
 use crate::poly::Polynomial;
 
 /// Point count at or below which per-point Horner wins over the subproduct
@@ -70,12 +70,12 @@ impl<F: FieldBuffer> Default for MultipointScratch<F> {
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] when a lane, tree, or remainder buffer
+/// Returns [`AllocationError`] when a lane, tree, or remainder buffer
 /// cannot be reserved.
 pub fn evaluate_multipoint<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
     points: &[Elem<F>],
-) -> Result<Vec<Elem<F>>, PolynomialError> {
+) -> Result<Vec<Elem<F>>, AllocationError> {
     let mut scratch = MultipointScratch::new();
     let mut values = Vec::new();
     evaluate_multipoint_into(&mut values, polynomial, points, &mut scratch)?;
@@ -91,7 +91,7 @@ pub fn evaluate_multipoint<F: FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`PolynomialError`] when a lane, tree, or remainder buffer
+/// Returns [`AllocationError`] when a lane, tree, or remainder buffer
 /// cannot be reserved.
 ///
 /// # Panics
@@ -103,7 +103,7 @@ pub fn evaluate_multipoint_into<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
     points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     values.clear();
     if points.len() < MULTIPOINT_EVAL_CROSSOVER {
         values.extend(
@@ -156,25 +156,20 @@ pub fn evaluate_multipoint_into<F: FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`DomainError`] for duplicate points or mismatched lengths, and
-/// [`PolynomialError`] when an intermediate buffer cannot be reserved.
+/// Returns [`ArbitraryDomainError`] for duplicate points, or when an
+/// intermediate buffer cannot be reserved.
 ///
 /// # Panics
 ///
-/// The tree-root expectation holds for any point set the tree was just
-/// built over.
+/// Panics when `values` does not match `points` in length. The tree-root
+/// expectation holds for any point set the tree was just built over.
 pub fn interpolate_lagrange<F: FieldBuffer>(
     points: &[Elem<F>],
     values: &[Elem<F>],
-) -> Result<Polynomial<F>, EvalError> {
-    if points.len() != values.len() {
-        return Err(EvalError::Domain(DomainError::LengthMismatch {
-            expected: points.len(),
-            found: values.len(),
-        }));
-    }
+) -> Result<Polynomial<F>, ArbitraryDomainError> {
+    crate::geometry::require_len("interpolate_lagrange: values", points.len(), values.len());
     if let Some((first, second)) = super::duplicate::find_duplicate::<F>(points) {
-        return Err(EvalError::Domain(DomainError::DuplicatePoint {
+        return Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
             first,
             second,
         }));
@@ -225,7 +220,7 @@ pub fn interpolate_lagrange<F: FieldBuffer>(
 fn build_subproduct_tree<F: FieldBuffer>(
     points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     scratch
         .tree
         .build(points.len(), &|index| index, &mut |index, destination| {
@@ -246,7 +241,7 @@ fn descend_evaluate<F: FieldBuffer>(
     depth: usize,
     scratch: &mut MultipointScratch<F>,
     values: &mut [Elem<F>],
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     if high - low == 1 {
         values[low] = value.coefficient(0);
         return Ok(());
@@ -259,16 +254,20 @@ fn descend_evaluate<F: FieldBuffer>(
     ensure_remainder_slots(scratch, 2 * depth + 3)?;
     let mut left = core::mem::take(&mut scratch.remainders[2 * depth + 1]);
     let mut right = core::mem::take(&mut scratch.remainders[2 * depth + 2]);
-    value.div_rem_into(
-        &scratch.tree.nodes()[left_child].polynomial,
-        &mut scratch.quotient,
-        &mut left,
-    )?;
-    value.div_rem_into(
-        &scratch.tree.nodes()[right_child].polynomial,
-        &mut scratch.quotient,
-        &mut right,
-    )?;
+    value
+        .div_rem_into(
+            &scratch.tree.nodes()[left_child].polynomial,
+            &mut scratch.quotient,
+            &mut left,
+        )
+        .map_err(RemainderError::into_allocation)?;
+    value
+        .div_rem_into(
+            &scratch.tree.nodes()[right_child].polynomial,
+            &mut scratch.quotient,
+            &mut right,
+        )
+        .map_err(RemainderError::into_allocation)?;
     descend_evaluate(left_child, low, middle, &left, depth + 1, scratch, values)?;
     descend_evaluate(
         right_child,
@@ -288,12 +287,12 @@ fn descend_evaluate<F: FieldBuffer>(
 fn ensure_remainder_slots<F: FieldBuffer>(
     scratch: &mut MultipointScratch<F>,
     count: usize,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     if scratch.remainders.len() < count {
         scratch
             .remainders
             .try_reserve(count - scratch.remainders.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "multipoint remainder slots",
                 elements: count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
@@ -312,7 +311,7 @@ fn combine_interpolant<F: FieldBuffer>(
     high: usize,
     scaled: &[Elem<F>],
     tree: &[ProductNode<F>],
-) -> Result<Polynomial<F>, PolynomialError> {
+) -> Result<Polynomial<F>, AllocationError> {
     if high - low == 1 {
         return Polynomial::constant(scaled[low]);
     }
@@ -329,11 +328,11 @@ fn reserve_values<E>(
     values: &mut Vec<E>,
     capacity: usize,
     context: &'static str,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     if values.capacity() < capacity {
         values
             .try_reserve(capacity - values.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context,
                 elements: capacity,
                 element_size: core::mem::size_of::<E>(),

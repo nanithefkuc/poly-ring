@@ -2,6 +2,7 @@
 //! oracle: structurally unrelated to the production path (scalar element
 //! loops only, no binomials, no translation powers, no remainder tree).
 
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
@@ -288,42 +289,37 @@ fn noncanonical_prime_lanes_evaluate_their_field_values() {
 }
 
 #[test]
-fn errors_reject_before_mutating_and_scratch_survives() {
+fn rejections_leave_scratch_reusable() {
     let points = small_points::<Gf8B>(2);
     let coefficients = noise::<Gf8B>(5, 0x5EED_0400);
     let plan = MultiplicityPlan::<Gf8B>::new(&points, &[2, 2], 8).expect("plan");
     let mut scratch = plan.scratch(2).expect("scratch");
 
     // Mismatched request lengths.
-    assert!(matches!(
-        MultiplicityPlan::<Gf8B>::new(&points, &[2], 8),
-        Err(poly_ring::HasseError::LengthMismatch { .. })
-    ));
+    panics_with("MultiplicityPlan::new: multiplicities", || {
+        let _ = MultiplicityPlan::<Gf8B>::new(&points, &[2], 8);
+    });
     // Capacity violations.
     let small_plan = MultiplicityPlan::<Gf8B>::new(&points, &[2, 2], 4).unwrap();
     let mut four = [Elem::<Gf8B>::ZERO; 4];
-    assert!(matches!(
-        small_plan.evaluate_into(&coefficients, &mut scratch, &mut four),
-        Err(poly_ring::HasseError::CoefficientCapacityExceeded { .. })
-    ));
+    panics_with("coefficients need", || {
+        let _ = small_plan.evaluate_into(&coefficients, &mut scratch, &mut four);
+    });
     let mut short = [Elem::<Gf8B>::ZERO; 3];
-    assert!(matches!(
-        plan.evaluate_into(&coefficients, &mut scratch, &mut short),
-        Err(poly_ring::HasseError::LengthMismatch { .. })
-    ));
+    panics_with("MultiplicityPlan::evaluate_into: output", || {
+        let _ = plan.evaluate_into(&coefficients, &mut scratch, &mut short);
+    });
     // Batch beyond capacity.
     let packed = vec![0_u8; 5 * 4 * Gf8B::BYTES];
     let mut batched = vec![0_u8; 4 * 4 * Gf8B::BYTES];
-    assert!(matches!(
-        plan.evaluate_batch_into(&packed, 5, 4, &mut scratch, &mut batched),
-        Err(poly_ring::HasseError::BatchCapacityExceeded { .. })
-    ));
+    panics_with("lane capacity", || {
+        let _ = plan.evaluate_batch_into(&packed, 5, 4, &mut scratch, &mut batched);
+    });
     // Destination sentinels survive a wrong-length output.
     let mut sentinel = vec![0xAB_u8; 5 * 2 * Gf8B::BYTES];
-    assert!(matches!(
-        plan.evaluate_batch_into(&packed[..5 * 2], 5, 2, &mut scratch, &mut sentinel),
-        Err(poly_ring::HasseError::LengthMismatch { .. })
-    ));
+    panics_with("evaluate_batch_into: output", || {
+        let _ = plan.evaluate_batch_into(&packed[..5 * 2], 5, 2, &mut scratch, &mut sentinel);
+    });
     assert!(sentinel.iter().all(|byte| *byte == 0xAB));
 
     // A valid run immediately after the errors proves the scratch is intact.

@@ -9,9 +9,9 @@ use crate::fields::{Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31, char
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
-    derivative::DerivativePlan, eval::DomainScratch, eval::EvaluationDomain, eval::NewtonBasis,
-    eval::interpolate_lagrange, eval::interpolate_newton, poly::Polynomial, poly::PolynomialField,
-    poly::binomial, roots::BaseFieldRoots, roots::base_field_roots,
+    DuplicatePointError, derivative::DerivativePlan, eval::DomainScratch, eval::EvaluationDomain,
+    eval::NewtonBasis, eval::interpolate_lagrange, eval::interpolate_newton, poly::Polynomial,
+    poly::PolynomialField, poly::binomial, roots::BaseFieldRoots, roots::base_field_roots,
 };
 
 use crate::oracles;
@@ -56,8 +56,8 @@ fn interpolation_carries_signs_over_mersenne31() {
     assert!(NewtonBasis::<Mersenne31>::new(&negated).is_ok());
     assert!(matches!(
         NewtonBasis::<Mersenne31>::new(&[m31(7), m31(7)]),
-        Err(poly_ring::EvalError::Domain(
-            poly_ring::DomainError::DuplicatePoint {
+        Err(poly_ring::ArbitraryDomainError::DuplicatePoint(
+            DuplicatePointError {
                 first: 0,
                 second: 1
             }
@@ -117,8 +117,7 @@ fn assert_hasse_matches_binomials<F: PolynomialField>(point: Elem<F>, seed: u64)
         .map(|degree| polynomial.coefficient(degree))
         .collect();
     let mut output = vec![Elem::<F>::ZERO; 9];
-    plan.apply_into(&coefficients, &mut output)
-        .expect("derivative");
+    plan.apply_into(&coefficients, &mut output);
     for (output_degree, slot) in output.iter().enumerate() {
         let source = output_degree + order;
         let expected = coefficients[source].mul(binomial::<F>(source, order));

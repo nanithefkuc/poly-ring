@@ -19,6 +19,7 @@ use crate::fields::{
     QuadMersenne31,
 };
 use crate::oracles;
+use crate::oracles::panics_with;
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::{
     derivative::DerivativePlan, eval::HermitePlan, eval::MultiplicityPlan, jet::JetPlan,
@@ -27,7 +28,6 @@ use poly_ring::{
 
 #[cfg(feature = "internals")]
 use poly_ring::{
-    ConfigError, ProductError,
     internals::{ProductRoute, multiply_rows_route_into},
     poly::ConvolutionScratch,
     poly::multiply_rows_into,
@@ -159,30 +159,34 @@ fn check_products<F: PolynomialField>(
     // accounted for: the sentinel must survive a rejection.
     let sentinel = 0xA5_u8;
     let mut transform = vec![sentinel; full * batch * F::BYTES];
-    let result = multiply_rows_route_into::<F>(
-        &mut transform,
-        left_rows,
-        left_count,
-        right_rows,
-        right_count,
-        batch,
-        full,
-        ProductRoute::Transform,
-        &mut scratch,
-    );
     if has_transform {
-        result.expect("measured transform route");
+        multiply_rows_route_into::<F>(
+            &mut transform,
+            left_rows,
+            left_count,
+            right_rows,
+            right_count,
+            batch,
+            full,
+            ProductRoute::Transform,
+            &mut scratch,
+        )
+        .expect("measured transform route");
         assert_eq!(transform, expected, "Transform diverged on {type_name}");
     } else {
-        assert_eq!(
-            result.map(|_| ()),
-            Err(ProductError::Config(ConfigError::ScratchTooSmall {
-                context: "prepared transform plan",
-                required: full,
-                available: 0,
-            })),
-            "a transform-free presentation must report no route on {type_name}"
-        );
+        panics_with("prepared plan", || {
+            let _ = multiply_rows_route_into::<F>(
+                &mut transform,
+                left_rows,
+                left_count,
+                right_rows,
+                right_count,
+                batch,
+                full,
+                ProductRoute::Transform,
+                &mut scratch,
+            );
+        });
         assert!(
             transform.iter().all(|byte| *byte == sentinel),
             "a rejected transform touched its destination on {type_name}"
@@ -363,15 +367,13 @@ fn check_hasse_plans<F: PolynomialField>() {
     let plan = JetPlan::<F>::new(points[2], 4, 6).expect("jet plan");
     let mut scratch = plan.scratch(1).expect("jet scratch");
     let mut jet = vec![Elem::<F>::ZERO; plan.multiplicity()];
-    plan.evaluate_into(&coefficients, &mut scratch, &mut jet)
-        .expect("jet");
+    plan.evaluate_into(&coefficients, &mut scratch, &mut jet);
     assert_eq!(jet, oracles::naive_hasse_jet(&coefficients, points[2], 4));
 
     // The fixed order-two Hasse derivative.
     let plan = DerivativePlan::<F>::new(2, 6).expect("derivative plan");
-    let mut derivative = vec![Elem::<F>::ZERO; plan.output_coefficients(6).expect("output")];
-    plan.apply_into(&coefficients, &mut derivative)
-        .expect("derivative");
+    let mut derivative = vec![Elem::<F>::ZERO; plan.output_coefficients(6)];
+    plan.apply_into(&coefficients, &mut derivative);
     assert_eq!(
         derivative,
         oracles::naive_hasse_derivative(&coefficients, 2)

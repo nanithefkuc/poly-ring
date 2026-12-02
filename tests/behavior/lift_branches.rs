@@ -7,11 +7,13 @@
 //! against exact root sets or error payloads.
 
 use crate::fields::{Gf8B, Gf16};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    RootError, poly::Polynomial, roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
-    roots::roth_ruckenstein_roots, roots::roth_ruckenstein_roots_into,
+    ResourceLimitError, RothRuckensteinError, ZeroBivariatePolynomialError, poly::Polynomial,
+    roots::RothRuckensteinLimits, roots::RothRuckensteinScratch, roots::roth_ruckenstein_roots,
+    roots::roth_ruckenstein_roots_into,
 };
 
 use crate::oracles;
@@ -55,7 +57,9 @@ fn check_composition<F: FieldBuffer>(rows: &[Polynomial<F>], candidate: &Polynom
 fn empty_and_y_free_inputs_take_early_exits() {
     assert_eq!(
         roth_ruckenstein_roots::<Gf8B>(&[], 2, RothRuckensteinLimits::new(10_000, 64)).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(RothRuckensteinError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
     let y_free = [noise_poly::<Gf8B>(4, 0xE501)];
     assert!(
@@ -76,11 +80,11 @@ fn zero_work_budget_fails_the_first_push() {
     let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE502)]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 3, RothRuckensteinLimits::new(0, 64)).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 1,
             limit: 0,
-        })
+        }))
     );
 }
 
@@ -91,25 +95,43 @@ fn zero_output_budget_fails_the_first_root() {
     let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE503)]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 3, RothRuckensteinLimits::new(100_000, 0)).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein output roots",
             required: 1,
             limit: 0,
-        })
+        }))
     );
 }
 
 /// A `max_degree` of `usize::MAX` overflows the coefficient count instead
 /// of reserving the address space.
 #[test]
-fn max_degree_overflow_is_a_geometry_error() {
+fn max_degree_overflow_is_a_geometry_panic() {
     let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE504)]);
-    assert!(matches!(
-        roth_ruckenstein_roots(&rows, usize::MAX, RothRuckensteinLimits::new(10_000, 64)),
-        Err(RootError::Polynomial(poly_ring::PolynomialError::Config(
-            poly_ring::ConfigError::GeometryOverflow { .. }
-        )))
-    ));
+    panics_with("coefficient count exceeds", || {
+        let _ = roth_ruckenstein_roots(&rows, usize::MAX, RothRuckensteinLimits::new(10_000, 64));
+    });
+}
+
+/// The `_into` form validates `max_degree + 1` before it drains a seeded
+/// destination or recycles scratch.
+#[test]
+fn max_degree_overflow_leaves_seeded_output_unchanged() {
+    let rows = bivariate_with_roots::<Gf8B>(&[&noise::<Gf8B>(2, 0xE505)]);
+    let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
+    let mut output =
+        vec![Polynomial::<Gf8B>::from_coefficients(&[b(9)]).expect("seeded candidate")];
+    let before = output.clone();
+    panics_with("coefficient count exceeds", || {
+        let _ = roth_ruckenstein_roots_into(
+            &mut output,
+            &rows,
+            usize::MAX,
+            RothRuckensteinLimits::new(10_000, 64),
+            &mut scratch,
+        );
+    });
+    assert_eq!(output, before);
 }
 
 /// A common `X` power divides out before lifting: `Q = X·(Y + f)` still
@@ -231,11 +253,11 @@ fn scratch_reuse_after_limit_error_recycles_frames() {
             &mut scratch
         )
         .map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 2,
             limit: 1,
-        })
+        }))
     );
     // The abandoned frame is still on the stack; the next call recycles
     // it instead of leaking or double-running.

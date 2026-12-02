@@ -17,7 +17,7 @@ use super::binomial;
 use super::dense::Polynomial;
 #[cfg(feature = "fft")]
 use crate::error::ProductError;
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::{AllocationError, XPowerDivisionError};
 use crate::geometry::try_zeroed;
 
 /// Leading monomial under a `(1, y_weight)` weighted order.
@@ -27,8 +27,8 @@ pub struct WeightedTerm {
     pub x_degree: usize,
     /// Exponent of `Y`.
     pub y_degree: usize,
-    /// `x_degree + y_degree * y_weight`.
-    pub weighted_degree: usize,
+    /// `x_degree + y_degree * y_weight`, exact in `u128`.
+    pub weighted_degree: u128,
 }
 
 /// A bivariate polynomial `Q(X,Y) = sum_j Q_j(X) Y^j`.
@@ -83,22 +83,28 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::GeometryOverflow`] when the row count cannot be
-    /// represented and [`ConfigError::AllocationFailed`] when the row vector
-    /// cannot be reserved.
+    /// Returns [`AllocationError`] when the row vector cannot be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the row count or its `Vec` layout cannot be represented.
     pub fn set_y_coefficient(
         &mut self,
         degree: usize,
         coefficient: Polynomial<F>,
-    ) -> Result<(), ConfigError> {
-        let required = degree.checked_add(1).ok_or(ConfigError::GeometryOverflow {
-            context: "bivariate Y coefficient count",
-        })?;
+    ) -> Result<(), AllocationError> {
+        let required = degree.checked_add(1).unwrap_or_else(|| {
+            panic!("set_y_coefficient: bivariate Y coefficient count exceeds the address space")
+        });
         if required > self.y_coefficients.len() {
+            crate::geometry::checked_capacity::<Polynomial<F>>(
+                "BivariatePolynomial::set_y_coefficient: Y coefficients",
+                required,
+            );
             let additional = required - self.y_coefficients.len();
             self.y_coefficients
                 .try_reserve_exact(additional)
-                .map_err(|_| ConfigError::AllocationFailed {
+                .map_err(|_| AllocationError {
                     context: "bivariate Y coefficients",
                     elements: required,
                     element_size: core::mem::size_of::<Polynomial<F>>(),
@@ -110,11 +116,15 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
         Ok(())
     }
 
-    pub(crate) fn prepare_y_rows(&mut self, count: usize) -> Result<(), ConfigError> {
+    pub(crate) fn prepare_y_rows(&mut self, count: usize) -> Result<(), AllocationError> {
         if count > self.y_coefficients.len() {
+            crate::geometry::checked_capacity::<Polynomial<F>>(
+                "BivariatePolynomial::prepare_y_rows: Y coefficients",
+                count,
+            );
             self.y_coefficients
                 .try_reserve_exact(count - self.y_coefficients.len())
-                .map_err(|_| ConfigError::AllocationFailed {
+                .map_err(|_| AllocationError {
                     context: "bivariate Y coefficients",
                     elements: count,
                     element_size: core::mem::size_of::<Polynomial<F>>(),
@@ -135,25 +145,16 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     /// Leading term under `(1, y_weight)` weighted degree, breaking ties by
     /// larger `Y`-degree.
     ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigError::GeometryOverflow`] when a weighted degree
-    /// cannot be represented.
-    pub fn weighted_leading_term(
-        &self,
-        y_weight: usize,
-    ) -> Result<Option<WeightedTerm>, ConfigError> {
+    /// The weighted degree is exact in `u128`; every representable row and
+    /// weight fits.
+    #[must_use]
+    pub fn weighted_leading_term(&self, y_weight: usize) -> Option<WeightedTerm> {
         let mut leading = None;
         for (y_degree, coefficient) in self.y_coefficients.iter().enumerate() {
             let Some(x_degree) = coefficient.degree() else {
                 continue;
             };
-            let weighted_degree = y_degree
-                .checked_mul(y_weight)
-                .and_then(|weight| weight.checked_add(x_degree))
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "bivariate weighted degree",
-                })?;
+            let weighted_degree = (y_degree as u128) * (y_weight as u128) + (x_degree as u128);
             let candidate = WeightedTerm {
                 x_degree,
                 y_degree,
@@ -169,18 +170,17 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
                 leading = Some(candidate);
             }
         }
-        Ok(leading)
+        leading
     }
 
-    /// Maximum `(1, y_weight)` weighted degree.
+    /// Maximum `(1, y_weight)` weighted degree, exact in `u128`.
     ///
-    /// # Errors
-    ///
-    /// As [`Self::weighted_leading_term`].
-    pub fn weighted_degree(&self, y_weight: usize) -> Result<Option<usize>, ConfigError> {
-        Ok(self
-            .weighted_leading_term(y_weight)?
-            .map(|term| term.weighted_degree))
+    /// `None` means this is the zero polynomial, which has no terms and so
+    /// no degree; every nonzero polynomial's weighted degree fits `u128`.
+    #[must_use]
+    pub fn weighted_degree(&self, y_weight: usize) -> Option<u128> {
+        self.weighted_leading_term(y_weight)
+            .map(|term| term.weighted_degree)
     }
 
     /// Evaluate `Q(x,y)`.
@@ -227,9 +227,9 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the row vector or a row
-    /// buffer cannot be reserved.
-    pub fn add(&self, rhs: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when the row vector or a row buffer
+    /// cannot be reserved.
+    pub fn add(&self, rhs: &Self) -> Result<Self, AllocationError> {
         let mut result = self.clone();
         result.add_scaled_x_shifted_assign(Elem::<F>::ONE, rhs, 0)?;
         Ok(result)
@@ -242,7 +242,7 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     /// # Errors
     ///
     /// As [`Self::add`].
-    pub fn sub(&self, rhs: &Self) -> Result<Self, PolynomialError> {
+    pub fn sub(&self, rhs: &Self) -> Result<Self, AllocationError> {
         let mut result = self.clone();
         result.add_scaled_x_shifted_assign(Elem::<F>::ONE.neg(), rhs, 0)?;
         Ok(result)
@@ -252,9 +252,9 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when a row buffer cannot be
-    /// reserved. A zero scale yields the canonical zero polynomial.
-    pub fn scaled(&self, scale: Elem<F>) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when a row buffer cannot be reserved. A
+    /// zero scale yields the canonical zero polynomial.
+    pub fn scaled(&self, scale: Elem<F>) -> Result<Self, AllocationError> {
         let mut result = self.clone();
         for row in &mut result.y_coefficients {
             row.scale_assign(scale);
@@ -268,9 +268,13 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the output row count or any
-    /// product cannot be reserved.
-    pub fn multiply(&self, rhs: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when the output row count or any product
+    /// cannot be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the output row count cannot be represented.
+    pub fn multiply(&self, rhs: &Self) -> Result<Self, AllocationError> {
         if self.is_zero() || rhs.is_zero() {
             return Ok(Self::zero());
         }
@@ -279,17 +283,16 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
             .len()
             .checked_add(rhs.y_coefficients.len())
             .and_then(|count| count.checked_sub(1))
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "bivariate product row count",
-            })?;
+            .unwrap_or_else(|| {
+                panic!("multiply: bivariate product row count exceeds the address space")
+            });
         let mut rows = Vec::new();
-        rows.try_reserve_exact(row_count).map_err(|_| {
-            PolynomialError::Config(ConfigError::AllocationFailed {
+        rows.try_reserve_exact(row_count)
+            .map_err(|_| AllocationError {
                 context: "bivariate product rows",
                 elements: row_count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
-            })
-        })?;
+            })?;
         rows.resize_with(row_count, Polynomial::zero);
         for (source_y, coefficient) in self.y_coefficients.iter().enumerate() {
             if coefficient.is_zero() {
@@ -315,21 +318,18 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when a row derivative cannot be
-    /// reserved.
+    /// Returns [`AllocationError`] when a row derivative cannot be reserved.
     pub fn hasse_derivative(
         &self,
         x_order: usize,
         y_order: usize,
-    ) -> Result<Self, PolynomialError> {
+    ) -> Result<Self, AllocationError> {
         let mut rows = Vec::new();
         rows.try_reserve_exact(self.y_coefficients.len().saturating_sub(y_order))
-            .map_err(|_| {
-                PolynomialError::Config(ConfigError::AllocationFailed {
-                    context: "bivariate derivative rows",
-                    elements: self.y_coefficients.len(),
-                    element_size: core::mem::size_of::<Polynomial<F>>(),
-                })
+            .map_err(|_| AllocationError {
+                context: "bivariate derivative rows",
+                elements: self.y_coefficients.len(),
+                element_size: core::mem::size_of::<Polynomial<F>>(),
             })?;
         for (y_degree, coefficient) in self.y_coefficients.iter().enumerate().skip(y_order) {
             let factor = binomial::<F>(y_degree, y_order);
@@ -347,18 +347,15 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when a row product cannot be
-    /// reserved.
-    pub fn multiply_x_plus(&self, constant: Elem<F>) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when a row product cannot be reserved.
+    pub fn multiply_x_plus(&self, constant: Elem<F>) -> Result<Self, AllocationError> {
         let mut coefficients = Vec::new();
         coefficients
             .try_reserve_exact(self.y_coefficients.len())
-            .map_err(|_| {
-                PolynomialError::Config(ConfigError::AllocationFailed {
-                    context: "bivariate linear product",
-                    elements: self.y_coefficients.len(),
-                    element_size: core::mem::size_of::<Polynomial<F>>(),
-                })
+            .map_err(|_| AllocationError {
+                context: "bivariate linear product",
+                elements: self.y_coefficients.len(),
+                element_size: core::mem::size_of::<Polynomial<F>>(),
             })?;
         for coefficient in &self.y_coefficients {
             coefficients.push(coefficient.multiply_x_plus(constant)?);
@@ -373,30 +370,31 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] for geometry overflow or a failed
-    /// reservation.
-    pub fn substitute_y_linear(&self, constant: Elem<F>) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] for a failed reservation.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the substitution row count cannot be represented.
+    pub fn substitute_y_linear(&self, constant: Elem<F>) -> Result<Self, AllocationError> {
         let Some(y_degree) = self.y_degree() else {
             return Ok(Self::zero());
         };
-        let count = y_degree
-            .checked_add(1)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "bivariate substitution rows",
-            })?;
+        let count = y_degree.checked_add(1).unwrap_or_else(|| {
+            panic!("substitute_y_linear: bivariate substitution rows exceeds the address space")
+        });
         let mut powers = try_zeroed::<Elem<F>>("bivariate substitution powers", count)?;
         powers[0] = Elem::<F>::ONE;
         for exponent in 1..count {
             powers[exponent] = powers[exponent - 1].mul(constant);
         }
         let mut output = Vec::new();
-        output.try_reserve_exact(count).map_err(|_| {
-            PolynomialError::Config(ConfigError::AllocationFailed {
+        output
+            .try_reserve_exact(count)
+            .map_err(|_| AllocationError {
                 context: "bivariate substitution rows",
                 elements: count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
-            })
-        })?;
+            })?;
         output.resize_with(count, Polynomial::zero);
 
         for (source_y, coefficient) in self.y_coefficients.iter().enumerate() {
@@ -430,33 +428,36 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] for geometry overflow or a failed
-    /// reservation.
+    /// Returns [`AllocationError`] for a failed reservation.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the substitution power count cannot be represented.
     pub fn substitute_y_affine_truncated(
         &self,
         prefix: &Polynomial<F>,
         tail_degree: usize,
         coefficient_count: usize,
-    ) -> Result<Self, PolynomialError> {
+    ) -> Result<Self, AllocationError> {
         let Some(y_degree) = self.y_degree() else {
             return Ok(Self::zero());
         };
         if coefficient_count == 0 {
             return Ok(Self::zero());
         }
-        let power_count = y_degree
-            .checked_add(1)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "affine bivariate substitution powers",
-            })?;
+        let power_count = y_degree.checked_add(1).unwrap_or_else(|| {
+            panic!(
+                "substitute_y_affine_truncated: affine bivariate substitution powers exceeds the address space"
+            )
+        });
         let mut prefix_powers = Vec::new();
-        prefix_powers.try_reserve_exact(power_count).map_err(|_| {
-            PolynomialError::Config(ConfigError::AllocationFailed {
+        prefix_powers
+            .try_reserve_exact(power_count)
+            .map_err(|_| AllocationError {
                 context: "affine bivariate substitution powers",
                 elements: power_count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
-            })
-        })?;
+            })?;
         prefix_powers.push(Polynomial::one()?);
         for exponent in 1..power_count {
             prefix_powers
@@ -464,13 +465,13 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
         }
 
         let mut output = Vec::new();
-        output.try_reserve_exact(power_count).map_err(|_| {
-            PolynomialError::Config(ConfigError::AllocationFailed {
+        output
+            .try_reserve_exact(power_count)
+            .map_err(|_| AllocationError {
                 context: "affine bivariate substitution rows",
                 elements: power_count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
-            })
-        })?;
+            })?;
         output.resize_with(power_count, Polynomial::zero);
 
         for (source_y, coefficient) in self.y_coefficients.iter().enumerate() {
@@ -509,8 +510,13 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`ProductError`] for geometry overflow, a failed reservation,
-    /// or a failed batched product.
+    /// Returns [`AllocationError`] for a failed reservation or batched
+    /// product. The automatic product route never reports a plan-capacity
+    /// outcome.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a geometry count or byte length is not representable.
     #[cfg(feature = "fft")]
     pub fn substitute_y_affine_truncated_fast(
         &self,
@@ -518,7 +524,7 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
         tail_degree: usize,
         coefficient_count: usize,
         scratch: &mut super::afft::PolynomialProductScratch<F>,
-    ) -> Result<Self, ProductError>
+    ) -> Result<Self, AllocationError>
     where
         F: BinaryField + FieldBuffer,
     {
@@ -530,47 +536,44 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
         if coefficient_count == 0 {
             return Ok(Self::zero());
         }
-        let power_count = y_degree
-            .checked_add(1)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "fast affine substitution powers",
-            })?;
+        let power_count = y_degree.checked_add(1).unwrap_or_else(|| {
+            panic!(
+                "substitute_y_affine_truncated_fast: affine substitution powers exceeds the address space"
+            )
+        });
         let mut prefix_powers = Vec::new();
-        prefix_powers.try_reserve_exact(power_count).map_err(|_| {
-            ProductError::Config(ConfigError::AllocationFailed {
+        prefix_powers
+            .try_reserve_exact(power_count)
+            .map_err(|_| AllocationError {
                 context: "fast affine substitution powers",
                 elements: power_count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
-            })
-        })?;
+            })?;
         prefix_powers.push(Polynomial::one()?);
         for exponent in 1..power_count {
             prefix_powers
                 .push(prefix_powers[exponent - 1].multiply_truncated(prefix, coefficient_count)?);
         }
 
-        let pair_capacity =
-            power_count
-                .checked_mul(power_count)
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "fast affine substitution product count",
-                })?;
+        let pair_capacity = power_count.checked_mul(power_count).unwrap_or_else(|| {
+            panic!("substitute_y_affine_truncated_fast: product count exceeds the address space")
+        });
         let mut pairs = Vec::new();
         let mut metadata = Vec::new();
-        pairs.try_reserve_exact(pair_capacity).map_err(|_| {
-            ProductError::Config(ConfigError::AllocationFailed {
+        pairs
+            .try_reserve_exact(pair_capacity)
+            .map_err(|_| AllocationError {
                 context: "fast affine substitution products",
                 elements: pair_capacity,
                 element_size: core::mem::size_of::<(&Polynomial<F>, &Polynomial<F>)>(),
-            })
-        })?;
-        metadata.try_reserve_exact(pair_capacity).map_err(|_| {
-            ProductError::Config(ConfigError::AllocationFailed {
+            })?;
+        metadata
+            .try_reserve_exact(pair_capacity)
+            .map_err(|_| AllocationError {
                 context: "fast affine substitution metadata",
                 elements: pair_capacity,
                 element_size: core::mem::size_of::<(usize, usize, Elem<F>)>(),
-            })
-        })?;
+            })?;
         for (source_y, coefficient) in self.y_coefficients.iter().enumerate() {
             for target_y in 0..=source_y {
                 let factor = binomial::<F>(source_y, target_y);
@@ -595,15 +598,16 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
             coefficient_count,
             ProductStrategy::Auto,
             scratch,
-        )?;
+        )
+        .map_err(ProductError::into_allocation)?;
         let mut output = Vec::new();
-        output.try_reserve_exact(power_count).map_err(|_| {
-            ProductError::Config(ConfigError::AllocationFailed {
+        output
+            .try_reserve_exact(power_count)
+            .map_err(|_| AllocationError {
                 context: "fast affine substitution rows",
                 elements: power_count,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
-            })
-        })?;
+            })?;
         output.resize_with(power_count, Polynomial::zero);
         for (mut product, (target_y, shift, factor)) in products.into_iter().zip(metadata) {
             product.scale_assign(factor);
@@ -639,19 +643,16 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when a row quotient cannot be
-    /// reserved, propagating a non-exact division if a row has a lower
-    /// `X` valuation than `power`.
-    pub fn divide_by_x_power(&self, power: usize) -> Result<Self, PolynomialError> {
+    /// Returns [`XPowerDivisionError`] when a row quotient cannot be
+    /// reserved or a row has a lower `X` valuation than `power`.
+    pub fn divide_by_x_power(&self, power: usize) -> Result<Self, XPowerDivisionError> {
         let mut coefficients = Vec::new();
         coefficients
             .try_reserve_exact(self.y_coefficients.len())
-            .map_err(|_| {
-                PolynomialError::Config(ConfigError::AllocationFailed {
-                    context: "bivariate X-power quotient",
-                    elements: self.y_coefficients.len(),
-                    element_size: core::mem::size_of::<Polynomial<F>>(),
-                })
+            .map_err(|_| AllocationError {
+                context: "bivariate X-power quotient",
+                elements: self.y_coefficients.len(),
+                element_size: core::mem::size_of::<Polynomial<F>>(),
             })?;
         for coefficient in &self.y_coefficients {
             coefficients.push(coefficient.divide_by_x_power(power)?);
@@ -663,8 +664,8 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when a product cannot be reserved.
-    pub fn compose_y(&self, candidate: &Polynomial<F>) -> Result<Polynomial<F>, PolynomialError> {
+    /// Returns [`AllocationError`] when a product cannot be reserved.
+    pub fn compose_y(&self, candidate: &Polynomial<F>) -> Result<Polynomial<F>, AllocationError> {
         let mut result = Polynomial::zero();
         for coefficient in self.y_coefficients.iter().rev() {
             result = result.multiply(candidate)?;
@@ -683,14 +684,14 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the widened row vector or a
-    /// shifted row cannot be reserved.
+    /// Returns [`AllocationError`] when the widened row vector or a shifted
+    /// row cannot be reserved.
     pub fn add_scaled_x_shifted_assign(
         &mut self,
         scale: Elem<F>,
         other: &Self,
         x_shift: usize,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         self.prepare_y_rows(self.y_coefficient_count().max(other.y_coefficient_count()))?;
         for (target, source) in self.y_coefficients.iter_mut().zip(&other.y_coefficients) {
             target.add_scaled_shifted_assign(scale, source, x_shift)?;
@@ -715,24 +716,21 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] wrapping
-    /// [`ConfigError::BufferLength`] for a partial field element (context
-    /// `"bivariate packed row"`) or [`ConfigError::AllocationFailed`] when
-    /// the row vector or a row buffer cannot be reserved.
-    pub fn assign_y_coefficients_packed<'a, I>(&mut self, rows: I) -> Result<(), PolynomialError>
+    /// Returns [`AllocationError`] when the row vector or a row buffer
+    /// cannot be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when any row is a partial field element, before any mutation.
+    pub fn assign_y_coefficients_packed<'a, I>(&mut self, rows: I) -> Result<(), AllocationError>
     where
         I: ExactSizeIterator<Item = &'a [u8]> + Clone,
     {
         for row in rows.clone() {
-            let remainder = row.len() % F::BYTES;
-            let expected = row.len() + (F::BYTES - remainder) % F::BYTES;
-            if row.len() != expected {
-                return Err(PolynomialError::Config(ConfigError::BufferLength {
-                    context: "bivariate packed row",
-                    expected,
-                    actual: row.len(),
-                }));
-            }
+            assert!(
+                row.len().is_multiple_of(F::BYTES),
+                "assign_y_coefficients_packed: bivariate packed row is a partial field element"
+            );
         }
         let count = rows.len();
         self.prepare_y_rows(count)?;
@@ -756,7 +754,7 @@ impl<F: FieldBuffer> BivariatePolynomial<F> {
     /// # Errors
     ///
     /// As [`Self::compose_y`].
-    pub fn has_root(&self, candidate: &Polynomial<F>) -> Result<bool, PolynomialError> {
+    pub fn has_root(&self, candidate: &Polynomial<F>) -> Result<bool, AllocationError> {
         Ok(self.compose_y(candidate)?.is_zero())
     }
 

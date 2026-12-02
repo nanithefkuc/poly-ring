@@ -12,16 +12,20 @@
 //! default-crossover delegation to prefix lifting.
 
 mod fields;
+mod oracles;
 use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 #[cfg(feature = "fft")]
 use fields::Gf8B;
 use fields::{FanPaar8, Gf8D, Gf16, Gf32, Goldilocks, QuadMersenne31};
+use oracles::panics_with;
+#[cfg(feature = "fft")]
+use poly_ring::AlekhnovichError;
 use poly_ring::{
-    RootError, poly::Polynomial, roots::BaseFieldRoots, roots::BinaryRootScratch,
-    roots::RothRuckensteinLimits, roots::RothRuckensteinScratch, roots::base_field_roots,
-    roots::binary_field_roots_into, roots::roth_ruckenstein_roots,
-    roots::roth_ruckenstein_roots_into,
+    ResourceLimitError, RothRuckensteinError, ZeroBivariatePolynomialError, poly::Polynomial,
+    roots::BaseFieldRoots, roots::BinaryRootScratch, roots::RothRuckensteinLimits,
+    roots::RothRuckensteinScratch, roots::base_field_roots, roots::binary_field_roots_into,
+    roots::roth_ruckenstein_roots, roots::roth_ruckenstein_roots_into,
 };
 
 #[cfg(feature = "fft")]
@@ -214,15 +218,21 @@ fn roth_gf8d_and_gf32_recover_planted_roots() {
 fn roth_rejects_empty_and_y_free_rows_over_new_fields() {
     assert_eq!(
         roth_ruckenstein_roots::<Gf16>(&[], 2, roth_limits()).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(RothRuckensteinError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
     assert_eq!(
         roth_ruckenstein_roots::<Gf8D>(&[], 2, roth_limits()).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(RothRuckensteinError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
     assert_eq!(
         roth_ruckenstein_roots::<Gf32>(&[], 2, roth_limits()).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(RothRuckensteinError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
 
     // A single row has Y-degree zero: nothing to lift, stale output cleared.
@@ -245,12 +255,9 @@ fn roth_rejects_empty_and_y_free_rows_over_new_fields() {
 
     // max_degree + 1 overflows before any traversal starts.
     let rows = rows_with_roots::<Gf16>(&[&[element::<Gf16>(4)]]);
-    assert!(matches!(
-        roth_ruckenstein_roots::<Gf16>(&rows, usize::MAX, roth_limits()),
-        Err(RootError::Polynomial(poly_ring::PolynomialError::Config(
-            poly_ring::ConfigError::GeometryOverflow { .. }
-        )))
-    ));
+    panics_with("Roth–Ruckenstein coefficient count", || {
+        let _ = roth_ruckenstein_roots::<Gf16>(&rows, usize::MAX, roth_limits());
+    });
 
     // Trailing zero rows are normalized away without changing the roots.
     let mut padded = rows;
@@ -354,27 +361,27 @@ fn roth_budgets_bind_over_gf16() {
     let rows = rows_with_roots::<Gf16>(&[&[element::<Gf16>(4)]]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(0, 64)).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 1,
             limit: 0,
-        })
+        }))
     );
     assert_eq!(
         roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(1, 64)).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 2,
             limit: 1,
-        })
+        }))
     );
     assert_eq!(
         roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(100_000, 0)).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein output roots",
             required: 1,
             limit: 0,
-        })
+        }))
     );
     let mut scratch = RothRuckensteinScratch::<Gf16>::new();
     let mut output = Vec::new();
@@ -575,12 +582,16 @@ fn alekhnovich_new_fields_reject_empty_and_clear_y_free_outputs() {
     assert_eq!(
         alekhnovich_roots::<Gf8D>(&[], 2, forced_limits(), &mut AlekhnovichScratch::new())
             .map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(AlekhnovichError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
     assert_eq!(
         alekhnovich_roots::<Gf32>(&[], 2, forced_limits(), &mut AlekhnovichScratch::new())
             .map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(AlekhnovichError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
 
     let y_free = vec![poly::<FanPaar8>(&[

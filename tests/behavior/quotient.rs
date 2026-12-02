@@ -2,7 +2,10 @@
 
 use crate::fields::Mersenne31;
 use fgf::Elem;
-use poly_ring::{PolynomialError, poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial};
+use poly_ring::{
+    ComposeModError, ConstantModulusError, DivisionByZeroError, InverseError, ModulusError,
+    NotInvertibleError, poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial,
+};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -59,7 +62,7 @@ fn quotient_inverse_obeys_the_multiplicative_identity() {
     let reducible_plan = ModulusPlan::new(&reducible_modulus).expect("plan");
     assert_eq!(
         reducible_plan.inverse(&factor),
-        Err(PolynomialError::NotInvertibleModulo)
+        Err(InverseError::NotInvertible(NotInvertibleError))
     );
 }
 
@@ -91,12 +94,34 @@ fn prepared_modular_composition_matches_full_composition() {
 fn quotient_plan_rejects_degenerate_moduli() {
     assert_eq!(
         ModulusPlan::<Mersenne31>::new(&Polynomial::zero()),
-        Err(PolynomialError::DivisionByZero)
+        Err(ModulusError::ZeroModulus(DivisionByZeroError))
     );
     assert_eq!(
         ModulusPlan::new(&polynomial(&[7])),
-        Err(PolynomialError::ConstantModulus)
+        Err(ModulusError::ConstantModulus(ConstantModulusError))
     );
+}
+
+/// `compose_mod` reports a degenerate modulus through the composition
+/// family and leaves both operands unchanged.
+#[test]
+fn compose_mod_reports_a_degenerate_modulus() {
+    let outer = polynomial(&[1, 2, 3]);
+    let inner = polynomial(&[4, 5]);
+    assert_eq!(
+        outer.compose_mod(&inner, &Polynomial::zero()),
+        Err(ComposeModError::Modulus(ModulusError::ZeroModulus(
+            DivisionByZeroError
+        )))
+    );
+    assert_eq!(
+        outer.compose_mod(&inner, &polynomial(&[7])),
+        Err(ComposeModError::Modulus(ModulusError::ConstantModulus(
+            ConstantModulusError
+        )))
+    );
+    assert_eq!(outer.coefficient_count(), 3);
+    assert_eq!(inner.coefficient_count(), 2);
 }
 
 #[test]

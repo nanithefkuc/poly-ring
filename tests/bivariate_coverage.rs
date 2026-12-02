@@ -8,7 +8,7 @@
 mod fields;
 use fgf::Elem;
 use fields::{Gf8B, Mersenne31};
-use poly_ring::{ConfigError, PolynomialError, poly::BivariatePolynomial, poly::Polynomial};
+use poly_ring::{AllocationError, poly::BivariatePolynomial, poly::Polynomial};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -93,17 +93,16 @@ fn packed_row_assignment_round_trips_and_reports_reservation_failure() {
     // are reported.
     let mut truncated = BivariatePolynomial::<Mersenne31>::zero();
     let partial = vec![1_u8, 2];
-    let error = truncated
-        .assign_y_coefficients_packed(std::iter::once(partial.as_slice()))
-        .expect_err("partial element");
-    assert_eq!(
-        error,
-        PolynomialError::Config(ConfigError::BufferLength {
-            context: "bivariate packed row",
-            expected: 4,
-            actual: 2,
-        })
-    );
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = truncated.assign_y_coefficients_packed(std::iter::once(partial.as_slice()));
+    }))
+    .expect_err("partial element must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(message.contains("assign_y_coefficients_packed"));
 
     // The row table names itself when its growth cannot be reserved.
     let mut growing = BivariatePolynomial::<Gf8B>::zero();
@@ -113,11 +112,11 @@ fn packed_row_assignment_round_trips_and_reports_reservation_failure() {
     .expect_err("closed gate");
     assert_eq!(
         error,
-        PolynomialError::Config(ConfigError::AllocationFailed {
+        AllocationError {
             context: "bivariate Y coefficients",
             elements: 2,
             element_size: std::mem::size_of::<Polynomial<Gf8B>>(),
-        })
+        }
     );
     // The unused GF(31) row keeps the odd-characteristic instantiation.
     assert!(truncated.is_zero());
@@ -170,11 +169,11 @@ fn affine_substitution_composes_rows_and_reports_product_failure() {
     .expect_err("row product");
     assert_eq!(
         error,
-        PolynomialError::Config(ConfigError::AllocationFailed {
+        AllocationError {
             context: "polynomial coefficients",
             elements: 200,
             element_size: 1,
-        })
+        }
     );
 
     // The zero bivariate substitutes to itself, and an empty precision
@@ -199,7 +198,7 @@ fn affine_substitution_composes_rows_and_reports_product_failure() {
 #[cfg(feature = "fft")]
 #[test]
 fn fast_affine_substitution_matches_portable_and_reports_batch_failure() {
-    use poly_ring::{ProductError, poly::PolynomialProductScratch};
+    use poly_ring::poly::PolynomialProductScratch;
     let low = row(&(0..200)
         .map(|index| (index % 251) as u8)
         .collect::<Vec<_>>());
@@ -233,11 +232,11 @@ fn fast_affine_substitution_matches_portable_and_reports_batch_failure() {
     .expect_err("batched product");
     assert_eq!(
         error,
-        ProductError::Config(ConfigError::AllocationFailed {
+        AllocationError {
             context: "polynomial coefficients",
             elements: 200,
             element_size: 1,
-        })
+        }
     );
 
     // The warmed scratch still substitutes correctly once the gate opens.

@@ -318,3 +318,19 @@ pub fn naive_hasse_derivative<F: FieldBuffer>(
         .map(|n| coefficients[n].mul(pascal[n][order]))
         .collect()
 }
+
+/// Run `operation`, require it to panic, and require the panic message to
+/// contain the operation-specific `fragment`.
+pub fn panics_with(fragment: &str, operation: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))
+        .expect_err("operation must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(
+        message.contains(fragment),
+        "panic message {message:?} lacks {fragment:?}"
+    );
+}

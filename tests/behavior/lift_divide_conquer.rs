@@ -8,13 +8,16 @@
 //! error payloads.
 
 #[cfg(feature = "fft")]
-use crate::fields::Gf8B;
+use crate::fields::{Gf8B, Gf64};
+#[cfg(feature = "fft")]
+use crate::oracles::panics_with;
 #[cfg(feature = "fft")]
 use fgf::Elem;
 #[cfg(feature = "fft")]
 use poly_ring::{
-    RootError, poly::Polynomial, roots::AlekhnovichLimits, roots::AlekhnovichScratch,
-    roots::alekhnovich_roots,
+    AlekhnovichError, ResourceLimitError, ZeroBivariatePolynomialError, poly::Polynomial,
+    roots::AlekhnovichLimits, roots::AlekhnovichScratch, roots::RothRuckensteinLimits,
+    roots::RothRuckensteinScratch, roots::alekhnovich_roots, roots::roth_ruckenstein_roots_into,
 };
 
 #[cfg(feature = "fft")]
@@ -36,6 +39,49 @@ fn forced_limits(max_output_roots: usize) -> AlekhnovichLimits {
         .with_roth_ruckenstein_crossover(0)
 }
 
+/// An impossible coefficient layout panics before `output` is drained, and
+/// the same scratch serves the following valid call.
+#[cfg(feature = "fft")]
+#[test]
+fn roth_ruckenstein_impossible_layout_panics_before_draining() {
+    let rows = single_root_rows();
+    let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
+    let mut output = vec![Polynomial::<Gf8B>::one().expect("one")];
+    panics_with("roth_ruckenstein_roots_into: coefficient prefix", || {
+        let _ = roth_ruckenstein_roots_into(
+            &mut output,
+            &rows,
+            isize::MAX as usize,
+            RothRuckensteinLimits::new(1_000_000, 1_000_000),
+            &mut scratch,
+        );
+    });
+    assert_eq!(output.len(), 1);
+
+    let mut valid = Vec::new();
+    roth_ruckenstein_roots_into(
+        &mut valid,
+        &rows,
+        4,
+        RothRuckensteinLimits::new(1_000_000, 1_000_000),
+        &mut scratch,
+    )
+    .expect("valid extraction after rejection");
+    assert_eq!(valid.len(), 1);
+}
+
+/// The weighted-degree helper names the public extractor in its panic.
+#[cfg(feature = "fft")]
+#[test]
+fn alekhnovich_weighted_degree_overflow_names_the_entry_point() {
+    let one = Polynomial::<Gf8B>::one().expect("one");
+    let rows = [one.clone(), one.clone(), one];
+    let mut scratch = AlekhnovichScratch::<Gf8B>::new();
+    panics_with("alekhnovich_roots: bivariate weighted degree", || {
+        let _ = alekhnovich_roots(&rows, usize::MAX, forced_limits(1), &mut scratch);
+    });
+}
+
 /// A zero output-root budget fails during candidate materialization once
 /// the first family completes, naming the resource and both counts.
 #[cfg(feature = "fft")]
@@ -45,11 +91,11 @@ fn zero_output_budget_fails_materialization() {
     let mut scratch = AlekhnovichScratch::<Gf8B>::new();
     assert_eq!(
         alekhnovich_roots(&rows, 10, forced_limits(0), &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich output roots",
             required: 1,
             limit: 0,
-        })
+        }))
     );
 }
 
@@ -63,11 +109,11 @@ fn zero_family_budget_fails_scalar_materialization() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich intermediate families",
             required: 1,
             limit: 0,
-        })
+        }))
     );
 }
 
@@ -137,12 +183,14 @@ fn zero_rows_skip_weighted_degree_and_verify() {
 #[cfg(feature = "fft")]
 #[test]
 fn empty_and_y_free_inputs_take_early_exits() {
-    use poly_ring::RootError;
+    use poly_ring::AlekhnovichError;
 
     let mut scratch = AlekhnovichScratch::<Gf8B>::new();
     assert_eq!(
         alekhnovich_roots(&[], 2, forced_limits(256), &mut scratch).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(AlekhnovichError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
     // A Y-free row set clears a pre-filled output and succeeds empty.
     let rows = vec![Polynomial::<Gf8B>::from_coefficients(&[b(1), b(2)]).expect("row")];
@@ -163,7 +211,7 @@ fn empty_and_y_free_inputs_take_early_exits() {
 #[cfg(feature = "fft")]
 #[test]
 fn unit_work_budget_fails_the_first_coarse_split() {
-    use poly_ring::RootError;
+    use poly_ring::AlekhnovichError;
 
     let rows = single_root_rows();
     let mut scratch = AlekhnovichScratch::<Gf8B>::new();
@@ -171,20 +219,20 @@ fn unit_work_budget_fails_the_first_coarse_split() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich work items",
             required: 2,
             limit: 1,
-        })
+        }))
     );
 }
 
-/// An exact coefficient budget fails the first coarse charge: the weighted
-/// input fits exactly, but the coarse frame does not.
+/// An exact coefficient budget fails the scalar-splitter preflight: the
+/// weighted input fits exactly, but the fixed splitter charge does not.
 #[cfg(feature = "fft")]
 #[test]
-fn exact_coefficient_budget_fails_the_coarse_charge() {
-    use poly_ring::RootError;
+fn exact_coefficient_budget_fails_the_scalar_splitter_preflight() {
+    use poly_ring::AlekhnovichError;
 
     // Single-root rows at max_degree 4: weighted size 10 fits exactly.
     let rows = single_root_rows();
@@ -193,11 +241,11 @@ fn exact_coefficient_budget_fails_the_coarse_charge() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 4, limits, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich coefficients",
             required: 16,
             limit: 10,
-        })
+        }))
     );
 }
 
@@ -212,6 +260,43 @@ fn narrow_tail_enumeration_verifies_the_root() {
     assert_eq!(found.len(), 1);
     let expected = Polynomial::<Gf8B>::from_coefficients(&[b(3), b(5)]).expect("f");
     assert_eq!(found[0], expected);
+}
+
+/// A cumulative scratch charge that overflows `usize` is a resource limit
+/// before the first frame reaches the scratch: no frame capacity is taken.
+#[cfg(feature = "fft")]
+#[test]
+fn alekhnovich_cumulative_budget_overflow_is_a_resource_limit() {
+    let one = Polynomial::<Gf64>::one().expect("one");
+    let rows = [one.clone(), one];
+    let mut scratch = AlekhnovichScratch::<Gf64>::new();
+    assert_eq!(scratch.frame_capacity(), 0);
+    let limits = AlekhnovichLimits::new(usize::MAX, usize::MAX, usize::MAX, usize::MAX, usize::MAX)
+        .with_roth_ruckenstein_crossover(0);
+    assert_eq!(
+        alekhnovich_roots(&rows, usize::MAX / 16 - 1024, limits, &mut scratch).map(|_| ()),
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
+            resource: "Alekhnovich scratch bytes",
+            required: usize::MAX,
+            limit: usize::MAX,
+        }))
+    );
+    assert_eq!(scratch.frame_capacity(), 0);
+}
+
+/// A weighted input size that overflows `usize` is a geometry panic before
+/// any frame is pushed.
+#[cfg(feature = "fft")]
+#[test]
+fn weighted_size_overflow_panics() {
+    let rows = vec![
+        Polynomial::<Gf8B>::one().expect("row"),
+        Polynomial::<Gf8B>::one().expect("row"),
+    ];
+    let mut scratch = AlekhnovichScratch::<Gf8B>::new();
+    panics_with("Alekhnovich weighted input size", || {
+        let _ = alekhnovich_roots(&rows, usize::MAX / 2, forced_limits(64), &mut scratch);
+    });
 }
 
 /// Constant planted roots complete without tail work: the substituted

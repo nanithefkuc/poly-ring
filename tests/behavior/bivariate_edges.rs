@@ -7,9 +7,12 @@
 //! an independent evaluation check.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
-use poly_ring::{ConfigError, PolynomialError, poly::BivariatePolynomial, poly::Polynomial};
+use poly_ring::{
+    NonExactDivisionError, XPowerDivisionError, poly::BivariatePolynomial, poly::Polynomial,
+};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -38,19 +41,13 @@ fn row_assignment_grows_and_rejects_overflow() {
     assert!(q.y_coefficient(2).expect("row").is_zero());
     assert_eq!(q.y_coefficient(3).expect("row").coefficient(0), m31(7));
 
-    assert_eq!(
-        q.set_y_coefficient(usize::MAX, Polynomial::zero())
-            .map(|_| ()),
-        Err(ConfigError::GeometryOverflow {
-            context: "bivariate Y coefficient count",
-        })
-    );
-    // A representable but unreservable row count fails without allocating:
-    // the reservation for `2^62` rows cannot exist on a 64-bit host.
-    assert!(matches!(
-        q.set_y_coefficient((1 << 62) + 4, Polynomial::zero()),
-        Err(ConfigError::AllocationFailed { .. })
-    ));
+    panics_with("bivariate Y coefficient count", || {
+        let _ = q.set_y_coefficient(usize::MAX, Polynomial::zero());
+    });
+    // A row layout beyond the `Vec` limit is geometry, not a reservation.
+    panics_with("BivariatePolynomial::set_y_coefficient", || {
+        let _ = q.set_y_coefficient((1 << 62) + 4, Polynomial::zero());
+    });
     // The failed growth left the polynomial canonical.
     assert_eq!(q.y_coefficient_count(), 4);
 }
@@ -60,12 +57,10 @@ fn row_assignment_grows_and_rejects_overflow() {
 #[test]
 fn weighted_degree_mirrors_the_leading_term() {
     let q = rows::<Mersenne31>(&[&[m31(1), m31(0), m31(1)], &[m31(1)]]);
-    assert_eq!(q.weighted_degree(2).expect("degree"), Some(2));
-    assert_eq!(q.weighted_degree(4).expect("degree"), Some(4));
+    assert_eq!(q.weighted_degree(2), Some(2));
+    assert_eq!(q.weighted_degree(4), Some(4));
     assert_eq!(
-        BivariatePolynomial::<Mersenne31>::zero()
-            .weighted_degree(2)
-            .expect("empty"),
+        BivariatePolynomial::<Mersenne31>::zero().weighted_degree(2),
         None
     );
     assert_eq!(BivariatePolynomial::<Mersenne31>::zero().y_degree(), None);
@@ -205,6 +200,6 @@ fn truncation_and_valuation_follow_the_rows() {
     );
     assert_eq!(
         shifted.divide_by_x_power(2).map(|_| ()),
-        Err(PolynomialError::NonExactDivision)
+        Err(XPowerDivisionError::NonExactDivision(NonExactDivisionError))
     );
 }

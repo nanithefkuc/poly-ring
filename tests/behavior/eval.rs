@@ -2,18 +2,18 @@
 //! agreeing.
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
+use crate::oracles;
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 #[cfg(feature = "fft")]
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
+use oracles::{naive_evaluate, noise, noise_poly};
 use poly_ring::{
-    DomainError, eval::DomainScratch, eval::EvaluationDomain, eval::MultipointScratch,
+    DuplicatePointError, eval::DomainScratch, eval::EvaluationDomain, eval::MultipointScratch,
     eval::NewtonBasis, eval::interpolate_lagrange, eval::interpolate_newton,
     internals::MULTIPOINT_LANE_STEP_CROSSOVER, poly::Polynomial,
 };
-
-use crate::oracles;
-use oracles::{naive_evaluate, noise, noise_poly};
 
 fn assert_multipoint<F: FieldBuffer>() {
     for len in [1, 2, 5, 8, 16, 17, 31, 40] {
@@ -60,10 +60,12 @@ fn assert_interpolation<F: FieldBuffer>() {
     );
     assert_eq!(
         poly_ring::eval::interpolate_lagrange::<F>(&duplicated, &values).map(|_| ()),
-        Err(poly_ring::EvalError::Domain(DomainError::DuplicatePoint {
-            first: 1,
-            second: 4
-        }))
+        Err(poly_ring::ArbitraryDomainError::DuplicatePoint(
+            DuplicatePointError {
+                first: 1,
+                second: 4
+            }
+        ))
     );
 }
 
@@ -85,15 +87,9 @@ fn assert_newton_basis_reuse<F: FieldBuffer>() {
         assert!(basis.vanishing().evaluate(*point).is_zero());
     }
     // Value length mismatch names expected and found.
-    assert_eq!(
-        basis
-            .interpolate_into(&noise::<F>(3, 0x3700), &mut output)
-            .map(|_| ()),
-        Err(poly_ring::EvalError::Domain(DomainError::LengthMismatch {
-            expected: 12,
-            found: 3
-        }))
-    );
+    panics_with("NewtonBasis::interpolate_into: values", || {
+        let _ = basis.interpolate_into(&noise::<F>(3, 0x3700), &mut output);
+    });
 }
 
 #[cfg(feature = "fft")]
@@ -144,31 +140,23 @@ fn assert_domain_paths<F: BinaryField + FieldBuffer>() {
         }
     }
 
-    // A non-power-of-two size names the size and the limit.
-    assert_eq!(
-        EvaluationDomain::<F>::additive_subspace(24).map(|_| ()),
-        Err(DomainError::NotSubspace {
-            size: 24,
-            limit: F::ORDER.min(usize::MAX as u128) as usize
-        })
-    );
+    // A non-power-of-two size is caller-known geometry and panics.
+    panics_with("not a power of two", || {
+        let _ = EvaluationDomain::<F>::additive_subspace(24);
+    });
     // A duplicate in an arbitrary support is rejected.
     let mut duplicated = points.clone();
     duplicated.push(points[0]);
     assert!(matches!(
         EvaluationDomain::<F>::arbitrary(duplicated),
-        Err(DomainError::DuplicatePoint { .. })
+        Err(poly_ring::ArbitraryDomainError::DuplicatePoint(
+            DuplicatePointError { .. }
+        ))
     ));
     // Value length mismatch on interpolation.
-    assert_eq!(
-        domain
-            .interpolate(&noise::<F>(2, 0x3950), &mut scratch)
-            .map(|_| ()),
-        Err(poly_ring::EvalError::Domain(DomainError::LengthMismatch {
-            expected: domain.len(),
-            found: 2
-        }))
-    );
+    panics_with("interpolate_arbitrary: values", || {
+        let _ = domain.interpolate(&noise::<F>(2, 0x3950), &mut scratch);
+    });
 }
 
 fn distinct_points<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {

@@ -5,9 +5,10 @@
 //! Prepared products behavior and error boundaries.
 
 use crate::fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
-use poly_ring::{ConfigError, ProductError, poly::ConvolutionScratch, poly::multiply_rows_into};
+use poly_ring::{poly::ConvolutionScratch, poly::multiply_rows_into};
 
 use crate::oracles;
 
@@ -108,8 +109,8 @@ fn check_product<F: poly_ring::poly::PolynomialField>() {
     // Oversized operands exceed the prepared capacity.
     let big_left = oracles::noise::<F>(200, 0xE503);
     let mut big_output = vec![0_u8; (200 + 33 - 1) * F::BYTES];
-    assert_eq!(
-        multiply_rows_into::<F>(
+    panics_with("prepared operand coefficient capacity", || {
+        let _ = multiply_rows_into::<F>(
             &mut big_output,
             &pack::<F>(&big_left),
             200,
@@ -118,14 +119,8 @@ fn check_product<F: poly_ring::poly::PolynomialField>() {
             1,
             200 + 33 - 1,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared operand coefficient capacity",
-            required: 200,
-            available: 65,
-        }))
-    );
+        );
+    });
 
     // Oversized lanes exceed the prepared lane capacity.
     let mut wide_output = vec![0_u8; full * 9 * F::BYTES];
@@ -155,8 +150,8 @@ fn check_product<F: poly_ring::poly::PolynomialField>() {
         }
         grown
     });
-    assert_eq!(
-        multiply_rows_into::<F>(
+    panics_with("prepared lane capacity", || {
+        let _ = multiply_rows_into::<F>(
             &mut wide_output,
             &wide_left,
             65,
@@ -165,14 +160,8 @@ fn check_product<F: poly_ring::poly::PolynomialField>() {
             9,
             full,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared lane capacity",
-            required: 9,
-            available: 2,
-        }))
-    );
+        );
+    });
 }
 
 /// Batch-2 exact products, truncation, and capacity errors on every field.

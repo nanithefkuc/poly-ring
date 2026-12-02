@@ -13,9 +13,12 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use crate::fields::Gf8B;
+#[cfg(feature = "fft")]
+use poly_ring::{AlekhnovichError, ResourceLimitError};
 use poly_ring::{
-    RootError, poly::Polynomial, roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
-    roots::roth_ruckenstein_roots, roots::roth_ruckenstein_roots_into,
+    RothRuckensteinError, poly::Polynomial, roots::RothRuckensteinLimits,
+    roots::RothRuckensteinScratch, roots::roth_ruckenstein_roots,
+    roots::roth_ruckenstein_roots_into,
 };
 
 #[cfg(feature = "fft")]
@@ -350,11 +353,11 @@ fn alekhnovich_coefficient_budget_binds_at_leaf_charge() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 0, strict, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich coefficients",
             required: 18,
             limit: 17,
-        })
+        }))
     );
     let exact = AlekhnovichLimits::new(1_000_000, 1_000_000, 18, 1 << 28, 256)
         .with_roth_ruckenstein_crossover(0);
@@ -373,11 +376,11 @@ fn alekhnovich_work_item_budget_binds_during_traversal() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 2, strict, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich work items",
             required: 6,
             limit: 5,
-        })
+        }))
     );
     let exact = AlekhnovichLimits::new(6, 1_000_000, 1 << 24, 1 << 28, 256)
         .with_roth_ruckenstein_crossover(0);
@@ -395,11 +398,11 @@ fn alekhnovich_family_budget_binds_at_tail_insertion() {
         .with_roth_ruckenstein_crossover(0);
     assert_eq!(
         alekhnovich_roots(&rows, 2, strict, &mut scratch).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich intermediate families",
             required: 6,
             limit: 5,
-        })
+        }))
     );
     let exact = AlekhnovichLimits::new(1_000_000, 6, 1 << 24, 1 << 28, 256)
         .with_roth_ruckenstein_crossover(0);
@@ -441,11 +444,11 @@ fn alekhnovich_scratch_byte_budget_binds_during_traversal() {
     let mut probe = AlekhnovichScratch::<Gf8B>::new();
     assert_eq!(
         alekhnovich_roots(&rows, 2, strict, &mut probe).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
             resource: "Alekhnovich scratch bytes",
             required: minimal,
             limit: minimal - 1,
-        })
+        }))
     );
     let exact = AlekhnovichLimits::new(1_000_000, 1_000_000, 1 << 24, minimal, 256)
         .with_roth_ruckenstein_crossover(0);
@@ -456,17 +459,25 @@ fn alekhnovich_scratch_byte_budget_binds_during_traversal() {
     );
 }
 
-fn is_reservation_failure(error: &RootError) -> bool {
-    match error {
-        RootError::Polynomial(poly_ring::PolynomialError::Config(
-            poly_ring::ConfigError::AllocationFailed { .. },
-        )) => true,
-        #[cfg(feature = "fft")]
-        RootError::Product(poly_ring::ProductError::Config(
-            poly_ring::ConfigError::AllocationFailed { .. },
-        )) => true,
-        _ => false,
+trait ReservationFailure {
+    fn is_reservation_failure(&self) -> bool;
+}
+
+impl ReservationFailure for RothRuckensteinError {
+    fn is_reservation_failure(&self) -> bool {
+        matches!(self, Self::Allocation(_))
     }
+}
+
+#[cfg(feature = "fft")]
+impl ReservationFailure for AlekhnovichError {
+    fn is_reservation_failure(&self) -> bool {
+        matches!(self, Self::Allocation(_))
+    }
+}
+
+fn is_reservation_failure<E: ReservationFailure>(error: &E) -> bool {
+    error.is_reservation_failure()
 }
 
 /// Allocation refusal anywhere in the prefix lift reports a reservation

@@ -1,11 +1,12 @@
 //! Sparse operations behavior and error boundaries.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use poly_ring::{
-    ConfigError, poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex,
-    poly::Polynomial, poly::SparsePolynomial, poly::Term,
+    poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex, poly::Polynomial,
+    poly::SparsePolynomial, poly::Term,
 };
 
 use crate::oracles;
@@ -86,29 +87,23 @@ fn jet_output_validation_reports_byte_counts() {
     ]);
     let point = [m31(2), m31(3)];
     let orders = [MultiIndex::new([1, 0]), MultiIndex::new([0, 1])];
-    let unit = core::mem::size_of::<Elem<Mersenne31>>();
+    let _unit = core::mem::size_of::<Elem<Mersenne31>>();
     // One slot short: expected 2 units, actual 1.
     let mut short = [m31(0); 1];
-    assert_eq!(
-        p.evaluate_jet_into(&point, &orders, &mut short).map(|_| ()),
-        Err(ConfigError::BufferLength {
-            context: "multivariate jet output",
-            expected: 2 * unit,
-            actual: unit,
-        })
-    );
+    panics_with("SparsePolynomial::evaluate_jet_into", || {
+        p.evaluate_jet_into(&point, &orders, &mut short);
+    });
     assert_eq!(short, [m31(0)]);
     // Exact evaluation matches the defining scalar sums.
     let mut output = [m31(0); 2];
-    p.evaluate_jet_into(&point, &orders, &mut output)
-        .expect("jet");
+    p.evaluate_jet_into(&point, &orders, &mut output);
     assert_eq!(output[0], p.evaluate_hasse(&point, &orders[0]));
     assert_eq!(output[1], p.evaluate_hasse(&point, &orders[1]));
     // Hasse evaluation beyond a term's support contributes zero per term.
     assert_eq!(p.evaluate_hasse(&point, &MultiIndex::new([9, 9])), m31(0));
     // Empty requests succeed without touching anything.
     let mut empty: [Elem<Mersenne31>; 0] = [];
-    p.evaluate_jet_into(&point, &[], &mut empty).expect("empty");
+    p.evaluate_jet_into(&point, &[], &mut empty);
 }
 
 /// Weighted and total-degree overflows are checked errors, and the empty
@@ -119,22 +114,24 @@ fn degree_overflows_are_checked_and_empty_has_no_leading_term() {
         term([2, 0], m31(1)),
         term([0, 1], m31(1)),
     ]);
-    assert!(
-        p.leading_term(&MonomialOrder::Weighted([usize::MAX, 1]))
-            .is_err()
-            || p.leading_term(&MonomialOrder::Weighted([usize::MAX, 0]))
-                .is_err()
-    );
+    // A weighted dot product beyond `u128` still ranks exactly.
+    for weights in [[usize::MAX, 1], [usize::MAX, 0]] {
+        assert_eq!(
+            p.leading_term(&MonomialOrder::Weighted(weights))
+                .expect("nonzero")
+                .exponents
+                .exponents(),
+            &[2, 0]
+        );
+    }
     assert!(
         SparsePolynomial::<Mersenne31, 2>::zero()
             .leading_term(&MonomialOrder::Lex)
-            .expect("empty")
             .is_none()
     );
     assert!(
         SparsePolynomial::<Mersenne31, 2>::zero()
             .leading_term(&MonomialOrder::GradedLex)
-            .expect("empty")
             .is_none()
     );
     // A cancelling sum is the canonical zero.
@@ -142,6 +139,36 @@ fn degree_overflows_are_checked_and_empty_has_no_leading_term() {
         .scaled(m31((<Mersenne31 as Field>::ORDER - 1) as u32))
         .expect("negate");
     assert!(p.add(&negated).expect("cancel").is_zero());
+}
+
+/// Totals that overflow `u128` compare by exact carry, not saturation.
+#[test]
+fn weighted_orders_compare_overflowing_totals_exactly() {
+    let max = usize::MAX;
+    let two = SparsePolynomial::<Mersenne31, 2>::from_terms(vec![
+        term([max, 5], m31(1)),
+        term([max - 2, 6], m31(1)),
+    ]);
+    assert_eq!(
+        two.leading_term(&MonomialOrder::Weighted([max, max]))
+            .expect("nonzero")
+            .exponents
+            .exponents(),
+        &[max, 5]
+    );
+
+    let three = SparsePolynomial::<Mersenne31, 3>::from_terms(vec![
+        term([max, max, 0], m31(1)),
+        term([max, max - 2, 1], m31(1)),
+    ]);
+    assert_eq!(
+        three
+            .leading_term(&MonomialOrder::Weighted([max, max, max]))
+            .expect("nonzero")
+            .exponents
+            .exponents(),
+        &[max, max, 0]
+    );
 }
 
 /// Dense conversions count terms exactly and round-trip losslessly,

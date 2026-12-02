@@ -1,875 +1,888 @@
-//! Hand-rolled error enums, one per failure domain.
+//! One error type per recoverable condition, all at the crate root.
 //!
-//! Every struct variant carries the offending value *and* the limit it
-//! violated. `Display` is implemented manually with inline-captured arguments;
-//! [`std::error::Error`] is implemented under `std`. No error describes a zero
-//! field-element result: `inv(0) == 0` is a total-function convention inherited
-//! from `fgf`, and only genuine geometry violations, division by the zero
-//! polynomial, and non-exact or ill-conditioned division are errors.
+//! The umbrella error classification decides the form of every broken
+//! contract. Caller-supplied geometry, buffer lengths, scratch capacities,
+//! overlap, caller-knowable capacity limits, and representable-size
+//! overflows panic with the operation name in the message. Data-dependent
+//! outcomes are values. A reservation poly-ring makes itself stays fallible
+//! through [`AllocationError`], the one shared allocation-refusal type.
+//!
+//! Operation-family enums name exactly the conditions that operation can
+//! return: a data outcome plus [`AllocationError`]. Internal identities are
+//! never public errors; they are assertions in the implementation.
+//!
+//! Every type implements `Display` manually with inline-captured arguments
+//! and [`core::error::Error`]. No error describes a zero field-element result:
+//! `inv(0) == 0` is a total-function convention inherited from `fgf`.
 
 use core::fmt;
 
-mod hasse;
-
-pub use hasse::HasseError;
-
-/// Failure while validating a geometry or reserving its storage.
+/// Storage for a validated geometry could not be reserved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ConfigError {
-    /// A required count is zero.
-    ZeroParameter {
-        /// Name of the zero-valued parameter.
-        parameter: &'static str,
-    },
-    /// A requested point set is larger than the field that must hold it.
-    FieldCapacityExceeded {
-        /// Number of requested points.
-        points: usize,
-        /// Number of elements in the field.
-        field_order: u128,
-    },
-    /// A derived length or byte count cannot be represented by `usize`.
-    GeometryOverflow {
-        /// Name of the overflowing dimension.
-        context: &'static str,
-    },
-    /// A byte buffer length does not match the geometry it was declared for.
-    BufferLength {
-        /// Name of the buffer whose length was wrong.
-        context: &'static str,
-        /// Length the geometry requires, in bytes.
-        expected: usize,
-        /// Length the caller supplied, in bytes.
-        actual: usize,
-    },
-    /// Reusable scratch was built for a smaller geometry than requested.
-    ScratchTooSmall {
-        /// Name of the scratch buffer that is too small.
-        context: &'static str,
-        /// Capacity the request needs.
-        required: usize,
-        /// Capacity the scratch was built with.
-        available: usize,
-    },
-    /// Storage for a validated geometry could not be reserved.
-    AllocationFailed {
-        /// Name of the storage that failed to reserve.
-        context: &'static str,
-        /// Number of elements the reservation needed.
-        elements: usize,
-        /// Size of one element in bytes.
-        element_size: usize,
-    },
+pub struct AllocationError {
+    /// Name of the storage that could not reserve.
+    pub context: &'static str,
+    /// Number of elements the reservation needed.
+    pub elements: usize,
+    /// Size of one element in bytes.
+    pub element_size: usize,
 }
 
-impl fmt::Display for ConfigError {
+impl fmt::Display for AllocationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{} could not reserve {} elements of {} bytes",
+            self.context, self.elements, self.element_size
+        )
+    }
+}
+
+/// The divisor or modulus is the zero polynomial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DivisionByZeroError;
+
+impl fmt::Display for DivisionByZeroError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("polynomial division by zero")
+    }
+}
+
+/// A division expected to have zero remainder did not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NonExactDivisionError;
+
+impl fmt::Display for NonExactDivisionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("polynomial division was not exact")
+    }
+}
+
+/// A quotient ring was requested for a nonzero constant modulus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConstantModulusError;
+
+impl fmt::Display for ConstantModulusError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a polynomial quotient requires a positive-degree modulus")
+    }
+}
+
+/// A residue has no multiplicative inverse modulo the plan's modulus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotInvertibleError;
+
+impl fmt::Display for NotInvertibleError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("polynomial is not invertible modulo the modulus")
+    }
+}
+
+/// A truncated power-series inversion was requested for a polynomial whose
+/// constant coefficient is zero (not invertible modulo `x^t`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZeroConstantTermError {
+    /// Name of the operation that required a unit constant term.
+    pub context: &'static str,
+}
+
+impl fmt::Display for ZeroConstantTermError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{} requires a nonzero constant coefficient",
+            self.context
+        )
+    }
+}
+
+/// The zero polynomial has no finite irreducible factorization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZeroPolynomialError;
+
+impl fmt::Display for ZeroPolynomialError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the zero polynomial has no finite factorization")
+    }
+}
+
+/// The input to a distinct- or equal-degree stage has repeated factors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotSquareFreeError;
+
+impl fmt::Display for NotSquareFreeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("factorization stage requires a square-free polynomial")
+    }
+}
+
+/// The input contains an irreducible factor of a different degree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotEqualDegreeError {
+    /// Degree requested for every irreducible factor.
+    pub factor_degree: usize,
+}
+
+impl fmt::Display for NotEqualDegreeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "polynomial contains an irreducible factor whose degree is not {}",
+            self.factor_degree
+        )
+    }
+}
+
+/// A claimed additive-subspace or affine-coset basis is GF(2)-dependent.
+///
+/// Size, basis-prefix length, field capacity, and transform capacity are
+/// caller-known geometry and panic; only dependence of the supplied elements
+/// is a data outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DependentBasisError {
+    /// The claimed number of subspace points.
+    pub size: usize,
+}
+
+impl fmt::Display for DependentBasisError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the basis for an additive subspace of size {} is dependent",
+            self.size
+        )
+    }
+}
+
+/// The requested size exceeds what the field's transform plan represents.
+///
+/// This is a caller policy outcome: a forced [`crate::poly::ProductStrategy`]
+/// route reports it so callers can choose a smaller size or a
+/// transform-free product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanCapacityError {
+    /// Rejected size, in elements or points.
+    pub size: usize,
+    /// Largest size the field admits.
+    pub cap: usize,
+}
+
+impl fmt::Display for PlanCapacityError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "size {} exceeds the field's plan cap {}",
+            self.size, self.cap
+        )
+    }
+}
+
+/// Two evaluation points are equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DuplicatePointError {
+    /// Index of the first occurrence.
+    pub first: usize,
+    /// Index of the duplicate occurrence.
+    pub second: usize,
+}
+
+impl fmt::Display for DuplicatePointError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "evaluation points at indices {} and {} are equal",
+            self.first, self.second
+        )
+    }
+}
+
+/// A caller-provided extraction resource limit was reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceLimitError {
+    /// Name of the bounded resource.
+    pub resource: &'static str,
+    /// Amount required to continue extraction; `usize::MAX` means the total
+    /// is not representable.
+    pub required: usize,
+    /// Configured maximum.
+    pub limit: usize,
+}
+
+impl fmt::Display for ResourceLimitError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{} requires {}, exceeding the root-extraction limit {}",
+            self.resource, self.required, self.limit
+        )
+    }
+}
+
+/// The zero bivariate polynomial has every bounded polynomial as a root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZeroBivariatePolynomialError;
+
+impl fmt::Display for ZeroBivariatePolynomialError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the zero bivariate polynomial has every polynomial as a root")
+    }
+}
+
+/// A polynomial passed to the linearized solver carries a coefficient at a
+/// degree that is not a power of two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotLinearizedError {
+    /// The offending degree.
+    pub degree: usize,
+}
+
+impl fmt::Display for NotLinearizedError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "coefficient at degree {} is not at a power-of-two degree",
+            self.degree
+        )
+    }
+}
+
+/// Failure while reducing modulo a caller-supplied modulus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RemainderError {
+    /// The modulus is the zero polynomial.
+    DivisionByZero(DivisionByZeroError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl RemainderError {
+    /// Keep the allocation refusal and treat a data outcome as an internal
+    /// invariant violation.
+    ///
+    /// Callers use this only where the modulus is known nonzero by
+    /// construction; a data outcome there is a bug, not a caller condition.
+    pub(crate) fn into_allocation(self) -> AllocationError {
         match self {
-            Self::ZeroParameter { parameter } => {
-                write!(formatter, "{parameter} must be nonzero")
+            Self::Allocation(error) => error,
+            Self::DivisionByZero(_) => {
+                unreachable!("a known-nonzero modulus produced a remainder outcome")
             }
-            Self::FieldCapacityExceeded {
-                points,
-                field_order,
-            } => write!(
-                formatter,
-                "{points} points exceed the field capacity of {field_order} elements"
-            ),
-            Self::GeometryOverflow { context } => {
-                write!(formatter, "{context} exceeds the address space")
-            }
-            Self::AllocationFailed {
-                context,
-                elements,
-                element_size,
-            } => write!(
-                formatter,
-                "{context} could not reserve {elements} elements of {element_size} bytes"
-            ),
-            Self::BufferLength {
-                context,
-                expected,
-                actual,
-            } => write!(
-                formatter,
-                "{context} expects {expected} bytes, found {actual}"
-            ),
-            Self::ScratchTooSmall {
-                context,
-                required,
-                available,
-            } => write!(
-                formatter,
-                "{context} needs capacity {required}, scratch holds {available}"
-            ),
         }
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for ConfigError {}
-
-/// Failure during polynomial arithmetic.
+/// Failure while dividing exactly by a power of `X`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum PolynomialError {
-    /// Checked coefficient geometry or allocation failed.
-    Config(ConfigError),
-    /// Polynomial division was requested with the zero divisor.
-    DivisionByZero,
-    /// A division expected to have zero remainder did not.
-    NonExactDivision,
-    /// A quotient-ring plan was requested for a nonzero constant modulus.
-    ConstantModulus,
-    /// A residue has no multiplicative inverse modulo the plan's modulus.
-    NotInvertibleModulo,
-    /// A truncated power series inversion was requested for a polynomial
-    /// whose constant coefficient is zero (not invertible modulo `x^t`).
-    ZeroConstantTerm {
-        /// Name of the operation that required a unit constant term.
-        context: &'static str,
-    },
+pub enum XPowerDivisionError {
+    /// The valuation is below the requested power.
+    NonExactDivision(NonExactDivisionError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
 }
 
-impl From<ConfigError> for PolynomialError {
-    fn from(error: ConfigError) -> Self {
-        Self::Config(error)
-    }
-}
-
-impl fmt::Display for PolynomialError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl XPowerDivisionError {
+    /// Keep the allocation refusal and treat a data outcome as an internal
+    /// invariant violation.
+    ///
+    /// Callers use this only where the valuation is known high enough.
+    pub(crate) fn into_allocation(self) -> AllocationError {
         match self {
-            Self::Config(error) => error.fmt(formatter),
-            Self::DivisionByZero => formatter.write_str("polynomial division by zero"),
-            Self::NonExactDivision => formatter.write_str("polynomial division was not exact"),
-            Self::ConstantModulus => {
-                formatter.write_str("a polynomial quotient requires a positive-degree modulus")
+            Self::Allocation(error) => error,
+            Self::NonExactDivision(_) => {
+                unreachable!("a validated X-power division produced a data outcome")
             }
-            Self::NotInvertibleModulo => {
-                formatter.write_str("polynomial is not invertible modulo the modulus")
-            }
-            Self::ZeroConstantTerm { context } => write!(
-                formatter,
-                "{context} requires a nonzero constant coefficient"
-            ),
         }
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for PolynomialError {}
+/// Failure during exact polynomial division.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DivisionError {
+    /// The divisor is the zero polynomial.
+    DivisionByZero(DivisionByZeroError),
+    /// An exact division had a nonzero remainder.
+    NonExactDivision(NonExactDivisionError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
 
-/// Failure during finite-field polynomial factorization.
+impl From<RemainderError> for DivisionError {
+    fn from(error: RemainderError) -> Self {
+        match error {
+            RemainderError::DivisionByZero(error) => Self::DivisionByZero(error),
+            RemainderError::Allocation(error) => Self::Allocation(error),
+        }
+    }
+}
+
+impl DivisionError {
+    /// Keep the allocation refusal and treat a data outcome as an internal
+    /// invariant violation.
+    ///
+    /// Callers use this only where the divisor is known nonzero by
+    /// construction; a data outcome there is a bug, not a caller condition.
+    pub(crate) fn into_allocation(self) -> AllocationError {
+        match self {
+            Self::Allocation(error) => error,
+            Self::DivisionByZero(_) | Self::NonExactDivision(_) => {
+                unreachable!("a known-nonzero divisor produced a division outcome")
+            }
+        }
+    }
+}
+
+/// Failure while constructing a quotient-ring plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ModulusError {
+    /// The modulus is the zero polynomial.
+    ZeroModulus(DivisionByZeroError),
+    /// The modulus is a nonzero constant.
+    ConstantModulus(ConstantModulusError),
+}
+
+/// Failure while composing modulo a caller-supplied modulus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ComposeModError {
+    /// The modulus is the zero polynomial or a nonzero constant.
+    Modulus(ModulusError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl From<ModulusError> for ComposeModError {
+    fn from(error: ModulusError) -> Self {
+        Self::Modulus(error)
+    }
+}
+
+/// Failure while inverting a residue in a quotient ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InverseError {
+    /// The residue and the modulus are not coprime.
+    NotInvertible(NotInvertibleError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+/// Failure during truncated power-series inversion or division.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SeriesError {
+    /// The series' constant coefficient is zero.
+    ZeroConstantTerm(ZeroConstantTermError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl SeriesError {
+    /// Keep the allocation refusal and treat a data outcome as an internal
+    /// invariant violation.
+    ///
+    /// Callers use this only where the series' constant term is known
+    /// nonzero by construction.
+    pub(crate) fn into_allocation(self) -> AllocationError {
+        match self {
+            Self::Allocation(error) => error,
+            Self::ZeroConstantTerm(_) => {
+                unreachable!("a unit constant term produced a series outcome")
+            }
+        }
+    }
+}
+
+/// Failure while decomposing a nonzero polynomial into square-free factors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SquareFreeFactorizationError {
+    /// The input is the zero polynomial.
+    ZeroPolynomial(ZeroPolynomialError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl SquareFreeFactorizationError {
+    /// Widen to the complete-factorization error.
+    pub(crate) fn into_factorization(self) -> FactorizationError {
+        match self {
+            Self::ZeroPolynomial(error) => FactorizationError::ZeroPolynomial(error),
+            Self::Allocation(error) => FactorizationError::Allocation(error),
+        }
+    }
+}
+
+/// Failure while grouping a square-free polynomial by factor degree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DistinctDegreeFactorizationError {
+    /// The input is the zero polynomial.
+    ZeroPolynomial(ZeroPolynomialError),
+    /// The input has a repeated irreducible factor.
+    NotSquareFree(NotSquareFreeError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl DistinctDegreeFactorizationError {
+    /// Keep the allocation refusal and treat a data outcome as an internal
+    /// invariant violation.
+    ///
+    /// Callers use this only where the input is known nonzero and
+    /// square-free.
+    pub(crate) fn into_allocation(self) -> AllocationError {
+        match self {
+            Self::Allocation(error) => error,
+            Self::ZeroPolynomial(_) | Self::NotSquareFree(_) => {
+                unreachable!("a validated distinct-degree input produced a data outcome")
+            }
+        }
+    }
+
+    /// Widen to the equal-degree error.
+    pub(crate) fn into_equal_degree(self) -> EqualDegreeFactorizationError {
+        match self {
+            Self::ZeroPolynomial(error) => EqualDegreeFactorizationError::ZeroPolynomial(error),
+            Self::NotSquareFree(error) => EqualDegreeFactorizationError::NotSquareFree(error),
+            Self::Allocation(error) => EqualDegreeFactorizationError::Allocation(error),
+        }
+    }
+}
+
+/// Failure while splitting a square-free equal-degree product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EqualDegreeFactorizationError {
+    /// The input is the zero polynomial.
+    ZeroPolynomial(ZeroPolynomialError),
+    /// The input has a repeated irreducible factor.
+    NotSquareFree(NotSquareFreeError),
+    /// The input has an irreducible factor of another degree.
+    NotEqualDegree(NotEqualDegreeError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl EqualDegreeFactorizationError {
+    /// Keep the allocation refusal and treat a data outcome as an internal
+    /// invariant violation.
+    ///
+    /// Callers use this only where the input and degree were already
+    /// validated.
+    pub(crate) fn into_allocation(self) -> AllocationError {
+        match self {
+            Self::Allocation(error) => error,
+            Self::ZeroPolynomial(_) | Self::NotSquareFree(_) | Self::NotEqualDegree(_) => {
+                unreachable!("a validated equal-degree input produced a data outcome")
+            }
+        }
+    }
+}
+
+/// Failure during complete finite-field polynomial factorization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FactorizationError {
-    /// Supporting polynomial arithmetic failed.
-    Polynomial(PolynomialError),
-    /// The zero polynomial has no finite irreducible factorization.
-    ZeroPolynomial,
-    /// Equal-degree factorization requires a positive irreducible degree.
-    ZeroFactorDegree,
-    /// The input to a distinct- or equal-degree stage has repeated factors.
-    NotSquareFree,
-    /// The input contains an irreducible factor of a different degree.
-    NotEqualDegree {
-        /// Degree requested for every irreducible factor.
-        factor_degree: usize,
-    },
-    /// An internal factorization identity failed.
-    Invariant {
-        /// Static description of the violated identity.
-        reason: &'static str,
-    },
+    /// The input is the zero polynomial.
+    ZeroPolynomial(ZeroPolynomialError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
 }
 
-impl From<PolynomialError> for FactorizationError {
-    fn from(error: PolynomialError) -> Self {
-        Self::Polynomial(error)
-    }
-}
-
-impl From<ConfigError> for FactorizationError {
-    fn from(error: ConfigError) -> Self {
-        Self::Polynomial(PolynomialError::Config(error))
-    }
-}
-
-impl fmt::Display for FactorizationError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Polynomial(error) => error.fmt(formatter),
-            Self::ZeroPolynomial => {
-                formatter.write_str("the zero polynomial has no finite factorization")
-            }
-            Self::ZeroFactorDegree => {
-                formatter.write_str("equal-degree factorization requires a positive degree")
-            }
-            Self::NotSquareFree => {
-                formatter.write_str("factorization stage requires a square-free polynomial")
-            }
-            Self::NotEqualDegree { factor_degree } => write!(
-                formatter,
-                "polynomial contains an irreducible factor whose degree is not {factor_degree}"
-            ),
-            Self::Invariant { reason } => {
-                write!(
-                    formatter,
-                    "polynomial factorization invariant failed: {reason}"
-                )
-            }
-        }
-    }
-}
-
-#[cfg(feature = "std")]
-impl std::error::Error for FactorizationError {}
-
-/// Failure during a batched polynomial product.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ProductError {
-    /// Checked storage geometry or allocation failed.
-    Config(ConfigError),
-    /// Supporting polynomial arithmetic failed.
-    Polynomial(PolynomialError),
-    /// The requested transform size exceeds what the field can represent.
+impl FactorizationError {
+    /// Keep the allocation refusal and treat a data outcome as an internal
+    /// invariant violation.
     ///
-    /// Produced only when the `fft` feature is enabled; the variant exists in
-    /// every build so a consumer matches one stable error surface.
-    Plan {
-        /// Rejected transform size, in elements.
-        size: usize,
-        /// Largest transform size the field admits, in elements.
-        cap: usize,
-    },
-    /// Reserved; not produced.
-    Transform,
-    /// Reserved; not produced.
-    Ntt,
-}
-
-impl From<ConfigError> for ProductError {
-    fn from(error: ConfigError) -> Self {
-        Self::Config(error)
-    }
-}
-
-impl From<PolynomialError> for ProductError {
-    fn from(error: PolynomialError) -> Self {
-        match error {
-            PolynomialError::Config(config) => Self::Config(config),
-            other => Self::Polynomial(other),
-        }
-    }
-}
-
-impl fmt::Display for ProductError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// Callers use this only where the input is known nonzero.
+    pub(crate) fn into_allocation(self) -> AllocationError {
         match self {
-            Self::Config(error) => error.fmt(formatter),
-            Self::Polynomial(error) => error.fmt(formatter),
-            Self::Plan { size, cap } => write!(
-                formatter,
-                "transform size {size} exceeds the field's plan cap {cap}"
-            ),
-            Self::Ntt => formatter.write_str("a multiplicative transform plan failed"),
-            Self::Transform => formatter.write_str("a transform buffer's geometry is inconsistent"),
-        }
-    }
-}
-
-#[cfg(feature = "std")]
-impl std::error::Error for ProductError {}
-
-/// Failure while isolating roots over the coefficient field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum RootError {
-    /// Supporting polynomial arithmetic failed.
-    Polynomial(PolynomialError),
-    /// Accelerated polynomial multiplication failed.
-    Product(ProductError),
-    /// Supporting finite-field factorization failed.
-    Factorization(FactorizationError),
-    /// The zero bivariate polynomial has every bounded polynomial as a root.
-    ZeroBivariatePolynomial,
-    /// A polynomial passed to the linearized solver carries a coefficient at
-    /// a degree that is not a power of two.
-    NotLinearized {
-        /// The offending degree.
-        degree: usize,
-    },
-    /// A caller-provided extraction resource limit was reached.
-    ResourceLimitExceeded {
-        /// Name of the bounded resource.
-        resource: &'static str,
-        /// Amount required to continue extraction.
-        required: usize,
-        /// Configured maximum.
-        limit: usize,
-    },
-    /// A factor known to split into distinct linear factors could not be split.
-    FactorizationInvariant {
-        /// Static explanation of the violated invariant.
-        reason: &'static str,
-    },
-}
-
-impl From<PolynomialError> for RootError {
-    fn from(error: PolynomialError) -> Self {
-        Self::Polynomial(error)
-    }
-}
-
-impl From<ProductError> for RootError {
-    fn from(error: ProductError) -> Self {
-        Self::Product(error)
-    }
-}
-
-impl From<FactorizationError> for RootError {
-    fn from(error: FactorizationError) -> Self {
-        Self::Factorization(error)
-    }
-}
-
-impl From<ConfigError> for RootError {
-    fn from(error: ConfigError) -> Self {
-        Self::Polynomial(PolynomialError::Config(error))
-    }
-}
-
-impl fmt::Display for RootError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Polynomial(error) => error.fmt(formatter),
-            Self::Product(error) => error.fmt(formatter),
-            Self::Factorization(error) => error.fmt(formatter),
-            Self::ZeroBivariatePolynomial => {
-                formatter.write_str("the zero bivariate polynomial has every polynomial as a root")
-            }
-            Self::NotLinearized { degree } => write!(
-                formatter,
-                "coefficient at degree {degree} is not at a power-of-two degree"
-            ),
-            Self::ResourceLimitExceeded {
-                resource,
-                required,
-                limit,
-            } => write!(
-                formatter,
-                "{resource} requires {required}, exceeding the root-extraction limit {limit}"
-            ),
-            Self::FactorizationInvariant { reason } => {
-                write!(
-                    formatter,
-                    "polynomial root-extraction invariant failed: {reason}"
-                )
+            Self::Allocation(error) => error,
+            Self::ZeroPolynomial(_) => {
+                unreachable!("a nonzero input reached complete factorization")
             }
         }
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for RootError {}
-
-/// Failure while constructing or matching an evaluation domain.
+/// Failure while solving an affine 2-linearized polynomial.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum DomainError {
-    /// General checked geometry or allocation failure.
-    Config(ConfigError),
-    /// Two arbitrary evaluation points are equal.
-    DuplicatePoint {
-        /// Index of the first occurrence.
-        first: usize,
-        /// Index of the duplicate occurrence.
-        second: usize,
-    },
-    /// A claimed additive subspace or coset size is not a power of two.
-    NotSubspace {
-        /// The size that is not a subspace size.
-        size: usize,
-        /// Smallest power-of-two bound the size exceeds, when it is too large.
-        limit: usize,
-    },
-    /// The requested domain size exceeds what the field's plan represents.
+pub enum LinearizedRootError {
+    /// A coefficient sits at a non-power-of-two degree.
+    NotLinearized(NotLinearizedError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+/// Failure during Roth–Ruckenstein power-series root lifting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RothRuckensteinError {
+    /// The row set is empty or has no nonzero coefficient.
+    ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
+    /// A caller-provided extraction limit was reached.
+    ResourceLimit(ResourceLimitError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl From<ResourceLimitError> for RothRuckensteinError {
+    fn from(error: ResourceLimitError) -> Self {
+        Self::ResourceLimit(error)
+    }
+}
+
+#[cfg(feature = "fft")]
+impl RothRuckensteinError {
+    /// Widen to the Alekhnovich error, which admits the same conditions.
+    pub(crate) fn into_alekhnovich(self) -> AlekhnovichError {
+        match self {
+            Self::ZeroBivariatePolynomial(error) => {
+                AlekhnovichError::ZeroBivariatePolynomial(error)
+            }
+            Self::ResourceLimit(error) => AlekhnovichError::ResourceLimit(error),
+            Self::Allocation(error) => AlekhnovichError::Allocation(error),
+        }
+    }
+}
+
+/// Failure during Alekhnovich power-series root lifting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AlekhnovichError {
+    /// The row set is empty or has no nonzero coefficient.
+    ZeroBivariatePolynomial(ZeroBivariatePolynomialError),
+    /// A caller-provided extraction limit was reached.
+    ResourceLimit(ResourceLimitError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl From<ResourceLimitError> for AlekhnovichError {
+    fn from(error: ResourceLimitError) -> Self {
+        Self::ResourceLimit(error)
+    }
+}
+
+/// Failure while constructing an arbitrary-point domain or Newton basis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ArbitraryDomainError {
+    /// Two points are equal.
+    DuplicatePoint(DuplicatePointError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
+}
+
+impl ArbitraryDomainError {
+    /// Keep the allocation refusal and treat a data outcome as an internal
+    /// invariant violation.
     ///
-    /// Produced only when the `fft` feature is enabled; the variant exists in
-    /// every build so a consumer matches one stable error surface.
-    TransformPlan {
-        /// Rejected domain size, in points.
-        size: usize,
-        /// Largest transform size the field admits, in points.
-        cap: usize,
-    },
-    /// A point set / value vector length does not match the domain size.
-    LengthMismatch {
-        /// Length required by the domain.
-        expected: usize,
-        /// Length found in the input.
-        found: usize,
-    },
-}
-
-impl From<ConfigError> for DomainError {
-    fn from(error: ConfigError) -> Self {
-        Self::Config(error)
-    }
-}
-
-impl fmt::Display for DomainError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// Callers use this only after the same point set passed these checks;
+    /// a data outcome there is a bug, not a caller condition.
+    pub(crate) fn into_allocation(self) -> AllocationError {
         match self {
-            Self::Config(error) => error.fmt(formatter),
-            Self::DuplicatePoint { first, second } => write!(
-                formatter,
-                "evaluation points at indices {first} and {second} are equal"
-            ),
-            Self::NotSubspace { size, limit } => {
-                write!(
-                    formatter,
-                    "size {size} is not a subspace size (limit {limit})"
-                )
+            Self::Allocation(error) => error,
+            Self::DuplicatePoint(_) => {
+                unreachable!("a validated point set produced a domain outcome")
             }
-            Self::TransformPlan { size, cap } => write!(
-                formatter,
-                "domain size {size} exceeds the field's plan cap {cap}"
-            ),
-            Self::LengthMismatch { expected, found } => write!(
-                formatter,
-                "input has {found} entries, but the evaluation domain requires {expected}"
-            ),
         }
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for DomainError {}
-
-/// Failure during evaluation or interpolation.
+/// Failure while constructing an additive-subspace or affine-coset domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum EvalError {
-    /// Supporting polynomial arithmetic failed.
-    Polynomial(PolynomialError),
-    /// The point set or value vector violates the domain geometry.
-    Domain(DomainError),
+pub enum SubspaceDomainError {
+    /// The supplied basis elements are GF(2)-dependent.
+    DependentBasis(DependentBasisError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
 }
-
-impl From<PolynomialError> for EvalError {
-    fn from(error: PolynomialError) -> Self {
-        Self::Polynomial(error)
-    }
-}
-
-impl From<DomainError> for EvalError {
-    fn from(error: DomainError) -> Self {
-        Self::Domain(error)
-    }
-}
-
-impl From<ConfigError> for EvalError {
-    fn from(error: ConfigError) -> Self {
-        Self::Polynomial(PolynomialError::Config(error))
-    }
-}
-
-impl fmt::Display for EvalError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Polynomial(error) => error.fmt(formatter),
-            Self::Domain(error) => error.fmt(formatter),
-        }
-    }
-}
-
-#[cfg(feature = "std")]
-impl std::error::Error for EvalError {}
 
 /// Failure while constructing or running a Hermite interpolation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HermiteError {
-    /// Checked geometry or allocation failed.
-    Config(ConfigError),
-    /// Supporting polynomial arithmetic failed.
-    Polynomial(PolynomialError),
-    /// A prepared jet translation failed.
-    Hasse(HasseError),
-    /// A buffer length does not match the geometry it was declared for.
-    LengthMismatch {
-        /// Length the geometry requires.
-        expected: usize,
-        /// Length the caller supplied.
-        actual: usize,
-    },
     /// Two distinct entries carry the same point and both weights are
     /// positive, so their interpolation constraints conflict.
-    DuplicatePoint {
-        /// Index of the first occurrence.
-        first: usize,
-        /// Index of the second occurrence.
-        second: usize,
-    },
+    DuplicatePoint(DuplicatePointError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
 }
 
-impl From<ConfigError> for HermiteError {
-    fn from(error: ConfigError) -> Self {
-        Self::Config(error)
-    }
+/// Failure during a batched polynomial product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ProductError {
+    /// A forced transform route cannot represent the requested size.
+    PlanCapacity(PlanCapacityError),
+    /// A supporting buffer could not be reserved.
+    Allocation(AllocationError),
 }
 
-impl From<PolynomialError> for HermiteError {
-    fn from(error: PolynomialError) -> Self {
-        Self::Polynomial(error)
-    }
-}
-
-impl From<HasseError> for HermiteError {
-    fn from(error: HasseError) -> Self {
-        Self::Hasse(error)
-    }
-}
-
-impl fmt::Display for HermiteError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ProductError {
+    /// Keep the allocation refusal and treat a plan-capacity outcome as an
+    /// internal invariant violation.
+    ///
+    /// Callers use this only for products the selected route already
+    /// admitted.
+    pub(crate) fn into_allocation(self) -> AllocationError {
         match self {
-            Self::Config(error) => error.fmt(formatter),
-            Self::Polynomial(error) => error.fmt(formatter),
-            Self::Hasse(error) => error.fmt(formatter),
-            Self::LengthMismatch { expected, actual } => write!(
-                formatter,
-                "Hermite interpolation expects {expected} jet values, found {actual}"
-            ),
-            Self::DuplicatePoint { first, second } => write!(
-                formatter,
-                "points {first} and {second} repeat with positive multiplicity"
-            ),
+            Self::Allocation(error) => error,
+            Self::PlanCapacity(error) => {
+                unreachable!(
+                    "an admitted transform size {} exceeded the cap {}",
+                    error.size, error.cap
+                )
+            }
         }
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for HermiteError {}
+/// Generate one operation-family error's `From<AllocationError>` and
+/// `Display` forwarding from a single shared expansion.
+///
+/// Every family routes an inner condition's rendering to that condition;
+/// the `display` arm covers an enum with no allocation variant.
+macro_rules! impl_family_error {
+    ($type:ty: $($variant:ident),+ $(,)?) => {
+        impl From<AllocationError> for $type {
+            fn from(error: AllocationError) -> Self {
+                Self::Allocation(error)
+            }
+        }
+
+        impl_family_error!(display $type: $($variant),+);
+    };
+    (display $type:ty: $($variant:ident),+ $(,)?) => {
+        impl fmt::Display for $type {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self {
+                    $(Self::$variant(error) => error.fmt(formatter),)+
+                }
+            }
+        }
+    };
+}
+
+impl_family_error!(RemainderError: DivisionByZero, Allocation);
+impl_family_error!(XPowerDivisionError: NonExactDivision, Allocation);
+impl_family_error!(DivisionError: DivisionByZero, NonExactDivision, Allocation);
+impl_family_error!(display ModulusError: ZeroModulus, ConstantModulus);
+impl_family_error!(ComposeModError: Modulus, Allocation);
+impl_family_error!(InverseError: NotInvertible, Allocation);
+impl_family_error!(SeriesError: ZeroConstantTerm, Allocation);
+impl_family_error!(SquareFreeFactorizationError: ZeroPolynomial, Allocation);
+impl_family_error!(
+    DistinctDegreeFactorizationError: ZeroPolynomial, NotSquareFree, Allocation
+);
+impl_family_error!(
+    EqualDegreeFactorizationError: ZeroPolynomial, NotSquareFree, NotEqualDegree, Allocation
+);
+impl_family_error!(FactorizationError: ZeroPolynomial, Allocation);
+impl_family_error!(LinearizedRootError: NotLinearized, Allocation);
+impl_family_error!(
+    RothRuckensteinError: ZeroBivariatePolynomial, ResourceLimit, Allocation
+);
+impl_family_error!(
+    AlekhnovichError: ZeroBivariatePolynomial, ResourceLimit, Allocation
+);
+impl_family_error!(ArbitraryDomainError: DuplicatePoint, Allocation);
+impl_family_error!(SubspaceDomainError: DependentBasis, Allocation);
+impl_family_error!(HermiteError: DuplicatePoint, Allocation);
+impl_family_error!(ProductError: PlanCapacity, Allocation);
+
+macro_rules! impl_error {
+    ($($type:ty),* $(,)?) => {$(
+        impl core::error::Error for $type {}
+    )*};
+}
+
+impl_error!(
+    AllocationError,
+    DivisionByZeroError,
+    NonExactDivisionError,
+    ConstantModulusError,
+    NotInvertibleError,
+    ZeroConstantTermError,
+    ZeroPolynomialError,
+    NotSquareFreeError,
+    NotEqualDegreeError,
+    DependentBasisError,
+    PlanCapacityError,
+    DuplicatePointError,
+    ResourceLimitError,
+    ZeroBivariatePolynomialError,
+    NotLinearizedError,
+    RemainderError,
+    XPowerDivisionError,
+    DivisionError,
+    ModulusError,
+    ComposeModError,
+    InverseError,
+    SeriesError,
+    SquareFreeFactorizationError,
+    DistinctDegreeFactorizationError,
+    EqualDegreeFactorizationError,
+    FactorizationError,
+    LinearizedRootError,
+    RothRuckensteinError,
+    AlekhnovichError,
+    ArbitraryDomainError,
+    SubspaceDomainError,
+    HermiteError,
+    ProductError,
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::format;
 
-    fn zero_parameter() -> ConfigError {
-        ConfigError::ZeroParameter {
-            parameter: "evaluation-domain length",
-        }
-    }
-
-    fn capacity_exceeded() -> ConfigError {
-        ConfigError::FieldCapacityExceeded {
-            points: 300,
-            field_order: 256,
-        }
-    }
-
-    fn geometry_overflow() -> ConfigError {
-        ConfigError::GeometryOverflow {
-            context: "multivariate sum term count",
-        }
-    }
-
-    fn buffer_length() -> ConfigError {
-        ConfigError::BufferLength {
-            context: "bivariate packed row",
-            expected: 8,
-            actual: 7,
-        }
-    }
-
-    fn scratch_too_small() -> ConfigError {
-        ConfigError::ScratchTooSmall {
-            context: "prepared lane capacity",
-            required: 4,
-            available: 1,
-        }
-    }
-
-    fn allocation_failed() -> ConfigError {
-        ConfigError::AllocationFailed {
+    #[test]
+    fn data_errors_render_their_payloads() {
+        let allocation = AllocationError {
             context: "polynomial coefficients",
             elements: 64,
             element_size: 1,
-        }
-    }
-
-    #[test]
-    fn config_errors_report_their_values_and_limits() {
-        // Every struct variant carries the offending value and the limit, and
-        // the rendering preserves them: distinct failures stay distinct.
-        let rendered = [
-            format!("{}", zero_parameter()),
-            format!("{}", capacity_exceeded()),
-            format!("{}", geometry_overflow()),
-            format!("{}", buffer_length()),
-            format!("{}", scratch_too_small()),
-            format!("{}", allocation_failed()),
-        ];
-        assert!(rendered[0].contains("evaluation-domain length"));
-        assert!(rendered[1].contains("300") && rendered[1].contains("256"));
-        assert!(rendered[2].contains("multivariate sum term count"));
-        assert!(
-            rendered[3].contains("bivariate packed row")
-                && rendered[3].contains('8')
-                && rendered[3].contains('7')
-        );
-        assert!(
-            rendered[4].contains("prepared lane capacity")
-                && rendered[4].contains('4')
-                && rendered[4].contains('1')
-        );
-        assert!(rendered[5].contains("polynomial coefficients") && rendered[5].contains("64"));
-        let mut distinct = rendered.to_vec();
-        distinct.sort();
-        distinct.dedup();
-        assert_eq!(distinct.len(), rendered.len());
-        assert_eq!(zero_parameter(), zero_parameter());
-        assert_ne!(zero_parameter(), capacity_exceeded());
-    }
-
-    #[test]
-    fn polynomial_errors_preserve_their_cause() {
-        let from_config = PolynomialError::from(capacity_exceeded());
-        assert_eq!(from_config, PolynomialError::Config(capacity_exceeded()));
-        assert!(format!("{from_config}").contains("300"));
-
-        assert_eq!(
-            format!("{}", PolynomialError::DivisionByZero),
-            format!("{}", PolynomialError::DivisionByZero)
-        );
-        assert_ne!(
-            PolynomialError::DivisionByZero,
-            PolynomialError::NonExactDivision
-        );
-        let zero_constant = PolynomialError::ZeroConstantTerm {
-            context: "series inverse",
         };
-        assert_eq!(zero_constant, zero_constant);
-        assert!(format!("{zero_constant}").contains("series inverse"));
-        let rendered = [
-            format!("{from_config}"),
-            format!("{}", PolynomialError::DivisionByZero),
-            format!("{}", PolynomialError::NonExactDivision),
-            format!("{zero_constant}"),
-        ];
-        let mut distinct = rendered.clone().to_vec();
-        distinct.sort();
-        distinct.dedup();
-        assert_eq!(distinct.len(), rendered.len());
-    }
-
-    #[test]
-    fn product_errors_preserve_their_cause() {
-        // A config cause stays a config cause; any other polynomial failure
-        // is preserved as a polynomial failure.
         assert_eq!(
-            ProductError::from(capacity_exceeded()),
-            ProductError::Config(capacity_exceeded())
+            format!("{allocation}"),
+            "polynomial coefficients could not reserve 64 elements of 1 bytes"
         );
         assert_eq!(
-            ProductError::from(PolynomialError::Config(capacity_exceeded())),
-            ProductError::Config(capacity_exceeded())
-        );
-        assert_eq!(
-            ProductError::from(PolynomialError::DivisionByZero),
-            ProductError::Polynomial(PolynomialError::DivisionByZero)
-        );
-        let rendered = [
-            format!("{}", ProductError::Config(capacity_exceeded())),
             format!(
                 "{}",
-                ProductError::Polynomial(PolynomialError::NonExactDivision)
+                DuplicatePointError {
+                    first: 1,
+                    second: 4,
+                }
             ),
-        ];
-        assert!(rendered[0].contains("300"));
-        assert_ne!(rendered[0], rendered[1]);
-    }
-
-    #[test]
-    fn root_errors_preserve_their_cause() {
-        assert_eq!(
-            RootError::from(PolynomialError::DivisionByZero),
-            RootError::Polynomial(PolynomialError::DivisionByZero)
+            "evaluation points at indices 1 and 4 are equal"
         );
         assert_eq!(
-            RootError::from(ProductError::Polynomial(PolynomialError::NonExactDivision)),
-            RootError::Product(ProductError::Polynomial(PolynomialError::NonExactDivision))
+            format!("{}", DependentBasisError { size: 8 }),
+            "the basis for an additive subspace of size 8 is dependent"
         );
         assert_eq!(
-            RootError::from(capacity_exceeded()),
-            RootError::Polynomial(PolynomialError::Config(capacity_exceeded()))
-        );
-
-        let not_linearized = RootError::NotLinearized { degree: 3 };
-        assert!(format!("{not_linearized}").contains('3'));
-        let limited = RootError::ResourceLimitExceeded {
-            resource: "Roth–Ruckenstein work items",
-            required: 7,
-            limit: 2,
-        };
-        let rendered_limited = format!("{limited}");
-        assert!(
-            rendered_limited.contains("Roth–Ruckenstein work items")
-                && rendered_limited.contains('7')
-                && rendered_limited.contains('2')
-        );
-        assert_ne!(
-            RootError::ZeroBivariatePolynomial,
-            RootError::NotLinearized { degree: 0 }
-        );
-        let invariant = RootError::FactorizationInvariant {
-            reason: "the trace basis did not separate distinct roots",
-        };
-        assert!(format!("{invariant}").contains("the trace basis did not separate distinct roots"));
-        let rendered = [
-            format!("{}", RootError::Polynomial(PolynomialError::DivisionByZero)),
-            format!("{not_linearized}"),
-            format!("{limited}"),
-            format!("{}", RootError::ZeroBivariatePolynomial),
-            format!("{invariant}"),
-        ];
-        let mut distinct = rendered.clone().to_vec();
-        distinct.sort();
-        distinct.dedup();
-        assert_eq!(distinct.len(), rendered.len());
-    }
-
-    #[test]
-    fn domain_errors_report_their_values_and_limits() {
-        assert_eq!(
-            DomainError::from(capacity_exceeded()),
-            DomainError::Config(capacity_exceeded())
-        );
-        let duplicate = DomainError::DuplicatePoint {
-            first: 1,
-            second: 4,
-        };
-        assert!(format!("{duplicate}").contains('1') && format!("{duplicate}").contains('4'));
-        let not_subspace = DomainError::NotSubspace {
-            size: 24,
-            limit: 32,
-        };
-        assert!(
-            format!("{not_subspace}").contains("24") && format!("{not_subspace}").contains("32")
-        );
-        let mismatch = DomainError::LengthMismatch {
-            expected: 12,
-            found: 3,
-        };
-        assert!(format!("{mismatch}").contains("12") && format!("{mismatch}").contains('3'));
-        assert_ne!(duplicate, not_subspace);
-    }
-
-    #[test]
-    fn eval_errors_preserve_their_cause() {
-        assert_eq!(
-            EvalError::from(PolynomialError::DivisionByZero),
-            EvalError::Polynomial(PolynomialError::DivisionByZero)
+            format!("{}", PlanCapacityError { size: 64, cap: 32 }),
+            "size 64 exceeds the field's plan cap 32"
         );
         assert_eq!(
-            EvalError::from(DomainError::DuplicatePoint {
-                first: 0,
-                second: 2
-            }),
-            EvalError::Domain(DomainError::DuplicatePoint {
-                first: 0,
-                second: 2
-            })
-        );
-        assert_eq!(
-            EvalError::from(scratch_too_small()),
-            EvalError::Polynomial(PolynomialError::Config(scratch_too_small()))
-        );
-        assert_ne!(
-            EvalError::Polynomial(PolynomialError::DivisionByZero),
-            EvalError::Domain(DomainError::DuplicatePoint {
-                first: 0,
-                second: 2
-            })
-        );
-        assert!(
             format!(
                 "{}",
-                EvalError::Domain(DomainError::LengthMismatch {
-                    expected: 5,
-                    found: 2
-                })
-            )
-            .contains('5')
+                ResourceLimitError {
+                    resource: "work items",
+                    required: 7,
+                    limit: 2,
+                }
+            ),
+            "work items requires 7, exceeding the root-extraction limit 2"
+        );
+        assert_eq!(
+            format!("{}", ZeroConstantTermError { context: "series" }),
+            "series requires a nonzero constant coefficient"
+        );
+        assert_eq!(
+            format!("{}", NotLinearizedError { degree: 3 }),
+            "coefficient at degree 3 is not at a power-of-two degree"
+        );
+        assert_eq!(
+            format!("{}", NotEqualDegreeError { factor_degree: 5 }),
+            "polynomial contains an irreducible factor whose degree is not 5"
         );
     }
 
-    #[test]
-    fn hermite_errors_preserve_their_cause() {
-        use super::hasse::HasseError;
-
-        assert_eq!(
-            HermiteError::from(geometry_overflow()),
-            HermiteError::Config(geometry_overflow())
-        );
-        assert_eq!(
-            HermiteError::from(PolynomialError::NonExactDivision),
-            HermiteError::Polynomial(PolynomialError::NonExactDivision)
-        );
-        let hasse = HasseError::CoefficientCapacityExceeded {
-            maximum: 8,
-            actual: 12,
-        };
-        assert_eq!(HermiteError::from(hasse), HermiteError::Hasse(hasse));
-        assert!(format!("{}", HermiteError::Hasse(hasse)).contains("12"));
-        let mismatch = HermiteError::LengthMismatch {
-            expected: 6,
-            actual: 4,
-        };
-        assert!(format!("{mismatch}").contains('6') && format!("{mismatch}").contains('4'));
-        let duplicate = HermiteError::DuplicatePoint {
-            first: 0,
-            second: 1,
-        };
-        assert!(format!("{duplicate}").contains('0') && format!("{duplicate}").contains('1'));
-        assert_ne!(
-            mismatch,
-            HermiteError::DuplicatePoint {
-                first: 6,
-                second: 4
-            }
-        );
-    }
-
-    #[cfg(feature = "std")]
     #[test]
     fn errors_expose_no_hidden_source_chain() {
-        // Every error is a flat leaf: the payload travels in the variant
-        // (asserted above through `Display`), never in a chained source.
-        let errors: Vec<Box<dyn std::error::Error>> = vec![
-            Box::new(capacity_exceeded()),
-            Box::new(PolynomialError::DivisionByZero),
-            Box::new(ProductError::Polynomial(PolynomialError::NonExactDivision)),
-            Box::new(RootError::ZeroBivariatePolynomial),
-            Box::new(RootError::NotLinearized { degree: 3 }),
-            Box::new(DomainError::NotSubspace { size: 6, limit: 8 }),
-            Box::new(EvalError::Polynomial(PolynomialError::DivisionByZero)),
-            Box::new(HermiteError::LengthMismatch {
-                expected: 6,
-                actual: 4,
+        let errors: alloc::vec::Vec<alloc::boxed::Box<dyn core::error::Error>> = alloc::vec![
+            alloc::boxed::Box::new(AllocationError {
+                context: "buffer",
+                elements: 2,
+                element_size: 1,
             }),
+            alloc::boxed::Box::new(DivisionByZeroError),
+            alloc::boxed::Box::new(DivisionError::NonExactDivision(NonExactDivisionError)),
+            alloc::boxed::Box::new(FactorizationError::ZeroPolynomial(ZeroPolynomialError)),
+            alloc::boxed::Box::new(LinearizedRootError::NotLinearized(NotLinearizedError {
+                degree: 3
+            })),
+            alloc::boxed::Box::new(HermiteError::Allocation(AllocationError {
+                context: "buffer",
+                elements: 2,
+                element_size: 1,
+            })),
         ];
         for error in &errors {
             assert!(error.source().is_none());
         }
-        assert!(format!("{}", errors[0]).contains("300"));
-        assert!(format!("{}", errors[5]).contains('6'));
-        assert!(format!("{}", errors[7]).contains('6'));
+    }
+
+    #[test]
+    fn every_condition_renders_its_contract() {
+        let limit = ResourceLimitError {
+            resource: "budget",
+            required: 3,
+            limit: 2,
+        };
+        let duplicate = DuplicatePointError {
+            first: 0,
+            second: 1,
+        };
+        let not_equal = NotEqualDegreeError { factor_degree: 2 };
+        let plan = PlanCapacityError { size: 4, cap: 2 };
+        let not_linearized = NotLinearizedError { degree: 3 };
+        let dependent = DependentBasisError { size: 8 };
+
+        assert_eq!(
+            format!("{ConstantModulusError}"),
+            "a polynomial quotient requires a positive-degree modulus"
+        );
+        assert_eq!(
+            format!("{NotInvertibleError}"),
+            "polynomial is not invertible modulo the modulus"
+        );
+        assert_eq!(
+            format!("{ZeroPolynomialError}"),
+            "the zero polynomial has no finite factorization"
+        );
+        assert_eq!(
+            format!("{NotSquareFreeError}"),
+            "factorization stage requires a square-free polynomial"
+        );
+        assert_eq!(
+            format!("{ZeroBivariatePolynomialError}"),
+            "the zero bivariate polynomial has every polynomial as a root"
+        );
+        assert_eq!(
+            format!("{NonExactDivisionError}"),
+            "polynomial division was not exact"
+        );
+        assert_eq!(
+            format!("{not_equal}"),
+            "polynomial contains an irreducible factor whose degree is not 2"
+        );
+        assert_eq!(format!("{plan}"), "size 4 exceeds the field's plan cap 2");
+        assert_eq!(
+            format!("{duplicate}"),
+            "evaluation points at indices 0 and 1 are equal"
+        );
+        assert_eq!(
+            format!("{not_linearized}"),
+            "coefficient at degree 3 is not at a power-of-two degree"
+        );
+        assert_eq!(
+            format!("{dependent}"),
+            "the basis for an additive subspace of size 8 is dependent"
+        );
+        assert_eq!(
+            format!("{limit}"),
+            "budget requires 3, exceeding the root-extraction limit 2"
+        );
     }
 }

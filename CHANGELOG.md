@@ -34,14 +34,64 @@ All notable changes to this project are documented in this file.
   | `poly_ring::eval::{EvaluationBackend, EvaluationDomain::backend}` | `poly_ring::internals::{EvaluationBackend, evaluation_backend}` (requires the `internals` feature) |
   | `poly_ring::error::…` | `poly_ring::…` |
 
-  `ConfigError`, `PolynomialError`, `FactorizationError`, `ProductError`,
-  `RootError`, `DomainError`, `EvalError`, `HermiteError`, and `HasseError`
-  stay at the crate root; the `error` and `cost` modules are private.
+  Only the shared error types stay at the crate root; the `error` and `cost`
+  modules are private.
   Migration: import every item from its module path, and import crossovers,
   backend classes, selectors, and the evaluation-backend query from
   `poly_ring::internals`. The stable
   module set is closed at `poly`, `eval`, `roots`, `derivative`, `jet`, and
   `internals`.
+- **Breaking:** The nine catch-all error enums are replaced by one type per
+  condition at the crate root. Geometry, buffer-length, scratch-capacity, and
+  representable-size checks panic before writing; allocation refusal is
+  `AllocationError`; data-dependent outcomes keep values.
+
+  | Old variant | New type or behavior |
+  | --- | --- |
+  | `ConfigError::AllocationFailed` | `AllocationError` |
+  | `ConfigError::GeometryOverflow`, `BufferLength`, `ScratchTooSmall`, `ZeroParameter` | panic |
+  | `PolynomialError::Config` | panic for geometry; `AllocationError` when the operation returns an allocation outcome |
+  | `PolynomialError::DivisionByZero`, `NonExactDivision` | `DivisionError::{DivisionByZero, NonExactDivision}` for exact division; `RemainderError::{DivisionByZero, Allocation}` for `div_rem`, `remainder`, `multiply_mod`, `square_mod`, `pow_mod`, and `RemainderTree::new`; `XPowerDivisionError::{NonExactDivision, Allocation}` for `divide_by_x_power` |
+  | `PolynomialError::ConstantModulus` | `ModulusError::ConstantModulus`; `ModulusPlan::new` reports a zero modulus as `ModulusError::ZeroModulus`, and `Polynomial::compose_mod` reports either modulus condition as `ComposeModError::Modulus` |
+  | `PolynomialError::NotInvertibleModulo` | `InverseError::NotInvertible` |
+  | `PolynomialError::ZeroConstantTerm` | `SeriesError::ZeroConstantTerm` |
+  | `FactorizationError::{Polynomial(allocation), ZeroPolynomial, ZeroFactorDegree, NotSquareFree, NotEqualDegree, Invariant}` | `SquareFreeFactorizationError::{ZeroPolynomial, Allocation}`, `DistinctDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, Allocation}`, `EqualDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, NotEqualDegree, Allocation}`, and `FactorizationError::{ZeroPolynomial, Allocation}`; a zero factor degree panics and internal identities are assertions |
+  | `ProductError::{Config(allocation), Polynomial, Transform, Ntt, Plan}` | `ProductError::{Allocation, PlanCapacity}`; only a forced transform route reports the plan cap |
+  | `RootError::{Polynomial(allocation), Product(allocation), Factorization, ZeroBivariatePolynomial, NotLinearized, ResourceLimitExceeded, FactorizationInvariant}` | `RothRuckensteinError` and `AlekhnovichError` for lifting, `LinearizedRootError` for the linearized solver, and `AllocationError` for Chien and base-field roots |
+  | `DomainError::{Config(allocation), DuplicatePoint, NotSubspace, TransformPlan, Config(FieldCapacityExceeded)}` | `ArbitraryDomainError::{Allocation, DuplicatePoint}` and `SubspaceDomainError::{Allocation, DependentBasis}`; a non-power-of-two size, short basis, field capacity, and transform plan cap panic |
+  | `DomainError::LengthMismatch`, `EvalError` | panic for lengths; evaluation paths return `AllocationError` |
+  | `HermiteError::{Config, Polynomial, Hasse, LengthMismatch, DuplicatePoint}` | `HermiteError::{Allocation, DuplicatePoint}`; lengths panic |
+  | `HasseError::{GeometryOverflow, LengthMismatch, ScratchMismatch, BatchCapacityExceeded, AllocationFailed, CoefficientCapacityExceeded, Polynomial, Product}` | panic, except allocation → `AllocationError` |
+
+  Migration: match the specific struct or operation-family variant, treat
+  length, geometry, scratch, and caller-knowable capacity mismatches as
+  panics, and replace `?`/`unwrap` on the removed conversion arms with
+  direct propagation of `AllocationError`.
+  [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
+- **Breaking:** Capacity checks moved from values to panics and the
+  degree/error signatures changed:
+  `RemainderTree::remainders_into`, `JetPlan::evaluate_into`,
+  `JetPlan::evaluate_batch_into`, `DerivativePlan::apply_into`,
+  `DerivativePlan::apply_batch_into`, `DerivativePlan::output_coefficients`,
+  and `MultiplicityPlan::evaluate_into` / `evaluate_batch_into` no longer
+  return a capacity error; the capacity arm is gone, though multiplicity
+  execution still returns `Result<(), AllocationError>` for reservation
+  failures.
+  `RemainderTree::new` returns `RemainderError`;
+  `Polynomial::div_rem` / `remainder` / `*_mod` return `RemainderError`;
+  `Polynomial::divide_by_x_power` returns `XPowerDivisionError`;
+  `Polynomial::scaled_shifted` returns `AllocationError`.
+  `multiply_rows_into` and `BivariatePolynomial::substitute_y_affine_truncated_fast`
+  return `AllocationError`; the forced-route entries keep `ProductError`.
+  `EvaluationDomain::additive_subspace` and `affine_coset` return
+  `AllocationError`.
+  `MultiIndex::checked_add` returns `Option<Self>`;
+  `MultiIndex::total_degree` and `BivariatePolynomial::weighted_degree`
+  return `u128` (the latter `Option<u128>`, `None` only for the zero
+  polynomial); `WeightedTerm::weighted_degree` is a public `u128` field.
+  `leading_term` compares a weighted dot product beyond `u128` by exact
+  carry, never saturation.
+  `HasseError` is removed. [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
 - **Breaking:** The crate pins `fgf =4.1.0` and `butterfly-fft =2.0.0`, and
   the crate version moves to 2.0.0 because `fgf` field types are part of the
   public API. Migration: pin `fgf =4.1.0`, `butterfly-fft =2.0.0`, and
@@ -144,6 +194,10 @@ All notable changes to this project are documented in this file.
   characteristic two; the bound now rejects those fields at compile time.
 - Without `fft`, subspace and coset domains accepted non-binary fields; the
   constructors now require `BinaryField` in every build.
+- Roth–Ruckenstein lifting validates its coefficient-prefix and frame-stack
+  layouts before the constant-input early return, so a constant input with
+  `max_degree = isize::MAX` panics as a geometry violation instead of
+  returning an empty result.
 
 ## [1.0.0] - 2026-09-26
 

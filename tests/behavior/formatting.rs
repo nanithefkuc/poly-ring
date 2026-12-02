@@ -9,8 +9,8 @@ use poly_ring::jet::JetPlan;
 use poly_ring::poly::PolynomialProductScratch;
 use poly_ring::poly::{ConvolutionScratch, Polynomial};
 use poly_ring::{
-    ConfigError, DomainError, EvalError, HasseError, HermiteError, PolynomialError, ProductError,
-    RootError,
+    AllocationError, DivisionByZeroError, DivisionError, DuplicatePointError, HermiteError,
+    ProductError, RothRuckensteinError, ZeroBivariatePolynomialError,
 };
 use std::fmt::{self, Debug, Write};
 
@@ -63,11 +63,20 @@ fn wrapped_error_diagnostics_propagate_writer_failure() {
     fn fails(error: impl std::fmt::Display) {
         assert_eq!(write!(Reject(0), "{error}"), Err(fmt::Error));
     }
-    let config = ConfigError::GeometryOverflow { context: "request" };
-    fails(RootError::Product(ProductError::Config(config)));
-    fails(DomainError::Config(config));
-    fails(EvalError::Polynomial(PolynomialError::DivisionByZero));
-    fails(HermiteError::Config(config));
-    fails(HermiteError::Polynomial(PolynomialError::DivisionByZero));
-    fails(HasseError::Polynomial(PolynomialError::DivisionByZero));
+    let allocation = AllocationError {
+        context: "request",
+        elements: 1,
+        element_size: 1,
+    };
+    fails(RothRuckensteinError::Allocation(allocation));
+    fails(ProductError::Allocation(allocation));
+    fails(DivisionError::DivisionByZero(DivisionByZeroError));
+    fails(HermiteError::Allocation(allocation));
+    fails(HermiteError::DuplicatePoint(DuplicatePointError {
+        first: 0,
+        second: 1,
+    }));
+    fails(RothRuckensteinError::ZeroBivariatePolynomial(
+        ZeroBivariatePolynomialError,
+    ));
 }

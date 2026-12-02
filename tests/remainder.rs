@@ -2,6 +2,8 @@
 //! oracle, plus its steady-state zero-allocation proof.
 
 mod fields;
+mod oracles;
+use oracles::panics_with;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use poly_ring::{PolynomialError, ProductError, eval::RemainderTree, poly::Polynomial};
+use poly_ring::{DivisionByZeroError, RemainderError, eval::RemainderTree, poly::Polynomial};
 
 // ---------------------------------------------------------------------------
 // Independent oracle: long division by hand over scalar elements.
@@ -95,8 +97,7 @@ fn check_tree_with_capacity<F: poly_ring::poly::PolynomialField>(
     }
     let mut output =
         vec![0_u8; tree.leaf_offsets().last().copied().unwrap_or(0) * batch * F::BYTES];
-    tree.remainders_into(&packed, dividend.len(), batch, &mut scratch, &mut output)
-        .expect("remainders");
+    tree.remainders_into(&packed, dividend.len(), batch, &mut scratch, &mut output);
 
     for (index, modulus) in moduli.iter().enumerate() {
         let start = tree.leaf_offsets()[index];
@@ -317,10 +318,8 @@ fn noncanonical_prime_lanes_evaluate_their_field_values() {
     };
     let mut raw_output = vec![0_u8; 3 * Mersenne31::BYTES];
     let mut clean_output = vec![0_u8; 3 * Mersenne31::BYTES];
-    tree.remainders_into(&raw, 2, 1, &mut scratch, &mut raw_output)
-        .expect("raw remainders");
-    tree.remainders_into(&clean, 2, 1, &mut scratch, &mut clean_output)
-        .expect("clean remainders");
+    tree.remainders_into(&raw, 2, 1, &mut scratch, &mut raw_output);
+    tree.remainders_into(&clean, 2, 1, &mut scratch, &mut clean_output);
     assert_eq!(raw_output, clean_output);
     let expected = [0_u32, 7, 0];
     for (row, word) in expected.iter().enumerate() {
@@ -341,7 +340,7 @@ fn zero_modulus_is_rejected_and_geometry_errors_preserve_output() {
 
     assert_eq!(
         RemainderTree::<Gf8B>::new(&[poly(&linear), Polynomial::zero()], 8).unwrap_err(),
-        ProductError::Polynomial(PolynomialError::DivisionByZero)
+        RemainderError::DivisionByZero(DivisionByZeroError)
     );
 
     let tree = RemainderTree::<Gf8B>::new(&[poly(&linear)], 8).expect("tree");
@@ -351,27 +350,23 @@ fn zero_modulus_is_rejected_and_geometry_errors_preserve_output() {
 
     // Wrong output length leaves the sentinel untouched.
     let mut short = vec![0xAB_u8; 3];
-    assert!(matches!(
-        tree.remainders_into(&packed, 5, 2, &mut scratch, &mut short),
-        Err(ProductError::Config(_))
-    ));
+    panics_with("remainders_into: output", || {
+        tree.remainders_into(&packed, 5, 2, &mut scratch, &mut short);
+    });
     assert!(short.iter().all(|byte| *byte == 0xAB));
 
     // Coefficient capacity and lane capacity violations.
-    assert!(matches!(
-        tree.remainders_into(&packed, 9, 2, &mut scratch, &mut output),
-        Err(ProductError::Config(_))
-    ));
+    panics_with("remainders_into: coefficients", || {
+        tree.remainders_into(&packed, 9, 2, &mut scratch, &mut output);
+    });
     let wide = vec![0_u8; 5 * 4 * Gf8B::BYTES];
     let mut wide_output = vec![0_u8; 4 * Gf8B::BYTES];
-    assert!(matches!(
-        tree.remainders_into(&wide, 5, 4, &mut scratch, &mut wide_output),
-        Err(ProductError::Config(_))
-    ));
+    panics_with("remainders_into: lane capacity", || {
+        tree.remainders_into(&wide, 5, 4, &mut scratch, &mut wide_output);
+    });
 
     // A valid run immediately after the errors proves the scratch is intact.
-    tree.remainders_into(&packed, 5, 2, &mut scratch, &mut output)
-        .expect("valid run after errors");
+    tree.remainders_into(&packed, 5, 2, &mut scratch, &mut output);
     let expected = oracle_remainder::<Gf8B>(
         &{
             let mut coefficients = noise::<Gf8B>(5, 0x5EED_0004);
@@ -392,8 +387,7 @@ fn empty_modulus_list_and_constant_moduli() {
     let tree = RemainderTree::<Gf8B>::new(&[], 16).expect("empty tree");
     let mut scratch = tree.scratch(1).expect("scratch");
     let mut output: Vec<u8> = Vec::new();
-    tree.remainders_into(&[0; 7], 7, 1, &mut scratch, &mut output)
-        .expect("empty request");
+    tree.remainders_into(&[0; 7], 7, 1, &mut scratch, &mut output);
     assert!(output.is_empty());
 
     let constant = poly::<Gf8B>(&[Gf8BElem::from_raw(9)]);
@@ -401,8 +395,7 @@ fn empty_modulus_list_and_constant_moduli() {
     assert_eq!(tree.leaf_offsets(), &[0, 0]);
     let mut scratch = tree.scratch(1).expect("scratch");
     let mut output: Vec<u8> = Vec::new();
-    tree.remainders_into(&[0; 7 * Gf8B::BYTES], 7, 1, &mut scratch, &mut output)
-        .expect("constant request");
+    tree.remainders_into(&[0; 7 * Gf8B::BYTES], 7, 1, &mut scratch, &mut output);
     assert!(output.is_empty());
     let _ = dividend;
 }
@@ -416,8 +409,7 @@ fn modulus_degree_above_the_capacity_yields_zero_padded_remainder() {
     let tree = RemainderTree::new(&[x2], 1).expect("tree");
     let mut scratch = tree.scratch(1).expect("scratch");
     let mut output = vec![0xAB_u8; 2 * Gf8B::BYTES];
-    tree.remainders_into(&[1], 1, 1, &mut scratch, &mut output)
-        .expect("short dividend");
+    tree.remainders_into(&[1], 1, 1, &mut scratch, &mut output);
     let first = Gf8B::decode(&output[..Gf8B::BYTES]);
     let second = Gf8B::decode(&output[Gf8B::BYTES..2 * Gf8B::BYTES]);
     assert_eq!((first, second), (Gf8BElem::from_raw(1), Gf8BElem::ZERO));
@@ -433,19 +425,14 @@ fn incompatible_scratch_is_rejected_before_any_mutation() {
     let tree = RemainderTree::new(&[linear], 4).expect("tree");
     let mut scratch = empty.scratch(1).expect("foreign scratch");
     let mut output = vec![0xAB_u8; Gf8B::BYTES];
-    match tree.remainders_into(&[1], 1, 1, &mut scratch, &mut output) {
-        Err(ProductError::Config(poly_ring::ConfigError::ScratchTooSmall {
-            context: "remainder scratch geometry",
-            ..
-        })) => {}
-        other => panic!("expected a scratch geometry error, got {other:?}"),
-    }
+    panics_with("remainders_into: scratch geometry", || {
+        tree.remainders_into(&[1], 1, 1, &mut scratch, &mut output);
+    });
     assert!(output.iter().all(|byte| *byte == 0xAB));
 
     // The owning tree's own scratch still serves it.
     let mut scratch = tree.scratch(1).expect("scratch");
-    tree.remainders_into(&[1], 1, 1, &mut scratch, &mut output)
-        .expect("own scratch");
+    tree.remainders_into(&[1], 1, 1, &mut scratch, &mut output);
 }
 
 // ---------------------------------------------------------------------------
@@ -522,8 +509,7 @@ fn prepared_remainders_are_steady_state_zero_alloc() {
         // Warm-up outside the counted region.
         let warm = noise::<F>(max_count, 0x5EED_A000);
         fill(&mut packed, &warm);
-        tree.remainders_into(&packed, max_count, batch, &mut scratch, &mut output)
-            .expect("warm-up");
+        tree.remainders_into(&packed, max_count, batch, &mut scratch, &mut output);
 
         // Dense and short runs, both counted.
         for (seed, count) in [(0x5EED_A001_u64, max_count), (0x5EED_A002_u64, 17)] {
@@ -539,8 +525,7 @@ fn prepared_remainders_are_steady_state_zero_alloc() {
                     batch,
                     &mut scratch,
                     &mut output,
-                )
-                .expect("counted run");
+                );
             });
             assert_eq!(allocations, 0, "prepared remainders must not allocate");
         }
@@ -634,4 +619,20 @@ impl<F: poly_ring::poly::PolynomialField> WriteValue for F {
         F::encode(&mut bytes, total);
         bytes
     }
+}
+
+/// The descent's byte arithmetic panics on a layout it cannot represent:
+/// lane bytes and coefficient rows each overflow `usize` before any buffer
+/// is touched.
+#[test]
+fn remainder_geometry_overflow_panics() {
+    let linear16 = poly::<Gf16>(&[Elem::<Gf16>::ZERO, Elem::<Gf16>::ONE]);
+    let tree16 = RemainderTree::<Gf16>::new(&[linear16], 4).expect("tree");
+    let mut scratch16 = tree16.scratch(1).expect("scratch");
+    panics_with("lane bytes exceeds", || {
+        tree16.remainders_into(&[], 0, usize::MAX, &mut scratch16, &mut []);
+    });
+    panics_with("coefficient rows exceeds", || {
+        tree16.remainders_into(&[], usize::MAX, 1, &mut scratch16, &mut []);
+    });
 }

@@ -13,7 +13,7 @@ mod fields;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf16, Mersenne31};
-use poly_ring::{ConfigError, PolynomialError, poly::BivariatePolynomial, poly::Polynomial};
+use poly_ring::{AllocationError, poly::BivariatePolynomial, poly::Polynomial};
 
 mod oracles;
 use oracles::{noise, noise_poly};
@@ -102,7 +102,7 @@ fn row_vector_growth_reports_allocation_failure() {
     let result = with_gate(0, || polynomial.set_y_coefficient(4, probe).map(|_| ()));
     assert_eq!(
         result,
-        Err(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "bivariate Y coefficients",
             elements: 5,
             element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
@@ -192,11 +192,11 @@ fn linear_substitution_reports_allocation_failure() {
     let result = with_gate(2, || polynomial.substitute_y_linear(b(1)).map(|_| ()));
     assert_eq!(
         result,
-        Err(PolynomialError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "bivariate substitution rows",
             elements: 2,
             element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-        }))
+        })
     );
     assert_eq!(
         polynomial.substitute_y_linear(b(1)).expect("restored"),
@@ -309,11 +309,11 @@ fn affine_truncated_reports_allocation_failures() {
     });
     assert_eq!(
         result,
-        Err(PolynomialError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "affine bivariate substitution powers",
             elements: 3,
             element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-        }))
+        })
     );
     // The output-row reserve follows the powers directly: once the 3-row
     // power table fits (gate 72 admits `try_reserve_exact(3)` of 24-byte
@@ -328,11 +328,11 @@ fn affine_truncated_reports_allocation_failures() {
     });
     assert_eq!(
         result,
-        Err(PolynomialError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "affine bivariate substitution powers",
             elements: 3,
             element_size: core::mem::size_of::<Polynomial<Gf8B>>(),
-        }))
+        })
     );
     assert_eq!(
         polynomial
@@ -394,13 +394,11 @@ fn fast_affine_reports_row_allocation_failure() {
         });
         assert_eq!(
             result,
-            Err(poly_ring::ProductError::Config(
-                ConfigError::AllocationFailed {
-                    context,
-                    elements,
-                    element_size,
-                }
-            ))
+            Err(AllocationError {
+                context,
+                elements,
+                element_size,
+            })
         );
     }
     let mut scratch = PolynomialProductScratch::<Gf8B>::new();
@@ -439,15 +437,16 @@ fn packed_row_assignment_validates_before_mutating() {
     let good_row = vec![0_u8; 4];
     let bad_row = vec![0_u8; 3];
     let rows = [good_row.as_slice(), bad_row.as_slice()];
-    assert_eq!(
-        wide.assign_y_coefficients_packed(rows.into_iter())
-            .map(|_| ()),
-        Err(PolynomialError::Config(ConfigError::BufferLength {
-            context: "bivariate packed row",
-            expected: 4,
-            actual: 3,
-        }))
-    );
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = wide.assign_y_coefficients_packed(rows.into_iter());
+    }))
+    .expect_err("partial row must panic");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert!(message.contains("assign_y_coefficients_packed"));
     assert_eq!(wide, wide_before);
     // Empty input resets to zero.
     wide.assign_y_coefficients_packed([].into_iter())
@@ -510,11 +509,11 @@ fn packed_row_mid_replacement_failure_normalizes() {
     });
     assert_eq!(
         result,
-        Err(PolynomialError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "polynomial coefficients",
             elements: 64,
             element_size: 1,
-        }))
+        })
     );
     // Canonical: the stored rows are unchanged in count; the first row
     // was already rewritten with the zero replacement (and normalized to

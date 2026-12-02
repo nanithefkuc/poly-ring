@@ -9,6 +9,8 @@
 #[cfg(feature = "fft")]
 use crate::fields::{Gf8B, Gf16};
 #[cfg(feature = "fft")]
+use crate::oracles::panics_with;
+#[cfg(feature = "fft")]
 use butterfly_fft::transform::TransformPlan;
 #[cfg(feature = "fft")]
 use fgf::Elem;
@@ -144,23 +146,18 @@ fn explicit_basis_domain_evaluates_through_transform() {
 #[cfg(feature = "fft")]
 #[test]
 fn interpolation_rejects_short_value_vectors() {
-    use poly_ring::{ConfigError, PolynomialError, eval::DomainScratch, eval::EvaluationDomain};
+    use poly_ring::{eval::DomainScratch, eval::EvaluationDomain};
 
     let plan = TransformPlan::<Gf16>::new(16);
     let mut scratch = TransformScratch::new();
-    assert_eq!(
-        poly_ring::eval::interpolate_subspace(&plan, &[Elem::<Gf16>::ZERO; 7], &mut scratch)
-            .map(|_| ()),
-        Err(PolynomialError::Config(ConfigError::GeometryOverflow {
-            context: "subspace interpolation values",
-        }))
-    );
+    panics_with("interpolate_subspace_into", || {
+        let _ =
+            poly_ring::eval::interpolate_subspace(&plan, &[Elem::<Gf16>::ZERO; 7], &mut scratch);
+    });
     let domain = EvaluationDomain::<Gf16>::additive_subspace(16).expect("domain");
     let mut domain_scratch = DomainScratch::new();
     let mut output = Polynomial::zero();
-    assert!(
-        domain
-            .interpolate_into(&[Elem::<Gf16>::ZERO; 7], &mut domain_scratch, &mut output)
-            .is_err()
-    );
+    panics_with("interpolate_subspace_into", || {
+        let _ = domain.interpolate_into(&[Elem::<Gf16>::ZERO; 7], &mut domain_scratch, &mut output);
+    });
 }

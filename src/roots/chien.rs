@@ -16,7 +16,7 @@ use fgf::binary::BinaryField;
 use fgf::ops;
 use fgf::{Elem, FieldBuffer, FieldElem};
 
-use crate::error::{ConfigError, RootError};
+use crate::error::AllocationError;
 use crate::poly::Polynomial;
 
 use super::BaseFieldRoots;
@@ -58,7 +58,7 @@ impl<F: FieldBuffer> Default for ChienScratch<F> {
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when storage cannot be reserved.
+/// Returns [`AllocationError`] when storage cannot be reserved.
 ///
 /// # Examples
 ///
@@ -91,7 +91,7 @@ impl<F: FieldBuffer> Default for ChienScratch<F> {
 /// ```
 pub fn chien_roots<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
     polynomial: &Polynomial<F>,
-) -> Result<BaseFieldRoots<Elem<F>>, RootError> {
+) -> Result<BaseFieldRoots<Elem<F>>, AllocationError> {
     let mut scratch = ChienScratch::new();
     let mut roots = Vec::new();
     if chien_roots_into(&mut roots, polynomial, &mut scratch)? {
@@ -114,12 +114,12 @@ pub fn chien_roots<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when storage cannot be reserved.
+/// Returns [`AllocationError`] when storage cannot be reserved.
 pub fn chien_roots_into<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
     roots: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     scratch: &mut ChienScratch<F>,
-) -> Result<bool, RootError> {
+) -> Result<bool, AllocationError> {
     roots.clear();
     let coefficient_count = polynomial.coefficient_count();
     if coefficient_count == 0 {
@@ -134,7 +134,7 @@ pub fn chien_roots_into<F: BinaryField + FieldBuffer + fgf::HasGenerator>(
     if roots.capacity() < capacity {
         roots
             .try_reserve(capacity - roots.capacity())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "Chien roots",
                 elements: capacity,
                 element_size: core::mem::size_of::<Elem<F>>(),
@@ -196,11 +196,11 @@ fn ensure_len(
     values: &mut Vec<u8>,
     required: usize,
     context: &'static str,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     if required > values.len() {
         values
             .try_reserve_exact(required - values.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context,
                 elements: required,
                 element_size: 1,

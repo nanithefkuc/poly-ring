@@ -6,7 +6,10 @@ use crate::fields::{
 };
 use fgf::{Elem, FieldBuffer, FieldElem};
 use poly_ring::internals::karatsuba_multiply;
-use poly_ring::{PolynomialError, poly::Polynomial, poly::binomial};
+use poly_ring::{
+    DivisionByZeroError, DivisionError, NonExactDivisionError, RemainderError, XPowerDivisionError,
+    poly::Polynomial, poly::binomial,
+};
 
 use crate::oracles;
 use oracles::{naive_div_rem, naive_evaluate, naive_gcd_ext, naive_multiply, noise, noise_poly};
@@ -67,7 +70,10 @@ fn assert_ring_identities<F: FieldBuffer>() {
     let product = p.multiply(&q).expect("product");
     assert_eq!(product.divide_exact(&p).expect("exact"), q);
     assert_eq!(product.divide_exact(&q).expect("exact"), p);
-    assert_eq!(p.divide_exact(&q), Err(PolynomialError::NonExactDivision));
+    assert_eq!(
+        p.divide_exact(&q),
+        Err(DivisionError::NonExactDivision(NonExactDivisionError))
+    );
 
     // gcd cases: g | a, g | b, and the fixed extremes.
     let common = Polynomial::from_coefficients(&[scale, Elem::<F>::ONE]).expect("common factor");
@@ -163,8 +169,14 @@ fn zero_and_unit_edges() {
     assert_eq!(zero.multiply(&p).expect("product"), zero);
     assert_eq!(p.multiply(&zero).expect("product"), zero);
     assert_eq!(one.multiply(&p).expect("product"), p);
-    assert_eq!(p.div_rem(&zero), Err(PolynomialError::DivisionByZero));
-    assert_eq!(p.divide_exact(&zero), Err(PolynomialError::DivisionByZero));
+    assert_eq!(
+        p.div_rem(&zero),
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
+    );
+    assert_eq!(
+        p.divide_exact(&zero),
+        Err(DivisionError::DivisionByZero(DivisionByZeroError))
+    );
     assert_eq!(p.remainder(&one).expect("remainder"), zero);
     // deg a < deg b: quotient zero, remainder a.
     let small = noise_poly::<Gf16>(2, 0x5EED_0031);
@@ -172,7 +184,10 @@ fn zero_and_unit_edges() {
     assert_eq!(quotient, zero);
     assert_eq!(remainder, small);
     // pow_mod with zero modulus is the explicit zero-divisor error (U6).
-    assert_eq!(one.pow_mod(1, &zero), Err(PolynomialError::DivisionByZero));
+    assert_eq!(
+        one.pow_mod(1, &zero),
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
+    );
     // inv(0) == 0 is inherited, never inferred as a root or pivot.
     assert!(Elem::<Gf16>::ZERO.inv().is_zero());
     let zero_leading = Polynomial::<Gf16>::from_coefficients(&[
@@ -210,7 +225,7 @@ fn division_error_paths_preserve_state() {
     let remainder_before = remainder.clone();
     assert_eq!(
         dividend.div_rem_into(&Polynomial::zero(), &mut quotient, &mut remainder),
-        Err(PolynomialError::DivisionByZero)
+        Err(RemainderError::DivisionByZero(DivisionByZeroError))
     );
     assert_eq!(quotient, quotient_before);
     assert_eq!(remainder, remainder_before);
@@ -226,7 +241,7 @@ fn division_error_paths_preserve_state() {
     let out_before = out.clone();
     assert_eq!(
         value.divide_by_x_power_into(1, &mut out),
-        Err(PolynomialError::NonExactDivision)
+        Err(XPowerDivisionError::NonExactDivision(NonExactDivisionError))
     );
     assert_eq!(out, out_before);
 }

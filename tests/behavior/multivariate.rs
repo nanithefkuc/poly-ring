@@ -5,11 +5,12 @@
 //! the new representation.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    ConfigError, poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex,
-    poly::Polynomial, poly::SparsePolynomial, poly::Term,
+    poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex, poly::Polynomial,
+    poly::SparsePolynomial, poly::Term,
 };
 
 fn m31(value: u32) -> Elem<Mersenne31> {
@@ -100,8 +101,8 @@ fn evaluation_and_hasse_orders_match_independent_values() {
 #[test]
 fn zero_arity_is_the_constant_ring() {
     let index = MultiIndex::<0>::new([]);
-    assert_eq!(index.total_degree().expect("degree"), 0);
-    let summed = index.checked_add(&index).expect("add");
+    assert_eq!(index.total_degree(), 0);
+    let summed = index.checked_add(&index).expect("no exponent overflow");
     assert_eq!(summed.exponents(), &[] as &[usize; 0]);
 
     let constant: SparsePolynomial<Mersenne31, 0> =
@@ -126,42 +127,32 @@ fn ordered_jet_requests_hold_their_contracts() {
         MultiIndex::new([0, 0]),
     ];
     let mut output = [m31(0); 3];
-    p.evaluate_jet_into(&point, &orders, &mut output)
-        .expect("jet");
+    p.evaluate_jet_into(&point, &orders, &mut output);
     // Repeats preserved: positions 0 and 2 both hold f(4,5) = 2·4 + 3·5.
     let value = m31(2 * 4 + 3 * 5);
     assert_eq!(output, [value, m31(2), value]);
 
     // The empty request succeeds with an empty output buffer.
-    p.evaluate_jet_into(&point, &[], &mut [])
-        .expect("empty jet");
+    p.evaluate_jet_into(&point, &[], &mut []);
 
     let mismatch: Vec<MultiIndex<2>> = vec![MultiIndex::new([0, 0])];
     let mut short = [m31(0); 1];
     short[0] = m31(42);
-    assert!(matches!(
-        p.evaluate_jet_into(&point, &mismatch, &mut []),
-        Err(ConfigError::BufferLength { .. })
-    ));
-    assert!(matches!(
-        p.evaluate_jet_into(&point, &[], &mut short),
-        Err(ConfigError::BufferLength { .. })
-    ));
+    panics_with("SparsePolynomial::evaluate_jet_into", || {
+        p.evaluate_jet_into(&point, &mismatch, &mut []);
+    });
+    panics_with("SparsePolynomial::evaluate_jet_into", || {
+        p.evaluate_jet_into(&point, &[], &mut short);
+    });
 }
 
-/// Exponent arithmetic rejects overflow instead of wrapping, and the
+/// Exponent arithmetic reports overflow instead of wrapping, and the
 /// weighted order `[1, w]` ranks exactly like the dense `WeightedTerm`.
 #[test]
 fn index_arithmetic_and_weighted_order_hold() {
     let huge = MultiIndex::new([usize::MAX, 1]);
-    assert!(matches!(
-        huge.checked_add(&MultiIndex::new([1, 1])),
-        Err(ConfigError::GeometryOverflow { .. })
-    ));
-    assert!(matches!(
-        huge.total_degree(),
-        Err(ConfigError::GeometryOverflow { .. })
-    ));
+    assert_eq!(huge.checked_add(&MultiIndex::new([1, 1])), None);
+    assert_eq!(huge.total_degree(), usize::MAX as u128 + 1);
 
     // The tied case X² + Y at weight 2 chooses Y — the same rule the dense
     // WeightedTerm applies for larger Y degree.
@@ -171,7 +162,6 @@ fn index_arithmetic_and_weighted_order_hold() {
     ]);
     let leading = tied
         .leading_term(&MonomialOrder::Weighted([1, 2]))
-        .expect("leading")
         .expect("nonzero");
     assert_eq!(leading.exponents.exponents(), &[0, 1]);
 
@@ -183,18 +173,14 @@ fn index_arithmetic_and_weighted_order_hold() {
     let sparse = SparsePolynomial::from_bivariate(&dense).expect("sparse");
     let sparse_leading = sparse
         .leading_term(&MonomialOrder::Weighted([1, 4]))
-        .expect("leading")
         .expect("nonzero");
-    let dense_leading = dense.weighted_leading_term(4).expect("leading").unwrap();
+    let dense_leading = dense.weighted_leading_term(4).unwrap();
     assert_eq!(
         sparse_leading.exponents.exponents(),
         &[dense_leading.x_degree, dense_leading.y_degree]
     );
     // Storage order never changed because a different order was requested.
-    let lex = sparse
-        .leading_term(&MonomialOrder::Lex)
-        .expect("lex")
-        .unwrap();
+    let lex = sparse.leading_term(&MonomialOrder::Lex).unwrap();
     assert_eq!(lex.coefficient, m31(1));
     assert_eq!(
         sparse.terms().first().unwrap().exponents.exponents(),
@@ -235,10 +221,7 @@ fn conversions_round_trip_and_reject_overflow() {
     // allocation: Y-degree usize::MAX cannot become a row count.
     let absurd: SparsePolynomial<Mersenne31, 2> =
         SparsePolynomial::from_terms(vec![term::<Mersenne31, 2>([0, usize::MAX], m31(1))]);
-    assert!(matches!(
-        absurd.to_bivariate(),
-        Err(poly_ring::PolynomialError::Config(
-            ConfigError::GeometryOverflow { .. }
-        ))
-    ));
+    panics_with("SparsePolynomial::to_bivariate", || {
+        let _ = absurd.to_bivariate();
+    });
 }

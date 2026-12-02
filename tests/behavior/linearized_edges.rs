@@ -2,20 +2,20 @@
 //! inconsistent affine systems, multi-dimensional kernels, and the
 //! enumeration/error boundaries.
 //!
-//! Enumeration overflow is typed: `Gf64` has order `2^64`, which does not
-//! fit `usize`, so the zero linearized polynomial returns
-//! `ConfigError::GeometryOverflow` instead of enumerating the field. The
-//! allocator-gated refusal of the root vector is covered in
-//! `alloc_resistance.rs`.
+//! Enumeration overflow is a geometry panic: `Gf64` has order `2^64`, which
+//! does not fit `usize`, so the zero linearized polynomial panics instead of
+//! enumerating the field. The allocator-gated refusal of the root vector is
+//! covered in `alloc_resistance.rs`.
 
 use crate::fields::{Gf8B, Gf8Normal, Gf12, Gf16, Gf64};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::Field;
 use fgf::FieldBuffer;
 use fgf::FieldElem;
 use fgf::binary::BinaryField;
 use poly_ring::{
-    ConfigError, PolynomialError, RootError, poly::Polynomial, roots::linearized_roots,
+    LinearizedRootError, NotLinearizedError, poly::Polynomial, roots::linearized_roots,
 };
 
 fn b(value: u8) -> Elem<Gf8B> {
@@ -39,14 +39,9 @@ fn zero_linearized_nonzero_affine_returns_empty() {
 /// geometry overflow.
 #[test]
 fn zero_linearized_over_gf64_reports_geometry_overflow() {
-    assert_eq!(
-        linearized_roots(&Polynomial::<Gf64>::zero(), Elem::<Gf64>::ZERO).map(|_| ()),
-        Err(RootError::Polynomial(PolynomialError::Config(
-            ConfigError::GeometryOverflow {
-                context: "linearized roots of the zero polynomial",
-            }
-        )))
-    );
+    panics_with("linearized roots of the zero polynomial", || {
+        let _ = linearized_roots(&Polynomial::<Gf64>::zero(), Elem::<Gf64>::ZERO);
+    });
 }
 
 /// The zero linearized polynomial with zero affine constant enumerates
@@ -174,7 +169,9 @@ fn non_linearized_coefficient_names_the_offending_degree() {
             b(0)
         )
         .map(|_| ()),
-        Err(RootError::NotLinearized { degree: 0 })
+        Err(LinearizedRootError::NotLinearized(NotLinearizedError {
+            degree: 0
+        }))
     );
     assert_eq!(
         linearized_roots(
@@ -182,7 +179,9 @@ fn non_linearized_coefficient_names_the_offending_degree() {
             b(0)
         )
         .map(|_| ()),
-        Err(RootError::NotLinearized { degree: 3 })
+        Err(LinearizedRootError::NotLinearized(NotLinearizedError {
+            degree: 3
+        }))
     );
 }
 

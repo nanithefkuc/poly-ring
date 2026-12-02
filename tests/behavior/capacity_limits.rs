@@ -3,13 +3,14 @@
 #[cfg(feature = "fft")]
 use crate::fields::Goldilocks;
 use crate::fields::{Gf8B, Gf16, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
+#[cfg(feature = "fft")]
+use poly_ring::eval::RemainderTree;
 use poly_ring::{
-    ConfigError, ProductError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
+    AllocationError, eval::HermitePlan, eval::MultiplicityPlan, eval::NewtonBasis,
     poly::BivariatePolynomial, poly::Polynomial,
 };
-#[cfg(feature = "fft")]
-use poly_ring::{HasseError, eval::RemainderTree};
 
 use crate::oracles;
 use oracles::noise_poly;
@@ -31,9 +32,7 @@ fn distinct_points<F: poly_ring::poly::PolynomialField>(len: usize, seed: u64) -
 
 /// Newton basis reservation for `2^62` points cannot exist on a 64-bit host.
 #[test]
-fn newton_basis_huge_support_is_an_allocation_failure() {
-    use poly_ring::{EvalError, PolynomialError};
-
+fn newton_basis_huge_support_is_a_geometry_panic() {
     // Build a support the length check passes but the reservation fails:
     // over Gf16 the field holds 65536 points, so 2^62 points pass... no —
     // the capacity check rejects first. Instead drive the distributivity
@@ -45,30 +44,43 @@ fn newton_basis_huge_support_is_an_allocation_failure() {
     let overfull: Vec<Elem<Gf8B>> = (0..300)
         .map(|i| Elem::<Gf8B>::from_raw((i % 251) as u8))
         .collect();
-    assert_eq!(
-        NewtonBasis::<Gf8B>::new(&overfull).map(|_| ()),
-        Err(EvalError::Domain(poly_ring::DomainError::Config(
-            ConfigError::FieldCapacityExceeded {
-                points: 300,
-                field_order: 256,
-            }
-        )))
-    );
-    let _ = PolynomialError::DivisionByZero;
+    panics_with("field capacity", || {
+        let _ = NewtonBasis::<Gf8B>::new(&overfull);
+    });
 }
 
-/// Bivariate row-count reservation for `2^62` rows cannot exist.
+/// Bivariate row-count layout for `2^62` rows is not representable.
 #[test]
-fn bivariate_huge_row_counts_are_allocation_failures() {
+fn bivariate_huge_row_counts_are_geometry_panics() {
     let mut q = BivariatePolynomial::<Mersenne31>::from_y_coefficients(vec![
         Polynomial::from_coefficients(&[Elem::<Mersenne31>::from_raw(1)]).expect("row"),
     ]);
-    assert!(
-        q.set_y_coefficient((1 << 62) + 4, Polynomial::zero())
-            .is_err()
-    );
-    // The failed growth left the polynomial canonical.
+    panics_with("BivariatePolynomial::set_y_coefficient", || {
+        let _ = q.set_y_coefficient((1 << 62) + 4, Polynomial::zero());
+    });
+    // The rejected growth left the polynomial canonical.
     assert_eq!(q.y_coefficient_count(), 1);
+}
+
+/// The sparse-to-dense row and column layouts panic before allocating.
+#[test]
+fn sparse_dense_conversion_huge_columns_are_geometry_panics() {
+    use poly_ring::poly::{MultiIndex, SparsePolynomial, Term};
+
+    let row = SparsePolynomial::<Mersenne31, 2>::from_terms(vec![Term {
+        exponents: MultiIndex::new([0, isize::MAX as usize]),
+        coefficient: Elem::<Mersenne31>::from_raw(1),
+    }]);
+    panics_with("SparsePolynomial::to_bivariate", || {
+        let _ = row.to_bivariate();
+    });
+    let column = SparsePolynomial::<Mersenne31, 2>::from_terms(vec![Term {
+        exponents: MultiIndex::new([usize::MAX, 0]),
+        coefficient: Elem::<Mersenne31>::from_raw(1),
+    }]);
+    panics_with("SparsePolynomial::to_bivariate", || {
+        let _ = column.to_bivariate();
+    });
 }
 
 /// Hermite offsets reservation for `usize::MAX - 1` points cannot exist.
@@ -114,16 +126,18 @@ fn multipoint_huge_evaluation_is_an_allocation_failure() {
     }
 }
 
-/// Multiplicity scratch for an extreme batch cannot be reserved.
+/// Multiplicity scratch for an unrepresentable batch panics.
 #[test]
-fn multiplicity_huge_batch_is_an_allocation_failure() {
+fn multiplicity_huge_batch_is_a_geometry_panic() {
     let plan = MultiplicityPlan::<Gf8B>::new(
         &[Elem::<Gf8B>::from_raw(0), Elem::<Gf8B>::from_raw(1)],
         &[1, 2],
         8,
     )
     .expect("plan");
-    assert!(plan.scratch(1 << 60).is_err());
+    panics_with("MultiplicityPlan::scratch", || {
+        let _ = plan.scratch(1 << 63);
+    });
 }
 
 /// Jet scratch for an extreme batch cannot be reserved.
@@ -135,41 +149,71 @@ fn jet_huge_batch_is_an_allocation_failure() {
     assert!(plan.scratch(1 << 60).is_err());
 }
 
-/// Convolution scratch for an extreme operand geometry cannot be reserved.
-///
-/// An extreme batch capacity is not a reservation: it only leaves the
-/// transform route uncached, so the scratch builds and falls back. An
-/// additive transform whose work buffers cannot be represented reports its
-/// checked geometry or allocation error instead.
+/// A required convolution lane buffer is allocation or geometry, never an
+/// optional-route fallback.
 #[test]
-fn convolution_huge_maxima_are_an_allocation_failure() {
+fn convolution_required_buffer_geometry_panics() {
     use poly_ring::poly::ConvolutionScratch;
 
     assert_eq!(
         ConvolutionScratch::<Gf8B>::new(1 << 60, 8, 1).map(|_| ()),
-        Err(ProductError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "prepared operand lanes",
             elements: 1 << 60,
             element_size: 1,
-        }))
+        })
     );
-    #[cfg(feature = "fft")]
-    {
-        assert_eq!(
-            ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62).map(|_| ()),
-            Err(ProductError::Config(ConfigError::AllocationFailed {
-                context: "prepared transform operands",
-                elements: 1 << 63,
-                element_size: 1,
-            }))
-        );
-        assert_eq!(
-            ConvolutionScratch::<Gf16>::new(8, 8, 1 << 62).map(|_| ()),
-            Err(ProductError::Config(ConfigError::GeometryOverflow {
-                context: "AFFT operand row bytes",
-            }))
-        );
-    }
+    panics_with("prepared operand lanes", || {
+        let _ = ConvolutionScratch::<Gf8B>::new(usize::MAX, 1, 1);
+    });
+}
+
+/// A required convolution product layout beyond the `Vec` limit is geometry
+/// even when the operand layout alone is representable, and it is caught
+/// before the operand reservation is attempted.
+#[test]
+fn convolution_product_layout_is_geometry_before_operand_reservation() {
+    use poly_ring::poly::ConvolutionScratch;
+
+    panics_with("prepared product lanes", || {
+        let _ = ConvolutionScratch::<Gf8B>::new(isize::MAX as usize, 2, 1);
+    });
+}
+
+/// A dense coefficient buffer beyond the `Vec` limit panics as geometry
+/// before the polynomial is touched.
+#[test]
+fn dense_resize_beyond_the_vec_limit_is_geometry() {
+    let mut polynomial = Polynomial::<Gf8B>::zero();
+    panics_with("Polynomial::resize_coefficients", || {
+        let _ = polynomial.resize_coefficients(isize::MAX as usize + 1);
+    });
+    assert_eq!(polynomial.coefficient_count(), 0);
+}
+
+/// The zero linearized polynomial over GF(2^61): the field order fits
+/// `usize`, but the `Elem` buffer it would enumerate does not, so the
+/// layout is a geometry panic naming the solver.
+#[test]
+fn linearized_field_enumeration_layout_is_geometry() {
+    type Gf61 = fgf::FiniteField<2, 61, fgf::binary::Polynomial<0x2000_0000_0000_0027>>;
+
+    let zero = Polynomial::<Gf61>::zero();
+    panics_with("linearized_roots", || {
+        let _ = poly_ring::roots::linearized_roots(&zero, Elem::<Gf61>::ZERO);
+    });
+}
+
+/// An unrepresentable transform work buffer leaves the optional route
+/// uncached; the scratch builds and execution falls back.
+#[cfg(feature = "fft")]
+#[test]
+fn convolution_optional_transform_geometry_falls_back() {
+    use poly_ring::poly::ConvolutionScratch;
+
+    assert!(ConvolutionScratch::<Gf8B>::new(8, 8, 1 << 62).is_ok());
+    assert!(ConvolutionScratch::<Gf16>::new(8, 8, 1 << 62).is_ok());
+    assert!(ConvolutionScratch::<Goldilocks>::new(1, 1, 1 << 47).is_ok());
 }
 
 /// An NTT scratch that cannot be allocated is not a scratch-construction
@@ -203,11 +247,11 @@ fn remainder_tree_unallocatable_ntt_scratch_reports_the_slot() {
     let tree = RemainderTree::new(&moduli, 4).expect("tree");
     assert_eq!(
         tree.scratch(1 << 47).map(|_| ()),
-        Err(ProductError::Config(ConfigError::AllocationFailed {
+        Err(AllocationError {
             context: "remainder descent slot",
             elements: 4_503_599_627_370_496,
             element_size: 1,
-        }))
+        })
     );
 }
 
@@ -219,12 +263,13 @@ fn jet_plan_unallocatable_ntt_scratch_reports_the_slot() {
     use poly_ring::jet::JetPlan;
 
     let plan = JetPlan::<Goldilocks>::new(Elem::<Goldilocks>::from_raw(1), 3, 8).expect("plan");
-    assert_eq!(
-        plan.scratch(1 << 47).map(|_| ()),
-        Err(HasseError::AllocationFailed {
+    assert!(matches!(
+        plan.scratch(1 << 47),
+        Err(AllocationError {
             context: "jet recursion slot",
+            ..
         })
-    );
+    ));
 }
 
 /// Equal-degree factor-stack reservation grows with the polynomial degree:
@@ -258,4 +303,21 @@ fn chien_high_degree_stays_within_bound() {
     for root in &roots {
         assert!(polynomial.evaluate(*root).is_zero());
     }
+}
+
+/// Multiplicity plans reject total-weight and batch-byte overflows by name.
+#[test]
+fn multiplicity_overflow_branches_name_their_operation() {
+    panics_with("MultiplicityPlan::new: total multiplicity weight", || {
+        let _ = MultiplicityPlan::<Gf8B>::new(
+            &[Elem::<Gf8B>::from_raw(0), Elem::<Gf8B>::from_raw(1)],
+            &[usize::MAX, 1],
+            4,
+        );
+    });
+    let plan = MultiplicityPlan::<Gf8B>::new(&[Elem::<Gf8B>::from_raw(0)], &[2], 4).expect("plan");
+    let mut scratch = plan.scratch(1).expect("scratch");
+    panics_with("MultiplicityPlan::evaluate_batch_into: output rows", || {
+        let _ = plan.evaluate_batch_into(&[], 0, usize::MAX, &mut scratch, &mut []);
+    });
 }

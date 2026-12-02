@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use fgf::{Elem, Field, FieldBuffer, FieldElem};
 
-use crate::error::{ConfigError, RootError};
+use crate::error::{AllocationError, RemainderError};
 use crate::poly::Polynomial;
 
 use super::BaseFieldRoots;
@@ -102,10 +102,10 @@ impl<F: FieldBuffer> Default for BinaryRootScratch<F> {
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when supporting arithmetic or factorization fails.
+/// Returns [`AllocationError`] when supporting arithmetic or storage fails.
 pub fn base_field_roots<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
-) -> Result<BaseFieldRoots<Elem<F>>, RootError> {
+) -> Result<BaseFieldRoots<Elem<F>>, AllocationError> {
     if F::ORDER.is_power_of_two() {
         let mut scratch = BinaryRootScratch::new();
         let mut roots = Vec::new();
@@ -119,7 +119,10 @@ pub fn base_field_roots<F: FieldBuffer>(
         return Ok(BaseFieldRoots::All);
     }
     let mut roots = Vec::new();
-    for entry in polynomial.factor()? {
+    for entry in polynomial
+        .factor()
+        .map_err(crate::error::FactorizationError::into_allocation)?
+    {
         if entry.factor.degree() == Some(1) {
             roots.push(entry.factor.coefficient(0).neg());
         }
@@ -152,15 +155,14 @@ pub fn base_field_roots<F: FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`RootError`] when supporting arithmetic fails or a
-/// factorization invariant breaks.
+/// Returns [`AllocationError`] when supporting arithmetic or storage fails.
 pub fn binary_field_roots_into<
     F: FieldBuffer + Field<Characteristic = fgf::prime::PrimeCharacteristic<2>>,
 >(
     roots: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     scratch: &mut BinaryRootScratch<F>,
-) -> Result<bool, RootError> {
+) -> Result<bool, AllocationError> {
     binary_field_roots_assuming_binary(roots, polynomial, scratch)
 }
 
@@ -170,7 +172,7 @@ fn binary_field_roots_assuming_binary<F: FieldBuffer>(
     roots: &mut Vec<Elem<F>>,
     polynomial: &Polynomial<F>,
     scratch: &mut BinaryRootScratch<F>,
-) -> Result<bool, RootError> {
+) -> Result<bool, AllocationError> {
     scratch.recycle_factors();
     roots.clear();
     let Some(degree) = polynomial.degree() else {
@@ -184,7 +186,7 @@ fn binary_field_roots_assuming_binary<F: FieldBuffer>(
         .x
         .assign_coefficients(&[Elem::<F>::ZERO, Elem::<F>::ONE])?;
     pow_x_field_order_mod(scratch, polynomial)?;
-    scratch.vanishing.assign_from(&scratch.pow_result);
+    scratch.vanishing.try_assign_from(&scratch.pow_result)?;
     scratch.vanishing.add_assign(&scratch.x)?;
     // `vanishing = X^|F| + X`; addition is in characteristic two.
     gcd_into(
@@ -207,7 +209,7 @@ fn binary_field_roots_assuming_binary<F: FieldBuffer>(
     reserve_elements(roots, capacity, "base-field roots")?;
 
     let mut base_factor_buffer = scratch.pool.pop().unwrap_or_default();
-    base_factor_buffer.assign_from(&scratch.base_factor);
+    base_factor_buffer.try_assign_from(&scratch.base_factor)?;
     scratch.factors.push(base_factor_buffer);
 
     let extension_degree = F::ORDER.trailing_zeros() as usize;
@@ -233,7 +235,7 @@ fn process_factor<F: FieldBuffer>(
     extension_degree: usize,
     scratch: &mut BinaryRootScratch<F>,
     roots: &mut Vec<Elem<F>>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     let factor_degree = factor
         .degree()
         .expect("the factor stack contains only nonzero polynomials");
@@ -247,9 +249,9 @@ fn process_factor<F: FieldBuffer>(
 
     split_factor_into(factor, factor_degree, extension_degree, scratch)?;
     let mut right = scratch.pool.pop().unwrap_or_default();
-    right.assign_from(&scratch.split_right);
+    right.try_assign_from(&scratch.split_right)?;
     let mut left = scratch.pool.pop().unwrap_or_default();
-    left.assign_from(&scratch.split_left);
+    left.try_assign_from(&scratch.split_left)?;
     scratch.factors.push(right);
     scratch.factors.push(left);
     Ok(())
@@ -260,11 +262,12 @@ fn process_factor<F: FieldBuffer>(
 fn pow_x_field_order_mod<F: FieldBuffer>(
     scratch: &mut BinaryRootScratch<F>,
     modulus: &Polynomial<F>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     scratch.pow_result.assign_coefficients(&[Elem::<F>::ONE])?;
     scratch
         .x
-        .div_rem_into(modulus, &mut scratch.quot, &mut scratch.pow_base)?;
+        .div_rem_into(modulus, &mut scratch.quot, &mut scratch.pow_base)
+        .map_err(RemainderError::into_allocation)?;
     let mut exponent = F::ORDER;
     while exponent != 0 {
         if exponent & 1 != 0 {
@@ -307,7 +310,7 @@ fn split_factor_into<F: FieldBuffer>(
     factor_degree: usize,
     extension_degree: usize,
     scratch: &mut BinaryRootScratch<F>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     for basis_index in 0..extension_degree {
         let seed = Elem::<F>::from_index(1_u128 << basis_index)
             .expect("coordinate-basis index below the field order");
@@ -323,11 +326,13 @@ fn split_factor_into<F: FieldBuffer>(
         )?;
         let left_degree = scratch.split_left.degree().unwrap_or(0);
         if left_degree != 0 && left_degree != factor_degree {
-            factor.div_rem_into(
-                &scratch.split_left,
-                &mut scratch.split_right,
-                &mut scratch.gcd_rem,
-            )?;
+            factor
+                .div_rem_into(
+                    &scratch.split_left,
+                    &mut scratch.split_right,
+                    &mut scratch.gcd_rem,
+                )
+                .map_err(RemainderError::into_allocation)?;
             debug_assert!(scratch.gcd_rem.is_zero());
             return Ok(());
         }
@@ -342,13 +347,14 @@ fn trace_polynomial_into<F: FieldBuffer>(
     seed: Elem<F>,
     extension_degree: usize,
     scratch: &mut BinaryRootScratch<F>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     scratch
         .trace_poly
         .assign_coefficients(&[Elem::<F>::ZERO, seed])?;
     scratch
         .trace_poly
-        .div_rem_into(modulus, &mut scratch.quot, &mut scratch.trace_term)?;
+        .div_rem_into(modulus, &mut scratch.quot, &mut scratch.trace_term)
+        .map_err(RemainderError::into_allocation)?;
     scratch.trace_acc.set_zero();
     for round in 0..extension_degree {
         scratch.trace_acc.add_assign(&scratch.trace_term)?;
@@ -363,7 +369,7 @@ fn trace_polynomial_into<F: FieldBuffer>(
             core::mem::swap(&mut scratch.trace_term, &mut scratch.trace_term_next);
         }
     }
-    scratch.trace_poly.assign_from(&scratch.trace_acc);
+    scratch.trace_poly.try_assign_from(&scratch.trace_acc)?;
     Ok(())
 }
 
@@ -374,9 +380,11 @@ fn mul_mod<F: FieldBuffer>(
     out: &mut Polynomial<F>,
     product: &mut Polynomial<F>,
     quotient: &mut Polynomial<F>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     left.multiply_into(right, product)?;
-    product.div_rem_into(modulus, quotient, out)?;
+    product
+        .div_rem_into(modulus, quotient, out)
+        .map_err(RemainderError::into_allocation)?;
     Ok(())
 }
 
@@ -387,9 +395,11 @@ fn square_mod<F: FieldBuffer>(
     out: &mut Polynomial<F>,
     product: &mut Polynomial<F>,
     quotient: &mut Polynomial<F>,
-) -> Result<(), RootError> {
+) -> Result<(), AllocationError> {
     value.square_into(product)?;
-    product.div_rem_into(modulus, quotient, out)?;
+    product
+        .div_rem_into(modulus, quotient, out)
+        .map_err(RemainderError::into_allocation)?;
     Ok(())
 }
 
@@ -401,15 +411,16 @@ fn gcd_into<F: FieldBuffer>(
     right: &mut Polynomial<F>,
     remainder: &mut Polynomial<F>,
     quotient: &mut Polynomial<F>,
-) -> Result<(), RootError> {
-    left.assign_from(left_input);
-    right.assign_from(right_input);
+) -> Result<(), AllocationError> {
+    left.try_assign_from(left_input)?;
+    right.try_assign_from(right_input)?;
     while !right.is_zero() {
-        left.div_rem_into(right, quotient, remainder)?;
+        left.div_rem_into(right, quotient, remainder)
+            .map_err(RemainderError::into_allocation)?;
         core::mem::swap(left, right);
         core::mem::swap(right, remainder);
     }
-    out.assign_from(left);
+    out.try_assign_from(left)?;
     if let Some(leading) = out.leading_coefficient() {
         out.scale_assign(leading.inv());
     }
@@ -420,11 +431,11 @@ fn reserve_polynomials<F: FieldBuffer>(
     values: &mut Vec<Polynomial<F>>,
     capacity: usize,
     context: &'static str,
-) -> Result<(), ConfigError> {
+) -> Result<(), AllocationError> {
     if values.capacity() < capacity {
         values
             .try_reserve(capacity - values.capacity())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context,
                 elements: capacity,
                 element_size: core::mem::size_of::<Polynomial<F>>(),
@@ -437,11 +448,11 @@ fn reserve_elements<E>(
     values: &mut Vec<E>,
     capacity: usize,
     context: &'static str,
-) -> Result<(), ConfigError> {
+) -> Result<(), AllocationError> {
     if values.capacity() < capacity {
         values
             .try_reserve(capacity - values.capacity())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context,
                 elements: capacity,
                 element_size: core::mem::size_of::<E>(),

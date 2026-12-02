@@ -10,7 +10,7 @@
 mod fields;
 use fgf::Elem;
 use fields::{Gf8B, Gf16, Gf32};
-use poly_ring::{ConfigError, ProductError, poly::Polynomial};
+use poly_ring::{AllocationError, PlanCapacityError, ProductError, poly::Polynomial};
 
 mod oracles;
 use oracles::{naive_multiply, noise, noise_poly};
@@ -99,10 +99,10 @@ fn forced_afft_on_unrepresentable_size_is_a_checked_failure() {
     .map(|_| ());
     assert_eq!(
         result,
-        Err(ProductError::Plan {
+        Err(ProductError::PlanCapacity(PlanCapacityError {
             size: 1024,
             cap: 256,
-        }),
+        })),
         "oversized forced AFFT must fail as a plan error"
     );
     // `Auto` on the same geometry falls back to schoolbook and stays
@@ -197,7 +197,7 @@ fn batch_scratch_growth_reports_allocation_failures() {
     });
     assert_eq!(
         result,
-        Err(ProductError::Config(ConfigError::AllocationFailed {
+        Err(ProductError::Allocation(AllocationError {
             context: "polynomial product outputs",
             elements: 1,
             element_size: core::mem::size_of::<Polynomial<Gf32>>(),
@@ -217,7 +217,7 @@ fn batch_scratch_growth_reports_allocation_failures() {
     });
     assert_eq!(
         result,
-        Err(ProductError::Config(ConfigError::AllocationFailed {
+        Err(ProductError::Allocation(AllocationError {
             context: "AFFT operands",
             elements: 8192,
             element_size: 1,
@@ -329,7 +329,7 @@ fn row_slice_affine_power_failure_and_shift_overflow() {
     assert!(
         matches!(
             result,
-            Err(ProductError::Config(ConfigError::AllocationFailed {
+            Err(ProductError::Allocation(AllocationError {
                 context: "fast affine substitution powers",
                 ..
             }))
@@ -452,7 +452,7 @@ fn row_slice_affine_row_reservation_reports_failure() {
     // affine substitution rows.
     assert_eq!(
         result,
-        Err(ProductError::Config(ConfigError::AllocationFailed {
+        Err(ProductError::Allocation(AllocationError {
             context: "affine substitution rows",
             elements: 3,
             element_size: core::mem::size_of::<Polynomial<Gf16>>(),

@@ -6,12 +6,13 @@
 //! so a sign or factor error cannot hide.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::Field;
 use fgf::FieldBuffer;
 use poly_ring::{
-    ConfigError, poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex,
-    poly::SparsePolynomial, poly::Term,
+    poly::BivariatePolynomial, poly::MonomialOrder, poly::MultiIndex, poly::SparsePolynomial,
+    poly::Term,
 };
 
 fn m31(value: u32) -> Elem<Mersenne31> {
@@ -112,12 +113,9 @@ fn products_convolve_term_pairs() {
     // wrapped degree: `usize::MAX + 1` overflows the addition.
     let huge = poly2::<Mersenne31>(vec![term([usize::MAX, 0], m31(1))]);
     let unit = poly2::<Mersenne31>(vec![term([1, 0], m31(1))]);
-    assert_eq!(
-        huge.multiply(&unit).map(|_| ()),
-        Err(ConfigError::GeometryOverflow {
-            context: "multivariate exponent sum",
-        })
-    );
+    panics_with("multivariate exponent sum", || {
+        let _ = huge.multiply(&unit);
+    });
 }
 
 /// `D^[(1,0)](X0²·X1 + 3·X2) = 2·X0·X1` over M31: the `C(2,1)` factor
@@ -160,16 +158,14 @@ fn empty_and_missing_monomials_read_as_zero() {
     );
     let polynomial = poly2::<Mersenne31>(vec![term([1, 0], m31(4))]);
     assert_eq!(polynomial.coefficient(&MultiIndex::new([0, 1])), m31(0));
-    // A weighted comparison that cannot be represented is an error:
-    // ranking the second term against the first multiplies the maximal
-    // weight by two and overflows the degree arithmetic.
+    // A weighted comparison beyond `u128` ranks without panicking.
     let quadratic = poly2::<Mersenne31>(vec![term([0, 1], m31(4)), term([2, 0], m31(4))]);
     assert_eq!(
         quadratic
             .leading_term(&MonomialOrder::Weighted([usize::MAX, 0]))
-            .map(|_| ()),
-        Err(ConfigError::GeometryOverflow {
-            context: "weighted monomial degree",
-        })
+            .expect("nonzero")
+            .exponents
+            .exponents(),
+        &[2, 0]
     );
 }

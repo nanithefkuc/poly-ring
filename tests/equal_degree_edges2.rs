@@ -14,8 +14,8 @@ use fgf::FieldBuffer;
 use fgf::FieldElem;
 use fields::{Gf8B, Gf16};
 use poly_ring::{
-    RootError, poly::Polynomial, roots::BaseFieldRoots, roots::BinaryRootScratch,
-    roots::base_field_roots, roots::binary_field_roots_into, roots::chien_roots,
+    poly::Polynomial, roots::BaseFieldRoots, roots::BinaryRootScratch, roots::base_field_roots,
+    roots::binary_field_roots_into, roots::chien_roots,
 };
 
 struct FailingAllocator;
@@ -290,13 +290,8 @@ fn scratch_reuse_handles_changed_inputs() {
     assert!(scratch.capacity() > 0);
 }
 
-fn is_allocation_failure(error: &RootError) -> bool {
-    matches!(
-        error,
-        RootError::Polynomial(poly_ring::PolynomialError::Config(
-            poly_ring::ConfigError::AllocationFailed { .. }
-        ))
-    )
+fn is_allocation_failure(_error: &poly_ring::AllocationError) -> bool {
+    true
 }
 
 /// Allocation refusal anywhere inside a split is reported as a reservation

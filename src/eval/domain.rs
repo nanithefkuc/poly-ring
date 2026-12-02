@@ -30,14 +30,15 @@ use core::panic::AssertUnwindSafe;
 #[cfg(feature = "fft")]
 use butterfly_fft::transform::TransformPlan;
 
-use crate::error::{ConfigError, DomainError, EvalError};
+use crate::error::{
+    AllocationError, ArbitraryDomainError, DependentBasisError, DuplicatePointError,
+    SubspaceDomainError,
+};
 use crate::eval::multipoint::MultipointScratch;
-use crate::poly::Polynomial;
-
-#[cfg(feature = "fft")]
-use crate::error::PolynomialError;
 #[cfg(feature = "fft")]
 use crate::eval::transform::TransformScratch;
+use crate::geometry::require_len;
+use crate::poly::Polynomial;
 
 /// Evaluation implementation selected by a validated domain.
 ///
@@ -71,7 +72,7 @@ trait StructuredPlan<F: FieldBuffer>: core::fmt::Debug + Send + Sync {
         values: &mut Vec<Elem<F>>,
         polynomial: &Polynomial<F>,
         scratch: &mut TransformScratch,
-    ) -> Result<(), PolynomialError>;
+    ) -> Result<(), AllocationError>;
 
     /// Write the transform interpolant into `output`.
     fn interpolate_into(
@@ -79,7 +80,7 @@ trait StructuredPlan<F: FieldBuffer>: core::fmt::Debug + Send + Sync {
         output: &mut Polynomial<F>,
         values: &[Elem<F>],
         scratch: &mut TransformScratch,
-    ) -> Result<(), PolynomialError>;
+    ) -> Result<(), AllocationError>;
 
     /// Clone the plan behind the same erased interface.
     fn clone_box(&self) -> Box<dyn StructuredPlan<F>>;
@@ -96,7 +97,7 @@ impl<F: BinaryField + FieldBuffer> StructuredPlan<F> for TransformPlan<F> {
         values: &mut Vec<Elem<F>>,
         polynomial: &Polynomial<F>,
         scratch: &mut TransformScratch,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         if affine {
             crate::eval::transform::evaluate_coset_into(values, polynomial, self, scratch)
         } else {
@@ -109,7 +110,7 @@ impl<F: BinaryField + FieldBuffer> StructuredPlan<F> for TransformPlan<F> {
         output: &mut Polynomial<F>,
         values: &[Elem<F>],
         scratch: &mut TransformScratch,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         crate::eval::transform::interpolate_subspace_into(output, self, values, scratch)
     }
 
@@ -149,11 +150,10 @@ impl<F: FieldBuffer> Structured<F> {
         polynomial: &Polynomial<F>,
         scratch: &mut DomainScratch<F>,
         values: &mut Vec<Elem<F>>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), AllocationError> {
         self.plan
             .0
             .evaluate_into(self.affine, values, polynomial, &mut scratch.transform)
-            .map_err(EvalError::Polynomial)
     }
 
     fn interpolate_into(
@@ -161,11 +161,10 @@ impl<F: FieldBuffer> Structured<F> {
         values: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), AllocationError> {
         self.plan
             .0
             .interpolate_into(output, values, &mut scratch.transform)
-            .map_err(EvalError::Polynomial)
     }
 }
 
@@ -230,7 +229,7 @@ impl<F: FieldBuffer> DomainKind<F> {
         points: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
         values: &mut Vec<Elem<F>>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), AllocationError> {
         match self {
             Self::Arbitrary => {
                 evaluate_arbitrary_into(polynomial, points, &mut scratch.multipoint, values)
@@ -245,7 +244,7 @@ impl<F: FieldBuffer> DomainKind<F> {
         points: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), AllocationError> {
         match self {
             Self::Arbitrary => interpolate_arbitrary(points, values, output),
             Self::Structured(structured) => structured.interpolate_into(values, scratch, output),
@@ -268,7 +267,7 @@ impl<F: FieldBuffer> DomainKind<F> {
         points: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
         values: &mut Vec<Elem<F>>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), AllocationError> {
         match self {
             Self::Arbitrary(_) => {
                 evaluate_arbitrary_into(polynomial, points, &mut scratch.multipoint, values)
@@ -282,7 +281,7 @@ impl<F: FieldBuffer> DomainKind<F> {
         points: &[Elem<F>],
         _scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), AllocationError> {
         match self {
             Self::Arbitrary(_) => interpolate_arbitrary(points, values, output),
         }
@@ -306,9 +305,13 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] for an empty support, a support larger than
-    /// the field, duplicate points, or a failed reservation.
-    pub fn arbitrary(points: Vec<Elem<F>>) -> Result<Self, DomainError> {
+    /// Returns [`ArbitraryDomainError::DuplicatePoint`] for duplicate
+    /// points.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the support is empty or larger than the field.
+    pub fn arbitrary(points: Vec<Elem<F>>) -> Result<Self, ArbitraryDomainError> {
         validate_points::<F>(&points)?;
         Ok(Self {
             points,
@@ -338,12 +341,13 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`EvalError`] when a supporting buffer cannot be reserved.
+    /// Returns [`AllocationError`] when a supporting buffer cannot be
+    /// reserved.
     pub fn evaluate(
         &self,
         polynomial: &Polynomial<F>,
         scratch: &mut DomainScratch<F>,
-    ) -> Result<Vec<Elem<F>>, EvalError> {
+    ) -> Result<Vec<Elem<F>>, AllocationError> {
         let mut values = Vec::new();
         self.evaluate_into(polynomial, scratch, &mut values)?;
         Ok(values)
@@ -354,13 +358,17 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`EvalError`] for a length mismatch and when a supporting
-    /// buffer cannot be reserved.
+    /// Returns [`AllocationError`] when a supporting buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `values` does not match the domain length.
     pub fn interpolate(
         &self,
         values: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
-    ) -> Result<Polynomial<F>, EvalError> {
+    ) -> Result<Polynomial<F>, AllocationError> {
         let mut output = Polynomial::zero();
         self.interpolate_into(values, scratch, &mut output)?;
         Ok(output)
@@ -374,13 +382,14 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`EvalError`] when a supporting buffer cannot be reserved.
+    /// Returns [`AllocationError`] when a supporting buffer cannot be
+    /// reserved.
     pub fn evaluate_into(
         &self,
         polynomial: &Polynomial<F>,
         scratch: &mut DomainScratch<F>,
         values: &mut Vec<Elem<F>>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), AllocationError> {
         self.kind
             .evaluate_into(polynomial, &self.points, scratch, values)
     }
@@ -390,14 +399,18 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`EvalError`] for a length mismatch and when a supporting
-    /// buffer cannot be reserved.
+    /// Returns [`AllocationError`] when a supporting buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `values` does not match the domain length.
     pub fn interpolate_into(
         &self,
         values: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), AllocationError> {
         self.kind
             .interpolate_into(values, &self.points, scratch, output)
     }
@@ -411,15 +424,12 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or — when the `fft` feature is enabled — exceeds the
-    /// field's plan cap.
+    /// Returns [`AllocationError`] when the point buffer cannot be reserved.
     ///
-    /// # Allocation
+    /// # Panics
     ///
-    /// The basis independence check is GF(2) elimination through `gfm`,
-    /// whose working buffers are allocated without a fallible path:
-    /// allocation failure aborts.
+    /// Panics when `size` is zero, not a power of two, exceeds the field, or
+    /// — when the `fft` feature is enabled — exceeds the field's plan cap.
     ///
     /// # Examples
     ///
@@ -446,10 +456,14 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     /// // characteristic-two addition, so the constructor requires BinaryField.
     /// let _ = EvaluationDomain::<Goldilocks>::additive_subspace(8);
     /// ```
-    pub fn additive_subspace(size: usize) -> Result<Self, DomainError> {
-        let log_size = validate_subspace_size::<F>(size)?;
+    pub fn additive_subspace(size: usize) -> Result<Self, AllocationError> {
+        let operation = "EvaluationDomain::additive_subspace";
+        let log_size = validate_subspace_size::<F>(operation, size);
         let basis = default_bit_basis::<F>(log_size);
-        Self::additive_subspace_with_basis(size, &basis)
+        check_transform_cap::<F>(operation, size);
+        let points = enumerate_subspace::<F>(&basis, size)?;
+        let kind = structured_kind::<F>(size, &basis, Elem::<F>::ZERO, false);
+        Ok(Self { points, kind })
     }
 
     /// Construct an additive subspace from an explicit ordered basis prefix.
@@ -459,26 +473,31 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, the basis prefix is too short or dependent, or — when the
-    /// `fft` feature is enabled — exceeds the field's plan cap.
+    /// Returns [`SubspaceDomainError::DependentBasis`] when the supplied
+    /// basis elements are GF(2)-dependent, and
+    /// [`SubspaceDomainError::Allocation`] when the point buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `size` is zero, not a power of two, exceeds the field or
+    /// — when the `fft` feature is enabled — the field's plan cap, and when
+    /// the basis prefix is shorter than `log2(size)`. Also panics if
+    /// `butterfly-fft` rejects a basis that this crate's independence check
+    /// accepted.
     ///
     /// # Allocation
     ///
     /// The basis independence check is GF(2) elimination through `gfm`,
     /// whose working buffers are allocated without a fallible path:
     /// allocation failure aborts.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `butterfly-fft` rejects a basis that this crate's
-    /// independence check accepted.
     pub fn additive_subspace_with_basis(
         size: usize,
         basis: &[Elem<F>],
-    ) -> Result<Self, DomainError> {
-        validate_basis::<F>(size, basis)?;
-        check_transform_cap::<F>(size)?;
+    ) -> Result<Self, SubspaceDomainError> {
+        let operation = "EvaluationDomain::additive_subspace_with_basis";
+        validate_basis::<F>(operation, size, basis)?;
+        check_transform_cap::<F>(operation, size);
         let points = enumerate_subspace::<F>(basis, size)?;
         let kind = structured_kind::<F>(size, basis, Elem::<F>::ZERO, false);
         Ok(Self { points, kind })
@@ -488,19 +507,23 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, or — when the `fft` feature is enabled — exceeds the
-    /// field's plan cap.
+    /// Returns [`AllocationError`] when the point buffer cannot be reserved.
     ///
-    /// # Allocation
+    /// # Panics
     ///
-    /// The basis independence check is GF(2) elimination through `gfm`,
-    /// whose working buffers are allocated without a fallible path:
-    /// allocation failure aborts.
-    pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, DomainError> {
-        let log_size = validate_subspace_size::<F>(size)?;
+    /// Panics when `size` is zero, not a power of two, exceeds the field, or
+    /// — when the `fft` feature is enabled — exceeds the field's plan cap.
+    pub fn affine_coset(size: usize, shift: Elem<F>) -> Result<Self, AllocationError> {
+        let operation = "EvaluationDomain::affine_coset";
+        let log_size = validate_subspace_size::<F>(operation, size);
         let basis = default_bit_basis::<F>(log_size);
-        Self::affine_coset_with_basis(size, &basis, shift)
+        check_transform_cap::<F>(operation, size);
+        let mut points = enumerate_subspace::<F>(&basis, size)?;
+        for point in &mut points {
+            *point = fgf::FieldElem::add(shift, *point);
+        }
+        let kind = structured_kind::<F>(size, &basis, shift, true);
+        Ok(Self { points, kind })
     }
 
     /// Construct an affine coset `shift + span(basis[..log_size(size)])`
@@ -508,27 +531,31 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError`] when `size` is not a power of two, exceeds
-    /// the field, the basis prefix is too short or dependent, or exceeds
-    /// the field's plan cap.
+    /// Returns [`SubspaceDomainError::DependentBasis`] when the supplied
+    /// basis elements are GF(2)-dependent, and
+    /// [`SubspaceDomainError::Allocation`] when the point buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `size` is zero, not a power of two, exceeds the field or
+    /// its plan cap, and when the basis prefix is shorter than
+    /// `log2(size)`. Also panics if `butterfly-fft` rejects a basis that
+    /// this crate's independence check accepted.
     ///
     /// # Allocation
     ///
     /// The basis independence check is GF(2) elimination through `gfm`,
     /// whose working buffers are allocated without a fallible path:
     /// allocation failure aborts.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `butterfly-fft` rejects a basis that this crate's
-    /// independence check accepted.
     pub fn affine_coset_with_basis(
         size: usize,
         basis: &[Elem<F>],
         shift: Elem<F>,
-    ) -> Result<Self, DomainError> {
-        validate_basis::<F>(size, basis)?;
-        check_transform_cap::<F>(size)?;
+    ) -> Result<Self, SubspaceDomainError> {
+        let operation = "EvaluationDomain::affine_coset_with_basis";
+        validate_basis::<F>(operation, size, basis)?;
+        check_transform_cap::<F>(operation, size);
         let mut points = enumerate_subspace::<F>(basis, size)?;
         for point in &mut points {
             *point = fgf::FieldElem::add(shift, *point);
@@ -604,7 +631,7 @@ fn evaluate_arbitrary_into<F: FieldBuffer>(
     points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
     values: &mut Vec<Elem<F>>,
-) -> Result<(), EvalError> {
+) -> Result<(), AllocationError> {
     if points.len() < crate::eval::multipoint::MULTIPOINT_EVAL_CROSSOVER {
         values.clear();
         values.extend(
@@ -616,7 +643,6 @@ fn evaluate_arbitrary_into<F: FieldBuffer>(
         Ok(())
     } else {
         crate::eval::multipoint::evaluate_multipoint_into(values, polynomial, points, scratch)
-            .map_err(EvalError::Polynomial)
     }
 }
 
@@ -624,17 +650,14 @@ fn interpolate_arbitrary<F: FieldBuffer>(
     points: &[Elem<F>],
     values: &[Elem<F>],
     output: &mut Polynomial<F>,
-) -> Result<(), EvalError> {
-    if values.len() != points.len() {
-        return Err(EvalError::Domain(DomainError::LengthMismatch {
-            expected: points.len(),
-            found: values.len(),
-        }));
-    }
+) -> Result<(), AllocationError> {
+    require_len("interpolate_arbitrary: values", points.len(), values.len());
     if points.len() <= crate::eval::newton::NEWTON_INTERPOLATION_CROSSOVER {
         crate::eval::newton::interpolate_newton_into(output, points, values)
+            .map_err(ArbitraryDomainError::into_allocation)
     } else {
-        let interpolant = crate::eval::multipoint::interpolate_lagrange(points, values)?;
+        let interpolant = crate::eval::multipoint::interpolate_lagrange(points, values)
+            .map_err(ArbitraryDomainError::into_allocation)?;
         output.assign_from(&interpolant);
         Ok(())
     }
@@ -642,39 +665,42 @@ fn interpolate_arbitrary<F: FieldBuffer>(
 
 /// Validate an arbitrary support: nonempty, within field capacity,
 /// pairwise distinct.
-fn validate_points<F: FieldBuffer>(points: &[Elem<F>]) -> Result<(), DomainError> {
-    if points.is_empty() {
-        return Err(DomainError::Config(ConfigError::ZeroParameter {
-            parameter: "evaluation-domain length",
-        }));
-    }
-    if points.len() as u128 > F::ORDER {
-        return Err(DomainError::Config(ConfigError::FieldCapacityExceeded {
-            points: points.len(),
-            field_order: F::ORDER,
-        }));
-    }
+fn validate_points<F: FieldBuffer>(points: &[Elem<F>]) -> Result<(), ArbitraryDomainError> {
+    assert!(
+        !points.is_empty(),
+        "EvaluationDomain::arbitrary: points must be nonempty"
+    );
+    assert!(
+        points.len() as u128 <= F::ORDER,
+        "EvaluationDomain::arbitrary: {} points exceed the field capacity of {} elements",
+        points.len(),
+        F::ORDER
+    );
     if let Some((first, second)) = crate::eval::duplicate::find_duplicate::<F>(points) {
-        return Err(DomainError::DuplicatePoint { first, second });
+        return Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
+            first,
+            second,
+        }));
     }
     Ok(())
 }
 
 /// Validate a subspace size: a power of two within the field capacity.
-fn validate_subspace_size<F: FieldBuffer>(size: usize) -> Result<u32, DomainError> {
-    if size == 0 || !size.is_power_of_two() {
-        return Err(DomainError::NotSubspace {
-            size,
-            limit: F::ORDER.min(usize::MAX as u128) as usize,
-        });
-    }
-    if size as u128 > F::ORDER {
-        return Err(DomainError::Config(ConfigError::FieldCapacityExceeded {
-            points: size,
-            field_order: F::ORDER,
-        }));
-    }
-    Ok(size.trailing_zeros())
+///
+/// # Panics
+///
+/// Panics when the size is zero, not a power of two, or beyond the field.
+fn validate_subspace_size<F: FieldBuffer>(operation: &'static str, size: usize) -> u32 {
+    assert!(
+        size != 0 && size.is_power_of_two(),
+        "{operation}: subspace size {size} is not a power of two"
+    );
+    assert!(
+        size as u128 <= F::ORDER,
+        "{operation}: subspace size {size} exceeds the field capacity of {} elements",
+        F::ORDER
+    );
+    size.trailing_zeros()
 }
 
 /// Validate an explicit basis prefix for a subspace of `size` points:
@@ -682,23 +708,22 @@ fn validate_subspace_size<F: FieldBuffer>(size: usize) -> Result<u32, DomainErro
 ///
 /// The caller's `BinaryField + FieldBuffer` bound makes the additive
 /// geometry well-formed; only the size and the basis remain to check.
+///
+/// # Panics
+///
+/// Panics when the size is zero, not a power of two, beyond the field, or
+/// when the basis prefix is shorter than `log2(size)`.
 fn validate_basis<F: BinaryField + FieldBuffer>(
+    operation: &'static str,
     size: usize,
     basis: &[Elem<F>],
-) -> Result<(), DomainError> {
-    if size == 0 || !size.is_power_of_two() {
-        return Err(DomainError::NotSubspace {
-            size,
-            limit: F::ORDER.min(usize::MAX as u128) as usize,
-        });
-    }
-    let log_size = size.trailing_zeros() as usize;
-    if basis.len() < log_size {
-        return Err(DomainError::NotSubspace {
-            size,
-            limit: 1 << log_size,
-        });
-    }
+) -> Result<(), SubspaceDomainError> {
+    let log_size = validate_subspace_size::<F>(operation, size) as usize;
+    assert!(
+        basis.len() >= log_size,
+        "{operation}: subspace basis holds {} elements, needs {log_size}",
+        basis.len()
+    );
     // GF(2) independence: one bit row per basis element, laid out in the
     // field's coordinate word (`to_index`, bit `c` of the row is coordinate
     // `c`), then a `gfm::bits` rank. A rank below the requested dimension
@@ -713,10 +738,9 @@ fn validate_basis<F: BinaryField + FieldBuffer>(
         .expect("a 128-bit field degree keeps the GF(2) basis matrix addressable");
     let mut scratch = PleScratch::new();
     if Ple::decompose(matrix, &mut scratch).rank() != log_size {
-        return Err(DomainError::NotSubspace {
+        return Err(SubspaceDomainError::DependentBasis(DependentBasisError {
             size,
-            limit: 1 << log_size,
-        });
+        }));
     }
     Ok(())
 }
@@ -726,20 +750,21 @@ fn validate_basis<F: BinaryField + FieldBuffer>(
 ///
 /// The cap belongs to the `fft` build's `butterfly-fft` plan; without that
 /// feature every power-of-two size within the field is representable.
+///
+/// # Panics
+///
+/// Panics when `size` exceeds the transform plan cap.
 #[cfg(feature = "fft")]
-fn check_transform_cap<F: BinaryField + FieldBuffer>(size: usize) -> Result<(), DomainError> {
+fn check_transform_cap<F: BinaryField + FieldBuffer>(operation: &'static str, size: usize) {
     let cap = TransformPlan::<F>::MAX_SIZE;
-    if size > cap {
-        return Err(DomainError::TransformPlan { size, cap });
-    }
-    Ok(())
+    assert!(
+        size <= cap,
+        "{operation}: subspace size {size} exceeds the transform plan cap {cap}"
+    );
 }
 
 #[cfg(not(feature = "fft"))]
-#[allow(clippy::extra_unused_type_parameters, clippy::unnecessary_wraps)]
-fn check_transform_cap<F: BinaryField + FieldBuffer>(_size: usize) -> Result<(), DomainError> {
-    Ok(())
-}
+fn check_transform_cap<F: BinaryField + FieldBuffer>(_operation: &'static str, _size: usize) {}
 
 /// Build the structured execution state for a size and basis that passed
 /// [`check_transform_cap`] and `validate_basis`; both callers run those
@@ -789,15 +814,15 @@ fn default_bit_basis<F: FieldBuffer>(log_size: u32) -> Vec<Elem<F>> {
 fn enumerate_subspace<F: FieldBuffer>(
     basis: &[Elem<F>],
     size: usize,
-) -> Result<Vec<Elem<F>>, DomainError> {
+) -> Result<Vec<Elem<F>>, AllocationError> {
     let mut points = Vec::new();
-    points.try_reserve_exact(size).map_err(|_| {
-        DomainError::Config(ConfigError::AllocationFailed {
+    points
+        .try_reserve_exact(size)
+        .map_err(|_| AllocationError {
             context: "subspace points",
             elements: size,
             element_size: core::mem::size_of::<Elem<F>>(),
-        })
-    })?;
+        })?;
     for index in 0..size {
         let mut element = Elem::<F>::ZERO;
         let mut remaining = index;

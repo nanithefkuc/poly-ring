@@ -3,7 +3,10 @@
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
-use crate::error::PolynomialError;
+use crate::error::{
+    AllocationError, ConstantModulusError, DivisionByZeroError, InverseError, ModulusError,
+    NotInvertibleError, RemainderError,
+};
 
 use super::Polynomial;
 
@@ -48,12 +51,12 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] for the zero polynomial and
-    /// [`PolynomialError::ConstantModulus`] for a nonzero constant.
-    pub fn new(modulus: &Polynomial<F>) -> Result<Self, PolynomialError> {
+    /// Returns [`ModulusError::ZeroModulus`] for the zero polynomial and
+    /// [`ModulusError::ConstantModulus`] for a nonzero constant.
+    pub fn new(modulus: &Polynomial<F>) -> Result<Self, ModulusError> {
         match modulus.degree() {
-            None => Err(PolynomialError::DivisionByZero),
-            Some(0) => Err(PolynomialError::ConstantModulus),
+            None => Err(ModulusError::ZeroModulus(DivisionByZeroError)),
+            Some(0) => Err(ModulusError::ConstantModulus(ConstantModulusError)),
             Some(_) => Ok(Self {
                 modulus: modulus.monic(),
             }),
@@ -76,8 +79,8 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when division or output growth fails.
-    pub fn reduce(&self, value: &Polynomial<F>) -> Result<Polynomial<F>, PolynomialError> {
+    /// Returns [`AllocationError`] when division or output growth fails.
+    pub fn reduce(&self, value: &Polynomial<F>) -> Result<Polynomial<F>, AllocationError> {
         let mut scratch = self.scratch();
         let mut output = Polynomial::zero();
         self.reduce_into(value, &mut scratch, &mut output)?;
@@ -88,27 +91,29 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when division or output growth fails.
+    /// Returns [`AllocationError`] when division or output growth fails.
     pub fn reduce_into(
         &self,
         value: &Polynomial<F>,
         scratch: &mut ModulusScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), PolynomialError> {
-        value.div_rem_into(&self.modulus, &mut scratch.quotient, output)
+    ) -> Result<(), AllocationError> {
+        value
+            .div_rem_into(&self.modulus, &mut scratch.quotient, output)
+            .map_err(RemainderError::into_allocation)
     }
 
     /// Return `left * right` in the quotient ring.
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when multiplication, reduction, or output
+    /// Returns [`AllocationError`] when multiplication, reduction, or output
     /// growth fails.
     pub fn multiply(
         &self,
         left: &Polynomial<F>,
         right: &Polynomial<F>,
-    ) -> Result<Polynomial<F>, PolynomialError> {
+    ) -> Result<Polynomial<F>, AllocationError> {
         let mut scratch = self.scratch();
         let mut output = Polynomial::zero();
         self.multiply_into(left, right, &mut scratch, &mut output)?;
@@ -119,7 +124,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when multiplication, reduction, or output
+    /// Returns [`AllocationError`] when multiplication, reduction, or output
     /// growth fails.
     pub fn multiply_into(
         &self,
@@ -127,7 +132,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         right: &Polynomial<F>,
         scratch: &mut ModulusScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         multiply_reduce(
             &self.modulus,
             output,
@@ -143,7 +148,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     /// # Errors
     ///
     /// As [`Self::multiply`].
-    pub fn square(&self, value: &Polynomial<F>) -> Result<Polynomial<F>, PolynomialError> {
+    pub fn square(&self, value: &Polynomial<F>) -> Result<Polynomial<F>, AllocationError> {
         self.multiply(value, value)
     }
 
@@ -157,7 +162,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         value: &Polynomial<F>,
         scratch: &mut ModulusScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         self.multiply_into(value, value, scratch, output)
     }
 
@@ -165,13 +170,13 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when multiplication, reduction, or output
+    /// Returns [`AllocationError`] when multiplication, reduction, or output
     /// growth fails.
     pub fn pow(
         &self,
         value: &Polynomial<F>,
         exponent: u128,
-    ) -> Result<Polynomial<F>, PolynomialError> {
+    ) -> Result<Polynomial<F>, AllocationError> {
         let mut scratch = self.scratch();
         let mut output = Polynomial::zero();
         self.pow_into(value, exponent, &mut scratch, &mut output)?;
@@ -182,7 +187,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when multiplication, reduction, or output
+    /// Returns [`AllocationError`] when multiplication, reduction, or output
     /// growth fails.
     pub fn pow_into(
         &self,
@@ -190,9 +195,11 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         mut exponent: u128,
         scratch: &mut ModulusScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         scratch.accumulator.assign_coefficients(&[Elem::<F>::ONE])?;
-        value.div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.base)?;
+        value
+            .div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.base)
+            .map_err(RemainderError::into_allocation)?;
         while exponent != 0 {
             if exponent & 1 != 0 {
                 multiply_reduce(
@@ -226,9 +233,9 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::NotInvertibleModulo`] when `value` and the
-    /// modulus are not coprime, or propagates arithmetic and storage failures.
-    pub fn inverse(&self, value: &Polynomial<F>) -> Result<Polynomial<F>, PolynomialError> {
+    /// Returns [`InverseError::NotInvertible`] when `value` and the modulus
+    /// are not coprime, or [`InverseError::Allocation`] on a storage failure.
+    pub fn inverse(&self, value: &Polynomial<F>) -> Result<Polynomial<F>, InverseError> {
         let mut scratch = self.scratch();
         let mut output = Polynomial::zero();
         self.inverse_into(value, &mut scratch, &mut output)?;
@@ -239,25 +246,26 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::NotInvertibleModulo`] when `value` and the
-    /// modulus are not coprime, or propagates arithmetic and storage failures.
+    /// Returns [`InverseError::NotInvertible`] when `value` and the modulus
+    /// are not coprime, or [`InverseError::Allocation`] on a storage failure.
     pub fn inverse_into(
         &self,
         value: &Polynomial<F>,
         scratch: &mut ModulusScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), InverseError> {
         scratch.r_old.assign_from(&self.modulus);
-        value.div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.r)?;
+        value
+            .div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.r)
+            .map_err(RemainderError::into_allocation)?;
         scratch.s_old.set_zero();
         scratch.s.assign_coefficients(&[Elem::<F>::ONE])?;
 
         while !scratch.r.is_zero() {
-            scratch.r_old.div_rem_into(
-                &scratch.r,
-                &mut scratch.quotient,
-                &mut scratch.remainder,
-            )?;
+            scratch
+                .r_old
+                .div_rem_into(&scratch.r, &mut scratch.quotient, &mut scratch.remainder)
+                .map_err(RemainderError::into_allocation)?;
             scratch
                 .quotient
                 .multiply_into(&scratch.s, &mut scratch.product)?;
@@ -270,13 +278,14 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         }
 
         if scratch.r_old.degree() != Some(0) {
-            return Err(PolynomialError::NotInvertibleModulo);
+            return Err(InverseError::NotInvertible(NotInvertibleError));
         }
         let unit = scratch.r_old.coefficient(0);
         scratch.s_old.scale_assign(unit.inv());
         scratch
             .s_old
-            .div_rem_into(&self.modulus, &mut scratch.quotient, output)?;
+            .div_rem_into(&self.modulus, &mut scratch.quotient, output)
+            .map_err(RemainderError::into_allocation)?;
         Ok(())
     }
 
@@ -284,13 +293,13 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when multiplication, reduction, or output
+    /// Returns [`AllocationError`] when multiplication, reduction, or output
     /// growth fails.
     pub fn compose(
         &self,
         outer: &Polynomial<F>,
         inner: &Polynomial<F>,
-    ) -> Result<Polynomial<F>, PolynomialError> {
+    ) -> Result<Polynomial<F>, AllocationError> {
         let mut scratch = self.scratch();
         let mut output = Polynomial::zero();
         self.compose_into(outer, inner, &mut scratch, &mut output)?;
@@ -301,7 +310,7 @@ impl<F: FieldBuffer> ModulusPlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError`] when multiplication, reduction, or output
+    /// Returns [`AllocationError`] when multiplication, reduction, or output
     /// growth fails.
     pub fn compose_into(
         &self,
@@ -309,8 +318,10 @@ impl<F: FieldBuffer> ModulusPlan<F> {
         inner: &Polynomial<F>,
         scratch: &mut ModulusScratch<F>,
         output: &mut Polynomial<F>,
-    ) -> Result<(), PolynomialError> {
-        inner.div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.base)?;
+    ) -> Result<(), AllocationError> {
+        inner
+            .div_rem_into(&self.modulus, &mut scratch.quotient, &mut scratch.base)
+            .map_err(RemainderError::into_allocation)?;
         scratch.accumulator.set_zero();
         for coefficient in outer.coefficients().rev() {
             multiply_reduce(
@@ -366,7 +377,9 @@ fn multiply_reduce<F: FieldBuffer>(
     right: &Polynomial<F>,
     product: &mut Polynomial<F>,
     quotient: &mut Polynomial<F>,
-) -> Result<(), PolynomialError> {
+) -> Result<(), AllocationError> {
     left.multiply_into(right, product)?;
-    product.div_rem_into(modulus, quotient, output)
+    product
+        .div_rem_into(modulus, quotient, output)
+        .map_err(RemainderError::into_allocation)
 }

@@ -4,8 +4,9 @@ use crate::fields::{Gf8B, Gf16};
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{
-    RootError, poly::Polynomial, roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
-    roots::roth_ruckenstein_roots, roots::roth_ruckenstein_roots_into,
+    ResourceLimitError, RothRuckensteinError, ZeroBivariatePolynomialError, poly::Polynomial,
+    roots::RothRuckensteinLimits, roots::RothRuckensteinScratch, roots::roth_ruckenstein_roots,
+    roots::roth_ruckenstein_roots_into,
 };
 
 use crate::oracles;
@@ -104,11 +105,11 @@ fn tight_output_limit_names_resource_and_counts() {
     let rows = bivariate_with_roots::<Gf8B>(&[&root_a, &root_b]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 3, RothRuckensteinLimits::new(100_000, 1)).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein output roots",
             required: 2,
             limit: 1,
-        })
+        }))
     );
 }
 
@@ -120,11 +121,11 @@ fn tight_work_limit_fails_the_first_expansion() {
     let rows = bivariate_with_roots::<Gf8B>(&[&root_a, &root_b]);
     assert_eq!(
         roth_ruckenstein_roots(&rows, 3, RothRuckensteinLimits::new(1, 64)).map(|_| ()),
-        Err(RootError::ResourceLimitExceeded {
+        Err(RothRuckensteinError::ResourceLimit(ResourceLimitError {
             resource: "Roth–Ruckenstein work items",
             required: 2,
             limit: 1,
-        })
+        }))
     );
 }
 
@@ -176,7 +177,9 @@ fn all_zero_rows_are_rejected() {
     let rows = vec![Polynomial::<Gf8B>::zero(), Polynomial::<Gf8B>::zero()];
     assert_eq!(
         roth_ruckenstein_roots(&rows, 2, RothRuckensteinLimits::new(10_000, 64)).map(|_| ()),
-        Err(RootError::ZeroBivariatePolynomial)
+        Err(RothRuckensteinError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
     );
 }
 

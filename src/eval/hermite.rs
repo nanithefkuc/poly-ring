@@ -11,7 +11,9 @@
 
 use alloc::vec::Vec;
 
-use crate::error::{ConfigError, HermiteError};
+use crate::error::{
+    AllocationError, DivisionError, DuplicatePointError, HermiteError, RemainderError,
+};
 use crate::jet::JetPlan;
 use crate::poly::{Polynomial, PolynomialField};
 use fgf::{Elem, FieldElem};
@@ -56,24 +58,26 @@ impl<F: PolynomialField> HermitePlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HermiteError::LengthMismatch`] when the slices disagree in
-    /// length, [`HermiteError::DuplicatePoint`] when two entries share a
-    /// point and both weights are positive, [`HermiteError::Config`] for
-    /// geometry overflow or a failed reservation, and the polynomial or jet
-    /// errors of the CRT preparation.
+    /// Returns [`HermiteError::DuplicatePoint`] when two entries share a
+    /// point and both weights are positive, and
+    /// [`HermiteError::Allocation`] on a failed reservation.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the slices disagree in length or the total weight cannot
+    /// be represented, before any mutation.
     pub fn new(points: &[Elem<F>], multiplicities: &[usize]) -> Result<Self, HermiteError> {
-        if points.len() != multiplicities.len() {
-            return Err(HermiteError::LengthMismatch {
-                expected: points.len(),
-                actual: multiplicities.len(),
-            });
-        }
+        crate::geometry::require_len(
+            "HermitePlan::new: multiplicities",
+            points.len(),
+            multiplicities.len(),
+        );
 
         // Store the points once: they are the field values every modulus
         // and point comparison reads.
         let mut stored_points = Vec::new();
         stored_points.try_reserve_exact(points.len()).map_err(|_| {
-            HermiteError::Config(ConfigError::AllocationFailed {
+            HermiteError::Allocation(AllocationError {
                 context: "Hermite points",
                 elements: points.len(),
                 element_size: core::mem::size_of::<Elem<F>>(),
@@ -84,7 +88,7 @@ impl<F: PolynomialField> HermitePlan<F> {
         // Checked offsets and total weight.
         let mut offsets = Vec::new();
         offsets.try_reserve_exact(points.len() + 1).map_err(|_| {
-            HermiteError::Config(ConfigError::AllocationFailed {
+            HermiteError::Allocation(AllocationError {
                 context: "Hermite offsets",
                 elements: points.len() + 1,
                 element_size: core::mem::size_of::<usize>(),
@@ -93,11 +97,9 @@ impl<F: PolynomialField> HermitePlan<F> {
         let mut total_weight = 0_usize;
         offsets.push(0);
         for &weight in multiplicities {
-            total_weight = total_weight
-                .checked_add(weight)
-                .ok_or(HermiteError::Config(ConfigError::GeometryOverflow {
-                    context: "total multiplicity weight",
-                }))?;
+            total_weight = total_weight.checked_add(weight).unwrap_or_else(|| {
+                panic!("HermitePlan::new: total multiplicity weight exceeds the address space")
+            });
             offsets.push(total_weight);
         }
 
@@ -110,7 +112,10 @@ impl<F: PolynomialField> HermitePlan<F> {
             if let Some(first) = (0..second).find(|&first| {
                 multiplicities[first] > 0 && stored_points[first] == stored_points[second]
             }) {
-                return Err(HermiteError::DuplicatePoint { first, second });
+                return Err(HermiteError::DuplicatePoint(DuplicatePointError {
+                    first,
+                    second,
+                }));
             }
         }
 
@@ -130,7 +135,7 @@ impl<F: PolynomialField> HermitePlan<F> {
         // negated point turns the local jet back into the local remainder.
         let mut translations = Vec::new();
         translations.try_reserve_exact(moduli.len()).map_err(|_| {
-            HermiteError::Config(ConfigError::AllocationFailed {
+            HermiteError::Allocation(AllocationError {
                 context: "Hermite jet translations",
                 elements: moduli.len(),
                 element_size: core::mem::size_of::<JetPlan<F>>(),
@@ -148,7 +153,7 @@ impl<F: PolynomialField> HermitePlan<F> {
             stored
                 .try_reserve_exact(multiplicities.len())
                 .map_err(|_| {
-                    HermiteError::Config(ConfigError::AllocationFailed {
+                    HermiteError::Allocation(AllocationError {
                         context: "Hermite multiplicities",
                         elements: multiplicities.len(),
                         element_size: core::mem::size_of::<usize>(),
@@ -208,16 +213,18 @@ impl<F: PolynomialField> HermitePlan<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`HermiteError::LengthMismatch`] when `values` does not hold
-    /// exactly the total weight, and the polynomial, jet, geometry, or
-    /// allocation errors of the reconstruction.
-    pub fn interpolate(&self, values: &[Elem<F>]) -> Result<Polynomial<F>, HermiteError> {
-        if values.len() != self.total_weight {
-            return Err(HermiteError::LengthMismatch {
-                expected: self.total_weight,
-                actual: values.len(),
-            });
-        }
+    /// Returns [`AllocationError`] when a reconstruction buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `values` does not hold exactly the total weight.
+    pub fn interpolate(&self, values: &[Elem<F>]) -> Result<Polynomial<F>, AllocationError> {
+        crate::geometry::require_len(
+            "HermitePlan::interpolate: values",
+            self.total_weight,
+            values.len(),
+        );
         if self.total_weight == 0 {
             return Ok(Polynomial::zero());
         }
@@ -237,12 +244,13 @@ impl<F: PolynomialField> HermitePlan<F> {
                 &values[offset..offset + weight],
                 &mut scratch,
                 &mut translated,
-            )?;
+            );
             let local = Polynomial::from_coefficients(&translated)?;
             result = result.add(
                 &local
                     .multiply(&self.weights[slot])?
-                    .remainder(&self.product)?,
+                    .remainder(&self.product)
+                    .map_err(RemainderError::into_allocation)?,
             )?;
             slot += 1;
         }
@@ -256,15 +264,15 @@ impl<F: PolynomialField> HermitePlan<F> {
 fn weighted_moduli<F: PolynomialField>(
     points: &[Elem<F>],
     multiplicities: &[usize],
-) -> Result<Vec<Polynomial<F>>, HermiteError> {
+) -> Result<Vec<Polynomial<F>>, AllocationError> {
     let mut moduli = Vec::new();
-    moduli.try_reserve_exact(points.len()).map_err(|_| {
-        HermiteError::Config(ConfigError::AllocationFailed {
+    moduli
+        .try_reserve_exact(points.len())
+        .map_err(|_| AllocationError {
             context: "Hermite moduli",
             elements: points.len(),
             element_size: core::mem::size_of::<Polynomial<F>>(),
-        })
-    })?;
+        })?;
     for (point, &weight) in points.iter().zip(multiplicities) {
         if weight == 0 {
             continue;
@@ -285,29 +293,33 @@ fn weighted_moduli<F: PolynomialField>(
 /// distinct points), so the Bézout relation of `(M_i, m_i)` has a constant
 /// gcd; its cofactor rescaled by the inverse of that constant is
 /// `M_i^{-1} mod m_i`. A non-constant or zero gcd would mean the moduli
-/// share a factor and the division contract is broken — that is a
-/// [`PolynomialError::NonExactDivision`] failure, never an invented
-/// inverse.
+/// share a factor and the division contract is broken — an internal
+/// invariant violation, never an invented inverse.
 fn crt_weights<F: PolynomialField>(
     moduli: &[Polynomial<F>],
     product: &Polynomial<F>,
-) -> Result<Vec<Polynomial<F>>, HermiteError> {
+) -> Result<Vec<Polynomial<F>>, AllocationError> {
     let mut weights = Vec::new();
-    weights.try_reserve_exact(moduli.len()).map_err(|_| {
-        HermiteError::Config(ConfigError::AllocationFailed {
+    weights
+        .try_reserve_exact(moduli.len())
+        .map_err(|_| AllocationError {
             context: "Hermite CRT weights",
             elements: moduli.len(),
             element_size: core::mem::size_of::<Polynomial<F>>(),
-        })
-    })?;
+        })?;
     for modulus in moduli {
-        let cofactor = product.divide_exact(modulus)?;
+        let cofactor = product
+            .divide_exact(modulus)
+            .map_err(DivisionError::into_allocation)?;
         let relation = cofactor.extended_gcd(modulus)?;
         debug_assert_eq!(relation.gcd.degree(), Some(0));
         let unit = relation.gcd.coefficient(0);
         debug_assert!(!unit.is_zero());
         let inverse = relation.a_cofactor.scaled(unit.inv());
-        let weight = cofactor.multiply(&inverse)?.remainder(product)?;
+        let weight = cofactor
+            .multiply(&inverse)?
+            .remainder(product)
+            .map_err(RemainderError::into_allocation)?;
         weights.push(weight);
     }
     Ok(weights)

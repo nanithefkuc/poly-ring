@@ -6,7 +6,7 @@ use fgf::ops;
 use fgf::{Elem, Field, FieldElem};
 use fgf::{FieldBuffer, backend_for};
 
-use crate::error::{ConfigError, PolynomialError};
+use crate::error::{AllocationError, ComposeModError};
 use crate::fields::characteristic;
 use crate::geometry::checked_product;
 
@@ -19,9 +19,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
+    /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
-    pub fn add_assign(&mut self, other: &Self) -> Result<(), PolynomialError> {
+    pub fn add_assign(&mut self, other: &Self) -> Result<(), AllocationError> {
         self.add_scaled_assign(Elem::<F>::ONE, other)
     }
 
@@ -29,9 +29,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
+    /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
-    pub fn add(&self, other: &Self) -> Result<Self, PolynomialError> {
+    pub fn add(&self, other: &Self) -> Result<Self, AllocationError> {
         let mut result = self.clone();
         result.add_assign(other)?;
         Ok(result)
@@ -41,9 +41,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
+    /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
-    pub fn sub_assign(&mut self, other: &Self) -> Result<(), PolynomialError> {
+    pub fn sub_assign(&mut self, other: &Self) -> Result<(), AllocationError> {
         self.add_scaled_assign(Elem::<F>::ONE.neg(), other)
     }
 
@@ -51,9 +51,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
+    /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
-    pub fn sub(&self, other: &Self) -> Result<Self, PolynomialError> {
+    pub fn sub(&self, other: &Self) -> Result<Self, AllocationError> {
         let mut result = self.clone();
         result.sub_assign(other)?;
         Ok(result)
@@ -63,38 +63,48 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
+    /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
     pub fn add_scaled_assign(
         &mut self,
         scale: Elem<F>,
         other: &Self,
-    ) -> Result<(), PolynomialError> {
-        self.add_scaled_packed_at(scale, other.as_packed(), 0)
+    ) -> Result<(), AllocationError> {
+        self.add_scaled_packed_at("Polynomial::add_scaled_assign", scale, other.as_packed(), 0)
     }
 
     /// Add `scale * X^shift * other` in place.
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
+    /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the shifted coefficient count or byte offset is not
+    /// representable.
     pub fn add_scaled_shifted_assign(
         &mut self,
         scale: Elem<F>,
         other: &Self,
         shift: usize,
-    ) -> Result<(), PolynomialError> {
-        self.add_scaled_packed_at(scale, other.as_packed(), shift)
+    ) -> Result<(), AllocationError> {
+        self.add_scaled_packed_at(
+            "Polynomial::add_scaled_shifted_assign",
+            scale,
+            other.as_packed(),
+            shift,
+        )
     }
 
     /// Return `self + scale * other`.
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the widened buffer cannot be
+    /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
-    pub fn add_scaled(&self, scale: Elem<F>, other: &Self) -> Result<Self, PolynomialError> {
+    pub fn add_scaled(&self, scale: Elem<F>, other: &Self) -> Result<Self, AllocationError> {
         let mut result = self.clone();
         result.add_scaled_assign(scale, other)?;
         Ok(result)
@@ -143,14 +153,24 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the shifted buffer cannot be
+    /// Returns [`AllocationError`] when the shifted buffer cannot be
     /// reserved.
-    pub fn shifted(&self, amount: usize) -> Result<Self, PolynomialError> {
+    ///
+    /// # Panics
+    ///
+    /// Panics when the shifted coefficient count or byte offset is not
+    /// representable.
+    pub fn shifted(&self, amount: usize) -> Result<Self, AllocationError> {
         if self.is_zero() {
             return Ok(Self::zero());
         }
         let mut result = Self::zero();
-        result.add_scaled_packed_at(Elem::<F>::ONE, self.as_packed(), amount)?;
+        result.add_scaled_packed_at(
+            "Polynomial::shifted",
+            Elem::<F>::ONE,
+            self.as_packed(),
+            amount,
+        )?;
         Ok(result)
     }
 
@@ -158,9 +178,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the product buffer cannot be
+    /// Returns [`AllocationError`] when the product buffer cannot be
     /// reserved.
-    pub fn multiply_x_plus(&self, constant: Elem<F>) -> Result<Self, PolynomialError> {
+    pub fn multiply_x_plus(&self, constant: Elem<F>) -> Result<Self, AllocationError> {
         let mut result = self.shifted(1)?;
         result.add_scaled_assign(constant, self)?;
         Ok(result)
@@ -175,9 +195,13 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the product buffer cannot
-    /// be reserved.
-    pub fn multiply(&self, other: &Self) -> Result<Self, PolynomialError> {
+    /// Returns [`AllocationError`] when the product buffer cannot be
+    /// reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the product coefficient count is not representable.
+    pub fn multiply(&self, other: &Self) -> Result<Self, AllocationError> {
         if self.is_zero() || other.is_zero() {
             return Ok(Self::zero());
         }
@@ -185,9 +209,9 @@ impl<F: FieldBuffer> Polynomial<F> {
             .coefficient_count()
             .checked_add(other.coefficient_count())
             .and_then(|sum| sum.checked_sub(1))
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "polynomial product coefficients",
-            })?;
+            .unwrap_or_else(|| {
+                panic!("multiply: polynomial product coefficients exceed the address space")
+            });
         if let Some(coefficients) = super::convolution::oneshot_ntt_product::<F>(
             &self.coefficients,
             self.coefficient_count(),
@@ -208,13 +232,13 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the truncated product buffer
+    /// Returns [`AllocationError`] when the truncated product buffer
     /// cannot be reserved.
     pub fn multiply_truncated(
         &self,
         other: &Self,
         coefficient_count: usize,
-    ) -> Result<Self, PolynomialError> {
+    ) -> Result<Self, AllocationError> {
         let mut result = Self::zero();
         self.multiply_truncated_into(other, coefficient_count, &mut result)?;
         Ok(result)
@@ -234,13 +258,13 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the output vector cannot be
+    /// Returns [`AllocationError`] when the output vector cannot be
     /// reserved.
-    pub fn evaluate_many(&self, points: &[Elem<F>]) -> Result<Vec<Elem<F>>, PolynomialError> {
+    pub fn evaluate_many(&self, points: &[Elem<F>]) -> Result<Vec<Elem<F>>, AllocationError> {
         let mut values = Vec::new();
         values
             .try_reserve_exact(points.len())
-            .map_err(|_| ConfigError::AllocationFailed {
+            .map_err(|_| AllocationError {
                 context: "polynomial evaluations",
                 elements: points.len(),
                 element_size: core::mem::size_of::<Elem<F>>(),
@@ -290,9 +314,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the derivative buffer cannot
+    /// Returns [`AllocationError`] when the derivative buffer cannot
     /// be reserved.
-    pub fn hasse_derivative(&self, order: usize) -> Result<Self, PolynomialError> {
+    pub fn hasse_derivative(&self, order: usize) -> Result<Self, AllocationError> {
         if order >= self.coefficient_count() {
             return Ok(Self::zero());
         }
@@ -316,9 +340,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the derivative buffer cannot
+    /// Returns [`AllocationError`] when the derivative buffer cannot
     /// be reserved.
-    pub fn formal_derivative(&self) -> Result<Self, PolynomialError> {
+    pub fn formal_derivative(&self) -> Result<Self, AllocationError> {
         self.hasse_derivative(1)
     }
 
@@ -326,13 +350,13 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when an intermediate product
+    /// Returns [`AllocationError`] when an intermediate product
     /// buffer cannot be reserved.
     pub fn compose_linear(
         &self,
         constant: Elem<F>,
         linear: Elem<F>,
-    ) -> Result<Self, PolynomialError> {
+    ) -> Result<Self, AllocationError> {
         let affine = Self::from_coefficients(&[constant, linear])?;
         let mut result = Self::zero();
         for coefficient in self.coefficients().rev() {
@@ -349,9 +373,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when an intermediate product or
+    /// Returns [`AllocationError`] when an intermediate product or
     /// coefficient buffer cannot be reserved.
-    pub fn compose(&self, inner: &Self) -> Result<Self, PolynomialError> {
+    pub fn compose(&self, inner: &Self) -> Result<Self, AllocationError> {
         let mut result = Self::zero();
         for coefficient in self.coefficients().rev() {
             result = result.multiply(inner)?;
@@ -367,20 +391,20 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::DivisionByZero`] or
-    /// [`PolynomialError::ConstantModulus`] for an invalid modulus, or
-    /// propagates arithmetic and storage failures.
-    pub fn compose_mod(&self, inner: &Self, modulus: &Self) -> Result<Self, PolynomialError> {
-        super::quotient::ModulusPlan::new(modulus)?.compose(self, inner)
+    /// Returns [`ComposeModError::Modulus`] for an invalid modulus, or
+    /// propagates storage failures.
+    pub fn compose_mod(&self, inner: &Self, modulus: &Self) -> Result<Self, ComposeModError> {
+        let plan = super::quotient::ModulusPlan::new(modulus)?;
+        Ok(plan.compose(self, inner)?)
     }
 
     /// Return the square `self^2`.
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the square buffer cannot be
+    /// Returns [`AllocationError`] when the square buffer cannot be
     /// reserved.
-    pub fn square(&self) -> Result<Self, PolynomialError> {
+    pub fn square(&self) -> Result<Self, AllocationError> {
         let mut result = Self::zero();
         self.square_into(&mut result)?;
         Ok(result)
@@ -400,12 +424,12 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the packed buffer cannot be
+    /// Returns [`AllocationError`] when the packed buffer cannot be
     /// reserved.
-    pub fn assign_coefficients(&mut self, coefficients: &[Elem<F>]) -> Result<(), PolynomialError> {
+    pub fn assign_coefficients(&mut self, coefficients: &[Elem<F>]) -> Result<(), AllocationError> {
         self.set_zero();
         let byte_len =
-            checked_product("polynomial coefficient bytes", coefficients.len(), F::BYTES)?;
+            checked_product("polynomial coefficient bytes", coefficients.len(), F::BYTES);
         self.resize_coefficients(coefficients.len())?;
         ops::pack::<F>(&mut self.coefficients[..byte_len], coefficients);
         self.normalize();
@@ -419,9 +443,13 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the product buffer cannot be
+    /// Returns [`AllocationError`] when the product buffer cannot be
     /// reserved.
-    pub fn multiply_into(&self, other: &Self, out: &mut Self) -> Result<(), PolynomialError> {
+    ///
+    /// # Panics
+    ///
+    /// Panics when the product coefficient count is not representable.
+    pub fn multiply_into(&self, other: &Self, out: &mut Self) -> Result<(), AllocationError> {
         let output_count = match (self.coefficient_count(), other.coefficient_count()) {
             (0, _) | (_, 0) => {
                 out.set_zero();
@@ -430,9 +458,11 @@ impl<F: FieldBuffer> Polynomial<F> {
             (left, right) => left
                 .checked_add(right)
                 .and_then(|sum| sum.checked_sub(1))
-                .ok_or(ConfigError::GeometryOverflow {
-                    context: "polynomial product coefficients",
-                })?,
+                .unwrap_or_else(|| {
+                    panic!(
+                        "multiply_into: polynomial product coefficients exceed the address space"
+                    )
+                }),
         };
         self.multiply_truncated_into(other, output_count, out)
     }
@@ -449,9 +479,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the square buffer cannot be
+    /// Returns [`AllocationError`] when the square buffer cannot be
     /// reserved.
-    pub fn square_into(&self, out: &mut Self) -> Result<(), PolynomialError> {
+    pub fn square_into(&self, out: &mut Self) -> Result<(), AllocationError> {
         if characteristic::<F>() != 2 {
             return self.multiply_into(self, out);
         }
@@ -479,14 +509,18 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`PolynomialError::Config`] when the truncated product buffer
-    /// cannot be reserved.
+    /// Returns [`AllocationError`] when the truncated product buffer cannot
+    /// be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the full product coefficient count is not representable.
     pub fn multiply_truncated_into(
         &self,
         other: &Self,
         coefficient_count: usize,
         out: &mut Self,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         out.set_zero();
         if self.is_zero() || other.is_zero() || coefficient_count == 0 {
             return Ok(());
@@ -495,9 +529,11 @@ impl<F: FieldBuffer> Polynomial<F> {
             .coefficient_count()
             .checked_add(other.coefficient_count())
             .and_then(|sum| sum.checked_sub(1))
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "polynomial product coefficients",
-            })?;
+            .unwrap_or_else(|| {
+                panic!(
+                    "multiply_truncated_into: polynomial product coefficients exceed the address space"
+                )
+            });
         let output_count = coefficient_count.min(full_count);
         out.resize_coefficients(output_count)?;
 
@@ -512,6 +548,7 @@ impl<F: FieldBuffer> Polynomial<F> {
             }
             let source_count = source.coefficient_count().min(output_count - shift);
             out.add_scaled_packed_at_raw(
+                "Polynomial::multiply_truncated_into",
                 scale,
                 &source.as_packed()[..source_count * F::BYTES],
                 shift,
@@ -524,11 +561,12 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Add `scale * X^shift * source` and restore the canonical form.
     pub(crate) fn add_scaled_packed_at(
         &mut self,
+        operation: &'static str,
         scale: Elem<F>,
         source: &[u8],
         shift: usize,
-    ) -> Result<(), PolynomialError> {
-        self.add_scaled_packed_at_raw(scale, source, shift)?;
+    ) -> Result<(), AllocationError> {
+        self.add_scaled_packed_at_raw(operation, scale, source, shift)?;
         self.normalize();
         Ok(())
     }
@@ -536,26 +574,23 @@ impl<F: FieldBuffer> Polynomial<F> {
     #[inline]
     fn add_scaled_packed_at_raw(
         &mut self,
+        operation: &'static str,
         scale: Elem<F>,
         source: &[u8],
         shift: usize,
-    ) -> Result<(), PolynomialError> {
+    ) -> Result<(), AllocationError> {
         if source.is_empty() || scale.is_zero() {
             return Ok(());
         }
         debug_assert_eq!(source.len() % F::BYTES, 0);
         let source_count = source.len() / F::BYTES;
-        let required = shift
-            .checked_add(source_count)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "shifted polynomial coefficient count",
-            })?;
+        let required = shift.checked_add(source_count).unwrap_or_else(|| {
+            panic!("{operation}: shifted polynomial coefficient count exceeds the address space")
+        });
         self.resize_coefficients(required)?;
-        let start = shift
-            .checked_mul(F::BYTES)
-            .ok_or(ConfigError::GeometryOverflow {
-                context: "shifted polynomial byte offset",
-            })?;
+        let start = shift.checked_mul(F::BYTES).unwrap_or_else(|| {
+            panic!("{operation}: shifted polynomial byte offset exceeds the address space")
+        });
         let destination = &mut self.coefficients[start..start + source.len()];
         if use_packed_kernel::<F>(source.len()) {
             ops::mul_add::<F>(destination, scale, source);

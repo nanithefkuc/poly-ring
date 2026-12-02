@@ -9,6 +9,7 @@
 use crate::fields::{Gf8B, Gf8D, Gf16};
 #[cfg(feature = "fft")]
 use crate::fields::{Goldilocks, Mersenne31, QuadMersenne31};
+use crate::oracles::panics_with;
 use fgf::Elem;
 use fgf::FieldBuffer;
 use poly_ring::{poly::ConvolutionScratch, poly::Polynomial};
@@ -245,8 +246,8 @@ fn undersized_scratch_reports_capacity_violation() {
     let mut scratch = ConvolutionScratch::<Gf8B>::new(2, 2, batch).expect("small scratch");
     let full = left.coefficient_count() + right.coefficient_count() - 1;
     let mut output = vec![0_u8; full * batch * Gf8B::BYTES];
-    assert_eq!(
-        poly_ring::poly::multiply_rows_into(
+    panics_with("prepared operand coefficient capacity", || {
+        let _ = poly_ring::poly::multiply_rows_into(
             &mut output,
             &rows(&left, left.coefficient_count(), batch),
             left.coefficient_count(),
@@ -255,16 +256,8 @@ fn undersized_scratch_reports_capacity_violation() {
             batch,
             full,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(poly_ring::ProductError::Config(
-            poly_ring::ConfigError::ScratchTooSmall {
-                context: "prepared operand coefficient capacity",
-                required: 5,
-                available: 2,
-            }
-        ))
-    );
+        );
+    });
 }
 
 /// A short output buffer reports the byte-length mismatch exactly.
@@ -278,21 +271,18 @@ fn short_output_reports_buffer_length() {
             .expect("scratch");
     let full = left.coefficient_count() + right.coefficient_count() - 1;
     let mut output = vec![0_u8; full * batch * Gf8B::BYTES - 1];
-    let error = poly_ring::poly::multiply_rows_into(
-        &mut output,
-        &rows(&left, left.coefficient_count(), batch),
-        left.coefficient_count(),
-        &rows(&right, right.coefficient_count(), batch),
-        right.coefficient_count(),
-        batch,
-        full,
-        &mut scratch,
-    )
-    .expect_err("short output");
-    assert!(matches!(
-        error,
-        poly_ring::ProductError::Config(poly_ring::ConfigError::BufferLength { .. })
-    ));
+    panics_with("multiply_rows_into: output", || {
+        let _ = poly_ring::poly::multiply_rows_into(
+            &mut output,
+            &rows(&left, left.coefficient_count(), batch),
+            left.coefficient_count(),
+            &rows(&right, right.coefficient_count(), batch),
+            right.coefficient_count(),
+            batch,
+            full,
+            &mut scratch,
+        );
+    });
 }
 
 /// Empty and batch-zero geometries succeed without touching the engine.
@@ -398,11 +388,11 @@ fn auto_route_falls_back_past_plan_capacity() {
     assert_eq!(lane::<Gf8B>(&output, full, batch, 0), expected);
 }
 
-/// A forced transform route without a cached plan is an error carrying the
-/// product size, never a silent fallback.
+/// A forced transform route without a cached plan panics, never falling
+/// back silently.
 #[cfg(feature = "internals")]
 #[test]
-fn forced_transform_without_plan_is_an_error() {
+fn forced_transform_without_plan_panics() {
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
 
     // `Gf8D` caps its additive transform at the field order: a full product
@@ -415,8 +405,8 @@ fn forced_transform_without_plan_is_an_error() {
             .expect("scratch");
     let full = left.coefficient_count() + right.coefficient_count() - 1;
     let mut output = vec![0_u8; full * batch * Gf8D::BYTES];
-    assert_eq!(
-        multiply_rows_route_into(
+    panics_with("prepared plan", || {
+        let _ = multiply_rows_route_into(
             &mut output,
             &rows(&left, left.coefficient_count(), batch),
             left.coefficient_count(),
@@ -426,16 +416,8 @@ fn forced_transform_without_plan_is_an_error() {
             full,
             ProductRoute::Transform,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(poly_ring::ProductError::Config(
-            poly_ring::ConfigError::ScratchTooSmall {
-                context: "prepared transform plan",
-                required: full,
-                available: 0,
-            }
-        ))
-    );
+        );
+    });
 }
 
 /// The `Auto` batch route falls back to schoolbook when the plan cannot be

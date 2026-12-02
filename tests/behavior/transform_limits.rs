@@ -3,8 +3,10 @@
 #[cfg(feature = "fft")]
 use crate::fields::{Gf16, Gf32, Goldilocks};
 #[cfg(feature = "fft")]
+use crate::oracles::panics_with;
+#[cfg(feature = "fft")]
 use poly_ring::{
-    ConfigError, DomainError, ProductError, poly::ConvolutionScratch, poly::Polynomial,
+    PlanCapacityError, ProductError, poly::ConvolutionScratch, poly::Polynomial,
     poly::PolynomialProductScratch, poly::ProductStrategy, poly::multiply_batch_truncated_into,
     poly::multiply_rows_into,
 };
@@ -92,10 +94,10 @@ fn forced_afft_surfaces_the_plan_error() {
             &mut scratch
         )
         .map(|_| ()),
-        Err(ProductError::Plan {
+        Err(ProductError::PlanCapacity(PlanCapacityError {
             size: 1 << 17,
             cap: 1 << 16,
-        })
+        }))
     );
 }
 
@@ -152,8 +154,8 @@ fn unrepresentable_transform_geometry_falls_back_to_schoolbook() {
 
     let mut untouched = vec![0xA5_u8; full * Goldilocks::BYTES];
     let original = untouched.clone();
-    assert_eq!(
-        multiply_rows_route_into(
+    panics_with("prepared plan", || {
+        let _ = multiply_rows_route_into(
             &mut untouched,
             &left_rows,
             left.coefficient_count(),
@@ -163,14 +165,8 @@ fn unrepresentable_transform_geometry_falls_back_to_schoolbook() {
             full,
             ProductRoute::Transform,
             &mut scratch,
-        )
-        .map(|_| ()),
-        Err(ProductError::Config(ConfigError::ScratchTooSmall {
-            context: "prepared transform plan",
-            required: full,
-            available: 0,
-        }))
-    );
+        );
+    });
     assert_eq!(untouched, original);
 }
 
@@ -181,25 +177,16 @@ fn unrepresentable_transform_geometry_falls_back_to_schoolbook() {
 fn explicit_basis_constructors_reject_non_power_of_two_sizes() {
     use fgf::Elem;
 
-    assert_eq!(
-        poly_ring::eval::EvaluationDomain::<Gf16>::additive_subspace_with_basis(3, &[]).map(|_| ()),
-        Err(DomainError::NotSubspace {
-            size: 3,
-            limit: 65_536,
-        })
-    );
-    assert_eq!(
-        poly_ring::eval::EvaluationDomain::<Gf16>::affine_coset_with_basis(
+    panics_with("not a power of two", || {
+        let _ = poly_ring::eval::EvaluationDomain::<Gf16>::additive_subspace_with_basis(3, &[]);
+    });
+    panics_with("not a power of two", || {
+        let _ = poly_ring::eval::EvaluationDomain::<Gf16>::affine_coset_with_basis(
             3,
             &[],
-            Elem::<Gf16>::ZERO
-        )
-        .map(|_| ()),
-        Err(DomainError::NotSubspace {
-            size: 3,
-            limit: 65_536,
-        })
-    );
+            Elem::<Gf16>::ZERO,
+        );
+    });
 }
 
 /// Gf32 plan-cap fallback through the domain constructor: 2^21 points fit
@@ -208,11 +195,7 @@ fn explicit_basis_constructors_reject_non_power_of_two_sizes() {
 #[cfg(feature = "fft")]
 #[test]
 fn oversized_gf32_domain_reports_the_plan_failure() {
-    assert_eq!(
-        poly_ring::eval::EvaluationDomain::<Gf32>::additive_subspace(1 << 21).map(|_| ()),
-        Err(DomainError::TransformPlan {
-            size: 1 << 21,
-            cap: 1 << 20,
-        })
-    );
+    panics_with("transform plan cap", || {
+        let _ = poly_ring::eval::EvaluationDomain::<Gf32>::additive_subspace(1 << 21);
+    });
 }

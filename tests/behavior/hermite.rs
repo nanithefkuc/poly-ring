@@ -5,8 +5,12 @@
 //! plan under test alone.
 
 use crate::fields::{Gf8B, Mersenne31};
+use crate::oracles::panics_with;
 use fgf::{Elem, FieldElem};
-use poly_ring::{HermiteError, eval::HermitePlan, eval::interpolate_lagrange, poly::Polynomial};
+use poly_ring::{
+    DuplicatePointError, HermiteError, eval::HermitePlan, eval::interpolate_lagrange,
+    poly::Polynomial,
+};
 
 fn m31(value: u32) -> Elem<Mersenne31> {
     Elem::<Mersenne31>::from_raw(value)
@@ -88,10 +92,10 @@ fn degenerate_requests_hold_their_contracts() {
     let duplicate = HermitePlan::<Mersenne31>::new(&[m31(3), m31(3)], &[1, 2]);
     assert!(matches!(
         duplicate,
-        Err(HermiteError::DuplicatePoint {
+        Err(HermiteError::DuplicatePoint(DuplicatePointError {
             first: 0,
             second: 1
-        })
+        }))
     ));
 
     // The same point with one zero weight is accepted and ignored.
@@ -109,21 +113,19 @@ fn degenerate_requests_hold_their_contracts() {
         ],
         &[1, 1],
     );
-    assert!(matches!(aliased, Err(HermiteError::DuplicatePoint { .. })));
+    assert!(matches!(
+        aliased,
+        Err(HermiteError::DuplicatePoint(DuplicatePointError { .. }))
+    ));
 
     // Length mismatch on construction and on interpolation.
-    assert!(matches!(
-        HermitePlan::<Mersenne31>::new(&[m31(1)], &[]),
-        Err(HermiteError::LengthMismatch {
-            expected: 1,
-            actual: 0
-        })
-    ));
+    panics_with("HermitePlan::new: multiplicities", || {
+        let _ = HermitePlan::<Mersenne31>::new(&[m31(1)], &[]);
+    });
     let plan = HermitePlan::<Mersenne31>::new(&[m31(1)], &[3]).expect("plan");
-    assert!(matches!(
-        plan.interpolate(&[m31(1), m31(2)]),
-        Err(HermiteError::LengthMismatch { .. })
-    ));
+    panics_with("HermitePlan::interpolate: values", || {
+        let _ = plan.interpolate(&[m31(1), m31(2)]);
+    });
 }
 
 /// Simple points (all weights one) agree with Lagrange interpolation, and
