@@ -1,21 +1,22 @@
-//! The polynomial ring over binary and prime fields.
-//!
-//! > Given field elements and polynomials, compute in the ring — multiply,
-//! > divide, differentiate, evaluate, interpolate, find roots, and work
-//! > modulo x^t — and never construct a code, a matrix, a transform buffer,
-//! > or a decoder. Field arithmetic comes from `fgf`; structured-domain
-//! > evaluation/interpolation composes `butterfly-fft`. This crate receives
-//! > polynomials and returns polynomials.
+//! The polynomial ring over every finite-field presentation of `fgf`.
 //!
 //! # The object
 //!
-//! [`poly::Polynomial<F>`] is the dense monomial-basis polynomial over a
-//! `fgf` field: coefficients stored as `fgf`'s packed little-endian bytes, low
-//! degree first, always normalized (no trailing zero coefficients), with the
-//! zero polynomial represented by the empty buffer.
-//! [`poly::BivariatePolynomial<F>`] is the row-oriented dense bivariate form
-//! the interpolation engines consume; [`poly::SparsePolynomial<F, N>`] is the
-//! sparse multivariate form with explicit [`poly::MonomialOrder`] ranking.
+//! `poly-ring` computes in the polynomial ring `𝔽[x]` over one
+//! [`fgf::FieldBuffer`] presentation 𝔽, together with its row form `𝔽[x][y]`,
+//! its sparse form `𝔽[x₁…xₙ]`, its quotients `𝔽[x]/(m)` for any runtime
+//! modulus m, its truncations `𝔽[x]/(xᵗ)`, evaluation at points of 𝔽, and
+//! Hasse derivatives. Power-series inversion and Roth–Ruckenstein and
+//! Alekhnovich lifting are computations in the truncated quotient, not a
+//! second object. The crate receives polynomials and returns polynomials, or
+//! facts about them — values, roots, factors.
+//!
+//! [`poly::Polynomial<F>`] is the dense monomial basis: coefficients stored as
+//! `fgf`'s packed little-endian bytes, low degree first, always normalized (no
+//! trailing zero coefficients), with the zero polynomial represented by the
+//! empty buffer. [`poly::BivariatePolynomial<F>`] is the row-oriented dense
+//! form for `𝔽[x][y]`; [`poly::SparsePolynomial<F, N>`] is the sparse
+//! multivariate form with explicit [`poly::MonomialOrder`] ranking.
 //! Conversions between the dense and sparse forms are explicit and lossless.
 //!
 //! Field arithmetic is composed, never re-hosted: coefficient vectors run
@@ -30,6 +31,12 @@
 //! binomial factors are taken in the field's characteristic, never as parity
 //! masks or factorials.
 //!
+//! Transforms belong to `butterfly-fft`, field presentations and maps to
+//! `fgf`, matrices and GF(2) elimination to `gfm`, ideals and Gröbner bases
+//! to `order-domain`, `𝔽[x]`-modules to `polymat`, and decoding pipelines to
+//! engines. Linearized solving stays because it reads an ordinary polynomial;
+//! the composition ring of linearized polynomials is out of scope.
+//!
 //! # Layout
 //!
 //! - [`poly`] — the ring: construction, add/subtract/scale/shift/multiply
@@ -38,8 +45,6 @@
 //!   gcd / truncated EEA (the key-equation primitive), complete finite-field
 //!   factorization, prepared quotient-ring arithmetic, composition, and
 //!   truncated power-series inversion.
-//! - [`derivative`] and [`jet`] — prepared Hasse derivatives of one fixed
-//!   order, and the truncated Taylor translation `f(a + T) mod T^s`.
 //! - [`eval`] — Horner and subproduct-tree evaluation, Newton and Lagrange
 //!   interpolation, multiplicity-weighted multipoint evaluation, Hermite
 //!   reconstruction, [`eval::EvaluationDomain`] backend selection, and the
@@ -47,19 +52,26 @@
 //! - [`roots`] — binary Chien search, factorization-backed base-field roots,
 //!   linearized/affine solving, and Roth–Ruckenstein / Alekhnovich power-series
 //!   root lifting.
+//! - [`derivative`] and [`jet`] — prepared Hasse derivatives of one fixed
+//!   order, and the truncated Taylor translation `f(a + T) mod T^s`.
+//! - [`internals`] — feature-gated re-export-only facade for the unstable
+//!   benchmarking surface: measured crossovers, backend classes, and pure
+//!   strategy selectors.
 //!
-//! Errors shared across modules are at the crate root. Measured crossover
-//! constants, backend classes, and the pure strategy selectors are not stable
-//! API: they are reachable only through the feature-gated `internals` facade.
+//! Errors shared across modules are at the crate root; the private `error`
+//! module holds them. Measured crossover constants, backend classes, and the
+//! pure strategy selectors are not stable API.
 //!
 //! # Features
 //!
 //! | Feature | Effect |
 //! | --- | --- |
 //! | default (`std`, `simd`, `fft`) | full ring, transforms, Hasse plans, roots |
-//! | `--no-default-features` | `no_std` core ring: gcd/EEA, division, Chien, Horner, Hasse plans, sparse multivariate arithmetic, power series; no `butterfly-fft` |
-//! | `fft` without `std` | transform composition available in `no_std` builds |
-//! | `internals` | unstable benchmarking surface, no compatibility promise |
+//! | `std` | `fgf`, `gfm`, and `butterfly-fft` runtime support |
+//! | `simd` | `fgf`, `gfm`, and `butterfly-fft` architecture kernels; implies `std` |
+//! | `--no-default-features` | `no_std` plus `alloc` core ring with `gfm`: gcd/EEA, division, Chien, Horner, Hasse plans, sparse multivariate arithmetic, power series; no `butterfly-fft` |
+//! | `fft` | structured evaluation, additive and multiplicative product transforms, and transform-backed lifting; works without `std` |
+//! | `internals` | this crate's own unstable benchmarking surface, never `fgf`'s; no compatibility promise |
 
 //! ```
 //! use fgf::binary::Rijndael16;

@@ -7,20 +7,25 @@ planning material.
 
 ## Scope and ownership
 
-`poly-ring` computes in the polynomial ring over `fgf` fields: univariate
-ring arithmetic, division, gcd / extended gcd / truncated EEA, complete
-factorization, prepared quotient-ring arithmetic, bivariate and sparse
-multivariate forms, Hasse derivatives and jets, evaluation and interpolation
-(Horner, subproduct tree, Newton, Lagrange, multiplicity-weighted multipoint,
-Hermite), truncated power-series inversion, and root finding (Chien search,
-base-field roots, linearized solving, Roth–Ruckenstein and Alekhnovich
-lifting). The crate receives polynomials and returns polynomials.
+`poly-ring` computes in the polynomial ring 𝔽[x] over one `fgf::FieldBuffer`
+presentation 𝔽, together with its row form 𝔽[x][y], its sparse form
+𝔽[x₁…xₙ], its quotients 𝔽[x]/(m) for any runtime modulus m, its truncations
+𝔽[x]/(xᵗ), evaluation at points of 𝔽, and Hasse derivatives. Power-series
+inversion and Roth–Ruckenstein and Alekhnovich lifting are computations in
+the truncated quotient, not a second object. The crate receives polynomials
+and returns polynomials or facts about them — values, roots, factors.
 
-It is not a codec, matrix library, or transform buffer. Field arithmetic and
-packed-buffer kernels belong to `fgf`; subspace/coset transforms belong to
-`butterfly-fft`; matrices and GF(2) elimination belong to `gfm`; wire
-formats, codes, and decoders belong to consumers. Never re-host a lower
-crate's solved problem.
+It is not a codec, matrix library, or transform buffer. Transforms belong to
+`butterfly-fft`; field presentations and maps to `fgf`; matrices and GF(2)
+elimination to `gfm`; ideals and Gröbner bases to `order-domain`;
+𝔽[x]-modules to `polymat`; decoding pipelines to engines. Linearized solving
+stays because it reads an ordinary polynomial; the composition ring of
+linearized polynomials is out of scope. Never re-host a lower crate's solved
+problem.
+
+Binary-only operations bound `BinaryField`; generator-walking operations
+bound `HasGenerator`; transform routes are exact-type fast paths, never the
+ring's admission set.
 
 `src/cost.rs` is private and holds pure strategy selectors over explicit cost
 keys. `BackendClass::detect` queries upstream field selection; selectors
@@ -276,13 +281,15 @@ Test layout and discipline:
 
 ## Benchmarks
 
-Pin every run: `FEC_GOLDEN_CORE=3` on the local Intel Core Ultra 7 258V, core
-8 on `suisei-cachy` (the Core i7-12700K over SSH). The bench recipes taskset
-to `$FEC_GOLDEN_CORE` and warn when it is unset; verify actual affinity.
+Standard evaluation hosts are `cachy` (Golden Cove, Intel Core i7-12700K,
+`FEC_GOLDEN_CORE=8`) and `zbox` (Willow Cove, Intel Core i5-1135G7,
+`FEC_GOLDEN_CORE=3`). Records name hosts by microarchitecture; never measure
+on a development laptop. The bench recipes taskset to `$FEC_GOLDEN_CORE` and
+warn when it is unset; verify actual affinity.
 
 ```sh
-FEC_GOLDEN_CORE=3 just bench-save poly   # baseline on the comparison commit
-FEC_GOLDEN_CORE=3 just bench poly        # candidate against the baseline
+FEC_GOLDEN_CORE=8 just bench-save poly   # baseline on the comparison commit
+FEC_GOLDEN_CORE=8 just bench poly        # candidate against the baseline
 ```
 
 A performance comparison reruns its baseline in the same session, interleaves
