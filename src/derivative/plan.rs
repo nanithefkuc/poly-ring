@@ -185,19 +185,13 @@ impl<F: PolynomialField> DerivativePlan<F> {
             );
             if characteristic::<F>() == 2 {
                 if binomial_odd(output_degree + self.order, self.order) {
-                    // Copy first, canonicalize the copy: the caller's raw
-                    // lane bytes never reach the output.
-                    output_row.copy_from_slice(source_row);
-                    ops::canonicalize_assign::<F>(output_row);
+                    ops::canonicalize_into::<F>(output_row, source_row);
                 } else {
                     output_row.fill(0);
                 }
             } else {
                 let factor = &self.factors[output_degree];
-                // Copy first, canonicalize the copy, scale in place: the
-                // caller's raw prime lanes never reach a packed kernel.
-                output_row.copy_from_slice(source_row);
-                ops::canonicalize_assign::<F>(output_row);
+                ops::canonicalize_into::<F>(output_row, source_row);
                 ops::mul_assign_with::<F>(output_row, factor);
             }
         }

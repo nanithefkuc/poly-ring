@@ -412,8 +412,7 @@ impl<F: PolynomialField> RemainderTree<F> {
         // `coefficient_count`.
         let root = self.pool.nodes().len() - 1;
         let staged = &mut scratch.slots[0][..coefficient_count * row_bytes];
-        staged.copy_from_slice(&coefficients[..coefficient_count * row_bytes]);
-        ops::canonicalize_assign::<F>(staged);
+        ops::canonicalize_into::<F>(staged, &coefficients[..coefficient_count * row_bytes]);
 
         self.descend(root, coefficient_count, batch, scratch, output);
     }

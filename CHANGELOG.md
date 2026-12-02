@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## [2.0.0] - 2026-12-02
+
 ### Added
 
 - Every `fgf::FieldBuffer` presentation is a `PolynomialField`: the prepared
@@ -98,12 +100,10 @@ All notable changes to this project are documented in this file.
   `leading_term` compares a weighted dot product beyond `u128` by exact
   carry, never saturation.
   `HasseError` is removed. [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
-- **Breaking:** The crate pins `fgf =4.1.0` and `butterfly-fft =2.0.0`, and
-  the crate version moves to 2.0.0 because `fgf` field types are part of the
-  public API. Migration: pin `fgf =4.1.0`, `butterfly-fft =2.0.0`, and
-  `poly-ring =2.0.0` together, and spell fields as `FiniteField<…>` and
-  elements as `Elem<F>`. See poly-ring
-  [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
+- **Breaking:** The crate moves to the `fgf` 4.x field model. Use
+  `fgf =4.2.0`, `gfm =2.1.0`, and `butterfly-fft =2.0.1` alongside
+  `poly-ring =2.0.0`; spell fields as `FiniteField<…>` and elements as
+  `Elem<F>`. [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
 - **Breaking:** `Polynomial::factor`,
   `Polynomial::equal_degree_factorization`, `base_field_roots`,
   `binary_field_roots_into`, `linearized_roots`, `roth_ruckenstein_roots`,
@@ -173,7 +173,7 @@ All notable changes to this project are documented in this file.
   degrades to "no transform route". `butterfly-fft` 2.0 panics when an NTT
   plan table cannot be allocated and aborts when an additive-FFT plan table
   cannot be allocated.
-- `poly-ring` depends on `gfm =2.0.0` for its GF(2) elimination:
+- `poly-ring` depends on `gfm =2.1.0` for its GF(2) elimination:
   subspace-basis independence and the linearized/affine root solver build
   `gfm::bits::BitMatrix` systems and decompose or solve them with
   `gfm::bits::Ple`, so no GF(2) elimination remains in this crate. `gfm`
