@@ -227,11 +227,11 @@ fn unit_work_budget_fails_the_first_coarse_split() {
     );
 }
 
-/// An exact coefficient budget fails the first coarse charge: the weighted
-/// input fits exactly, but the coarse frame does not.
+/// An exact coefficient budget fails the scalar-splitter preflight: the
+/// weighted input fits exactly, but the fixed splitter charge does not.
 #[cfg(feature = "fft")]
 #[test]
-fn exact_coefficient_budget_fails_the_coarse_charge() {
+fn exact_coefficient_budget_fails_the_scalar_splitter_preflight() {
     use poly_ring::AlekhnovichError;
 
     // Single-root rows at max_degree 4: weighted size 10 fits exactly.

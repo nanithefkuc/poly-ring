@@ -186,9 +186,7 @@ fn binary_field_roots_assuming_binary<F: FieldBuffer>(
         .x
         .assign_coefficients(&[Elem::<F>::ZERO, Elem::<F>::ONE])?;
     pow_x_field_order_mod(scratch, polynomial)?;
-    scratch
-        .vanishing
-        .assign_packed(scratch.pow_result.as_packed())?;
+    scratch.vanishing.try_assign_from(&scratch.pow_result)?;
     scratch.vanishing.add_assign(&scratch.x)?;
     // `vanishing = X^|F| + X`; addition is in characteristic two.
     gcd_into(
@@ -211,7 +209,7 @@ fn binary_field_roots_assuming_binary<F: FieldBuffer>(
     reserve_elements(roots, capacity, "base-field roots")?;
 
     let mut base_factor_buffer = scratch.pool.pop().unwrap_or_default();
-    base_factor_buffer.assign_packed(scratch.base_factor.as_packed())?;
+    base_factor_buffer.try_assign_from(&scratch.base_factor)?;
     scratch.factors.push(base_factor_buffer);
 
     let extension_degree = F::ORDER.trailing_zeros() as usize;
@@ -251,9 +249,9 @@ fn process_factor<F: FieldBuffer>(
 
     split_factor_into(factor, factor_degree, extension_degree, scratch)?;
     let mut right = scratch.pool.pop().unwrap_or_default();
-    right.assign_packed(scratch.split_right.as_packed())?;
+    right.try_assign_from(&scratch.split_right)?;
     let mut left = scratch.pool.pop().unwrap_or_default();
-    left.assign_packed(scratch.split_left.as_packed())?;
+    left.try_assign_from(&scratch.split_left)?;
     scratch.factors.push(right);
     scratch.factors.push(left);
     Ok(())
@@ -371,9 +369,7 @@ fn trace_polynomial_into<F: FieldBuffer>(
             core::mem::swap(&mut scratch.trace_term, &mut scratch.trace_term_next);
         }
     }
-    scratch
-        .trace_poly
-        .assign_packed(scratch.trace_acc.as_packed())?;
+    scratch.trace_poly.try_assign_from(&scratch.trace_acc)?;
     Ok(())
 }
 
@@ -416,15 +412,15 @@ fn gcd_into<F: FieldBuffer>(
     remainder: &mut Polynomial<F>,
     quotient: &mut Polynomial<F>,
 ) -> Result<(), AllocationError> {
-    left.assign_packed(left_input.as_packed())?;
-    right.assign_packed(right_input.as_packed())?;
+    left.try_assign_from(left_input)?;
+    right.try_assign_from(right_input)?;
     while !right.is_zero() {
         left.div_rem_into(right, quotient, remainder)
             .map_err(RemainderError::into_allocation)?;
         core::mem::swap(left, right);
         core::mem::swap(right, remainder);
     }
-    out.assign_packed(left.as_packed())?;
+    out.try_assign_from(left)?;
     if let Some(leading) = out.leading_coefficient() {
         out.scale_assign(leading.inv());
     }

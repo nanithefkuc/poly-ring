@@ -145,6 +145,23 @@ impl<F: FieldBuffer> Polynomial<F> {
         Ok(())
     }
 
+    /// Copy a canonical polynomial into this buffer without re-canonicalizing.
+    ///
+    /// The source is already canonical, so this resizes, copies, and
+    /// truncates without clearing padding bits or trimming trailing zeros.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AllocationError`] when the resized buffer cannot be
+    /// reserved.
+    pub(crate) fn try_assign_from(&mut self, source: &Self) -> Result<(), AllocationError> {
+        let byte_len = source.coefficients.len();
+        self.resize_coefficients(byte_len / F::BYTES)?;
+        self.coefficients[..byte_len].copy_from_slice(&source.coefficients);
+        self.coefficients.truncate(byte_len);
+        Ok(())
+    }
+
     /// Packed low-to-high coefficient bytes.
     #[must_use]
     pub fn as_packed(&self) -> &[u8] {

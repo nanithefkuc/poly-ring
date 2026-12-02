@@ -334,7 +334,7 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
                     limits.max_output_roots,
                 )?;
                 let mut buffer = scratch.candidate_pool.pop().unwrap_or_default();
-                buffer.assign_packed(scratch.candidate.as_packed())?;
+                buffer.try_assign_from(&scratch.candidate)?;
                 output.push(buffer);
             }
             continue;
@@ -823,7 +823,9 @@ impl<F: BinaryField + FieldBuffer> Default for AlekhnovichScratch<F> {
 /// # Errors
 ///
 /// Returns [`AlekhnovichError`] when supporting arithmetic fails, the rows
-/// are empty, or a caller-provided limit is reached.
+/// are empty, or a caller-provided limit is reached. A
+/// [`ResourceLimitError`] whose `required` is `usize::MAX` means the total
+/// is not representable.
 ///
 /// # Panics
 ///
@@ -853,7 +855,9 @@ pub fn alekhnovich_roots<F: BinaryField + FieldBuffer>(
 /// # Errors
 ///
 /// Returns [`AlekhnovichError`] when supporting arithmetic fails, the rows
-/// are empty, or a caller-provided limit is reached.
+/// are empty, or a caller-provided limit is reached. A
+/// [`ResourceLimitError`] whose `required` is `usize::MAX` means the total
+/// is not representable.
 ///
 /// # Panics
 ///
@@ -971,6 +975,16 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
 
     let mut budget = Budget::new(weighted_size, initial_bytes);
     let initial_frame = DncFrame::new(initial, precision);
+    // Every scalar node charges `rows.len()² × 4` splitter coefficients, and
+    // the row count is fixed across the traversal. Reject an over-budget
+    // splitter before the work stack takes storage so its own charge cannot
+    // fire mid-traversal.
+    let scalar_splitter = rows.len().saturating_mul(rows.len()).saturating_mul(4);
+    enforce_limit(
+        "Alekhnovich coefficients",
+        scalar_splitter,
+        limits.max_coefficients,
+    )?;
     // Validate the first node's derived layout and cumulative budget before
     // the frame stack takes any storage: a rejected request leaves the
     // caller's scratch untouched.
@@ -1268,9 +1282,7 @@ impl Budget {
             required_coefficients,
             limits.max_coefficients,
         )?;
-        let coefficient_bytes = coefficients.checked_mul(F::BYTES).ok_or_else(|| {
-            budget_overflow("Alekhnovich scratch bytes", limits.max_scratch_bytes)
-        })?;
+        let coefficient_bytes = coefficients.saturating_mul(F::BYTES);
         let required_bytes = self
             .scratch_bytes
             .checked_add(coefficient_bytes)
@@ -1302,33 +1314,17 @@ fn charge_enter<F: BinaryField + FieldBuffer>(
     if frame.precision == 1 {
         let constant_y_count = frame.rows.len();
         let splitter_coefficients = constant_y_count
-            .checked_mul(constant_y_count)
-            .and_then(|count| count.checked_mul(4))
-            .unwrap_or_else(|| {
-                panic!(
-                    "alekhnovich_roots_into: Alekhnovich scalar splitter coefficients exceeds the address space"
-                )
-            });
+            .saturating_mul(constant_y_count)
+            .saturating_mul(4);
         let family_bytes = core::mem::size_of::<AffineRootFamily<F>>()
-            .checked_mul(frame.rows.len().saturating_sub(1))
-            .unwrap_or_else(|| {
-                panic!(
-                    "alekhnovich_roots_into: Alekhnovich scalar family bytes exceeds the address space"
-                )
-            });
+            .saturating_mul(frame.rows.len().saturating_sub(1));
         budget.charge_materialization::<F>(splitter_coefficients, family_bytes, limits)?;
         Ok(None)
     } else {
         let coarse_precision = frame.precision.div_ceil(2);
-        let coarse_coefficients = frame
-            .rows
-            .len()
-            .checked_mul(coarse_precision)
-            .unwrap_or_else(|| {
-                panic!(
-                    "alekhnovich_roots_into: Alekhnovich coarse coefficient bound exceeds the address space"
-                )
-            });
+        // `rows.len() * precision` was admitted by the weighted-size check,
+        // and `coarse_precision <= precision`, so this product fits.
+        let coarse_coefficients = frame.rows.len() * coarse_precision;
         budget.charge_materialization::<F>(
             coarse_coefficients,
             core::mem::size_of::<DncFrame<F>>(),
@@ -1397,12 +1393,7 @@ fn insert_family<F: BinaryField + FieldBuffer>(
         return Ok(());
     }
     families.retain(|existing| !family_contains(&family, existing));
-    let required = budget.families.checked_add(1).ok_or_else(|| {
-        budget_overflow(
-            "Alekhnovich intermediate families",
-            limits.max_intermediate_families,
-        )
-    })?;
+    let required = budget.families.saturating_add(1);
     enforce_limit(
         "Alekhnovich intermediate families",
         required,

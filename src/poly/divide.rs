@@ -152,10 +152,6 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// Returns [`XPowerDivisionError`] when the valuation is below `power`
     /// or the quotient buffer cannot be reserved.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the coefficient-aligned byte offset overflows `usize`.
     pub fn divide_by_x_power(&self, power: usize) -> Result<Self, XPowerDivisionError> {
         let mut quotient = Self::zero();
         self.divide_by_x_power_into(power, &mut quotient)?;
@@ -209,7 +205,7 @@ impl<F: FieldBuffer> Polynomial<F> {
             remainder.set_zero();
             return Ok(());
         };
-        remainder.assign_packed(self.as_packed())?;
+        remainder.try_assign_from(self)?;
         if dividend_degree < divisor_degree {
             return Ok(());
         }
@@ -242,25 +238,20 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// Returns [`XPowerDivisionError`] when the valuation is below `power`
     /// or the quotient buffer cannot be reserved.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the coefficient-aligned byte offset overflows `usize`.
     pub fn divide_by_x_power_into(
         &self,
         power: usize,
         out: &mut Self,
     ) -> Result<(), XPowerDivisionError> {
         if self.is_zero() || power == 0 {
-            out.assign_packed(self.as_packed())?;
+            out.try_assign_from(self)?;
             return Ok(());
         }
         if self.x_valuation().is_none_or(|valuation| valuation < power) {
             return Err(XPowerDivisionError::NonExactDivision(NonExactDivisionError));
         }
-        let byte_offset = power.checked_mul(F::BYTES).unwrap_or_else(|| {
-            panic!("divide_by_x_power_into: polynomial X-power offset exceeds the address space")
-        });
+        // `power <= valuation < coefficient_count`, so the offset fits.
+        let byte_offset = power * F::BYTES;
         out.assign_packed(&self.coefficients[byte_offset..])?;
         Ok(())
     }

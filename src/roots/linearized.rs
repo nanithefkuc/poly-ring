@@ -56,7 +56,8 @@ use crate::poly::Polynomial;
 /// field order, which the coordinate basis and the solved system structure
 /// make unreachable for a validated binary field, or when the field degree
 /// exceeds the `gfm::bits` matrix capacity, which the 128-bit coordinate
-/// word rules out.
+/// word rules out, or when the affine root set or the enumerated field does
+/// not fit a `Vec`.
 pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     linearized: &Polynomial<F>,
     affine: Elem<F>,

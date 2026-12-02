@@ -201,7 +201,8 @@ impl fmt::Display for DuplicatePointError {
 pub struct ResourceLimitError {
     /// Name of the bounded resource.
     pub resource: &'static str,
-    /// Amount required to continue extraction.
+    /// Amount required to continue extraction; `usize::MAX` means the total
+    /// is not representable.
     pub required: usize,
     /// Configured maximum.
     pub limit: usize,
@@ -656,13 +657,7 @@ macro_rules! impl_family_error {
             }
         }
 
-        impl fmt::Display for $type {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                match self {
-                    $(Self::$variant(error) => error.fmt(formatter),)+
-                }
-            }
-        }
+        impl_family_error!(display $type: $($variant),+);
     };
     (display $type:ty: $($variant:ident),+ $(,)?) => {
         impl fmt::Display for $type {
