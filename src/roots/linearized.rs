@@ -96,7 +96,16 @@ pub fn linearized_roots<F: BinaryField + FieldBuffer>(
     let kernel = kernel_vectors(&decomposition, extension_degree);
 
     // Enumerate the affine root space particular ⊕ ker(L).
-    let combination_count = 1_usize << kernel.len();
+    let combination_count = 1_usize
+        .checked_shl(
+            u32::try_from(kernel.len())
+                .expect("a 128-bit field degree keeps the kernel width representable"),
+        )
+        .unwrap_or_else(|| panic!("linearized_roots: affine root count exceeds the address space"));
+    crate::geometry::checked_capacity::<Elem<F>>(
+        "linearized_roots: affine roots",
+        combination_count,
+    );
     let mut roots = Vec::new();
     roots.try_reserve_exact(combination_count).map_err(|_| {
         LinearizedRootError::Allocation(AllocationError {
@@ -207,6 +216,10 @@ fn enumerate_field<F: FieldBuffer>() -> Result<Vec<Elem<F>>, AllocationError> {
     let order = usize::try_from(F::ORDER).unwrap_or_else(|_| {
         panic!("linearized_roots: linearized roots of the zero polynomial exceed the address space")
     });
+    crate::geometry::checked_capacity::<Elem<F>>(
+        "linearized_roots: enumerated field elements",
+        order,
+    );
     let mut all = Vec::new();
     all.try_reserve_exact(order).map_err(|_| AllocationError {
         context: "linearized roots of the zero polynomial",

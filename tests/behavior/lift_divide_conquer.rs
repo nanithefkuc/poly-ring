@@ -8,7 +8,7 @@
 //! error payloads.
 
 #[cfg(feature = "fft")]
-use crate::fields::Gf8B;
+use crate::fields::{Gf8B, Gf64};
 #[cfg(feature = "fft")]
 use crate::oracles::panics_with;
 #[cfg(feature = "fft")]
@@ -260,6 +260,28 @@ fn narrow_tail_enumeration_verifies_the_root() {
     assert_eq!(found.len(), 1);
     let expected = Polynomial::<Gf8B>::from_coefficients(&[b(3), b(5)]).expect("f");
     assert_eq!(found[0], expected);
+}
+
+/// A cumulative scratch charge that overflows `usize` is a resource limit
+/// before the first frame reaches the scratch: no frame capacity is taken.
+#[cfg(feature = "fft")]
+#[test]
+fn alekhnovich_cumulative_budget_overflow_is_a_resource_limit() {
+    let one = Polynomial::<Gf64>::one().expect("one");
+    let rows = [one.clone(), one];
+    let mut scratch = AlekhnovichScratch::<Gf64>::new();
+    assert_eq!(scratch.frame_capacity(), 0);
+    let limits = AlekhnovichLimits::new(usize::MAX, usize::MAX, usize::MAX, usize::MAX, usize::MAX)
+        .with_roth_ruckenstein_crossover(0);
+    assert_eq!(
+        alekhnovich_roots(&rows, usize::MAX / 16 - 1024, limits, &mut scratch).map(|_| ()),
+        Err(AlekhnovichError::ResourceLimit(ResourceLimitError {
+            resource: "Alekhnovich scratch bytes",
+            required: usize::MAX,
+            limit: usize::MAX,
+        }))
+    );
+    assert_eq!(scratch.frame_capacity(), 0);
 }
 
 /// A weighted input size that overflows `usize` is a geometry panic before

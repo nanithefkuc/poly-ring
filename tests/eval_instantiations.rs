@@ -1390,7 +1390,7 @@ fn reservation_case<F: PolynomialField>(seed: u64) {
     // The jet entry points name the same violations per instance.
     let mut jet_scratch = jet.scratch(3).expect("jet scratch");
     let mut jet_output = vec![0_u8; 5 * 3 * F::BYTES - 1];
-    panics_with("JetPlan::validate_batch: output", || {
+    panics_with("JetPlan::evaluate_batch_into", || {
         jet.evaluate_batch_into(&packed, 8, 3, &mut jet_scratch, &mut jet_output);
     });
     let mut jet_long = vec![0_u8; 5 * 3 * F::BYTES];

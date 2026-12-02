@@ -168,6 +168,42 @@ fn convolution_required_buffer_geometry_panics() {
     });
 }
 
+/// A required convolution product layout beyond the `Vec` limit is geometry
+/// even when the operand layout alone is representable, and it is caught
+/// before the operand reservation is attempted.
+#[test]
+fn convolution_product_layout_is_geometry_before_operand_reservation() {
+    use poly_ring::poly::ConvolutionScratch;
+
+    panics_with("prepared product lanes", || {
+        let _ = ConvolutionScratch::<Gf8B>::new(isize::MAX as usize, 2, 1);
+    });
+}
+
+/// A dense coefficient buffer beyond the `Vec` limit panics as geometry
+/// before the polynomial is touched.
+#[test]
+fn dense_resize_beyond_the_vec_limit_is_geometry() {
+    let mut polynomial = Polynomial::<Gf8B>::zero();
+    panics_with("Polynomial::resize_coefficients", || {
+        let _ = polynomial.resize_coefficients(isize::MAX as usize + 1);
+    });
+    assert_eq!(polynomial.coefficient_count(), 0);
+}
+
+/// The zero linearized polynomial over GF(2^61): the field order fits
+/// `usize`, but the `Elem` buffer it would enumerate does not, so the
+/// layout is a geometry panic naming the solver.
+#[test]
+fn linearized_field_enumeration_layout_is_geometry() {
+    type Gf61 = fgf::FiniteField<2, 61, fgf::binary::Polynomial<0x2000_0000_0000_0027>>;
+
+    let zero = Polynomial::<Gf61>::zero();
+    panics_with("linearized_roots", || {
+        let _ = poly_ring::roots::linearized_roots(&zero, Elem::<Gf61>::ZERO);
+    });
+}
+
 /// An unrepresentable transform work buffer leaves the optional route
 /// uncached; the scratch builds and execution falls back.
 #[cfg(feature = "fft")]

@@ -51,13 +51,13 @@ All notable changes to this project are documented in this file.
   | `ConfigError::AllocationFailed` | `AllocationError` |
   | `ConfigError::GeometryOverflow`, `BufferLength`, `ScratchTooSmall`, `ZeroParameter` | panic |
   | `PolynomialError::Config` | panic for geometry; `AllocationError` when the operation returns an allocation outcome |
-  | `PolynomialError::DivisionByZero`, `NonExactDivision` | `DivisionError::{DivisionByZero, NonExactDivision}` for exact division; `RemainderError::{DivisionByZero, Allocation}` for `div_rem`, `remainder`, `*_mod`, and `RemainderTree::new`; `XPowerDivisionError::{NonExactDivision, Allocation}` for `divide_by_x_power` |
-  | `PolynomialError::ConstantModulus` | `ModulusError::ConstantModulus`; `ModulusPlan::new` reports a zero modulus as `ModulusError::ZeroModulus` |
+  | `PolynomialError::DivisionByZero`, `NonExactDivision` | `DivisionError::{DivisionByZero, NonExactDivision}` for exact division; `RemainderError::{DivisionByZero, Allocation}` for `div_rem`, `remainder`, `multiply_mod`, `square_mod`, `pow_mod`, and `RemainderTree::new`; `XPowerDivisionError::{NonExactDivision, Allocation}` for `divide_by_x_power` |
+  | `PolynomialError::ConstantModulus` | `ModulusError::ConstantModulus`; `ModulusPlan::new` reports a zero modulus as `ModulusError::ZeroModulus`, and `Polynomial::compose_mod` reports either modulus condition as `ComposeModError::Modulus` |
   | `PolynomialError::NotInvertibleModulo` | `InverseError::NotInvertible` |
   | `PolynomialError::ZeroConstantTerm` | `SeriesError::ZeroConstantTerm` |
   | `FactorizationError::{Polynomial(allocation), ZeroPolynomial, ZeroFactorDegree, NotSquareFree, NotEqualDegree, Invariant}` | `SquareFreeFactorizationError::{ZeroPolynomial, Allocation}`, `DistinctDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, Allocation}`, `EqualDegreeFactorizationError::{ZeroPolynomial, NotSquareFree, NotEqualDegree, Allocation}`, and `FactorizationError::{ZeroPolynomial, Allocation}`; a zero factor degree panics and internal identities are assertions |
   | `ProductError::{Config(allocation), Polynomial, Transform, Ntt, Plan}` | `ProductError::{Allocation, PlanCapacity}`; only a forced transform route reports the plan cap |
-  | `RootError::{Polynomial(allocation), Product(allocation), Factorization, ZeroBivariatePolynomial, NotLinearized, ResourceLimitExceeded, Invariant}` | `RothRuckensteinError` and `AlekhnovichError` for lifting, `LinearizedRootError` for the linearized solver, and `AllocationError` for Chien and base-field roots |
+  | `RootError::{Polynomial(allocation), Product(allocation), Factorization, ZeroBivariatePolynomial, NotLinearized, ResourceLimitExceeded, FactorizationInvariant}` | `RothRuckensteinError` and `AlekhnovichError` for lifting, `LinearizedRootError` for the linearized solver, and `AllocationError` for Chien and base-field roots |
   | `DomainError::{Config(allocation), DuplicatePoint, NotSubspace, TransformPlan, Config(FieldCapacityExceeded)}` | `ArbitraryDomainError::{Allocation, DuplicatePoint}` and `SubspaceDomainError::{Allocation, DependentBasis}`; a non-power-of-two size, short basis, field capacity, and transform plan cap panic |
   | `DomainError::LengthMismatch`, `EvalError` | panic for lengths; evaluation paths return `AllocationError` |
   | `HermiteError::{Config, Polynomial, Hasse, LengthMismatch, DuplicatePoint}` | `HermiteError::{Allocation, DuplicatePoint}`; lengths panic |
@@ -91,9 +91,7 @@ All notable changes to this project are documented in this file.
   polynomial); `WeightedTerm::weighted_degree` is a public `u128` field.
   `leading_term` compares a weighted dot product beyond `u128` by exact
   carry, never saturation.
-  `HasseError` is removed; `MultiplicityError`, `CoefficientCapacityError`,
-  `ZeroFactorDegreeError`, `FieldCapacityError`, `NotSubspaceError`, and the
-  invariant errors are removed. [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
+  `HasseError` is removed. [#4](https://github.com/nanithefkuc/poly-ring/issues/4).
 - **Breaking:** The crate pins `fgf =4.1.0` and `butterfly-fft =2.0.0`, and
   the crate version moves to 2.0.0 because `fgf` field types are part of the
   public API. Migration: pin `fgf =4.1.0`, `butterfly-fft =2.0.0`, and
@@ -196,6 +194,10 @@ All notable changes to this project are documented in this file.
   characteristic two; the bound now rejects those fields at compile time.
 - Without `fft`, subspace and coset domains accepted non-binary fields; the
   constructors now require `BinaryField` in every build.
+- Roth–Ruckenstein lifting validates its coefficient-prefix and frame-stack
+  layouts before the constant-input early return, so a constant input with
+  `max_degree = isize::MAX` panics as a geometry violation instead of
+  returning an empty result.
 
 ## [1.0.0] - 2026-09-26
 

@@ -119,8 +119,15 @@ impl<F: BinaryField + FieldBuffer> core::fmt::Debug for PolynomialProductScratch
 ///
 /// # Errors
 ///
-/// Returns [`ProductError`] when storage geometry fails or the transform size
-/// exceeds the field's plan cap.
+/// Returns [`ProductError::PlanCapacity`] when a forced AFFT route's
+/// transform size exceeds the field's plan cap, and
+/// [`ProductError::Allocation`] when a supporting buffer cannot be
+/// reserved.
+///
+/// # Panics
+///
+/// Panics before writing when a required work-buffer byte length is not
+/// representable.
 pub fn multiply_batch_truncated_into<F: BinaryField + FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     pairs: &[(&Polynomial<F>, &Polynomial<F>)],
@@ -142,13 +149,16 @@ pub fn multiply_batch_truncated_into<F: BinaryField + FieldBuffer>(
 ///
 /// # Errors
 ///
-/// Returns [`ProductError`] when storage geometry fails or the transform size
-/// exceeds the field's plan cap.
+/// Returns [`ProductError::PlanCapacity`] when a forced AFFT route's
+/// transform size exceeds the field's plan cap, and
+/// [`ProductError::Allocation`] when a supporting buffer cannot be
+/// reserved.
 ///
 /// # Panics
 ///
-/// The internal plan expectation holds once a matching AFFT plan is
-/// prepared in the same call.
+/// Panics before writing when a required work-buffer byte length is not
+/// representable. The internal plan expectation holds once a matching AFFT
+/// plan is prepared in the same call.
 // A faithful lift of gs-engine's batched product; splitting it would
 // diverge the port from its tested original.
 #[allow(clippy::too_many_lines)]

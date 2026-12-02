@@ -337,10 +337,10 @@ fn jet_batch_validation_names_each_violation() {
     panics_with("coefficients need", || {
         plan.evaluate_batch_into(&[0_u8; 7], 7, 1, &mut scratch, &mut output);
     });
-    panics_with("JetPlan::validate_batch: coefficients", || {
+    panics_with("JetPlan::evaluate_batch_into", || {
         plan.evaluate_batch_into(&[0_u8; 3], 6, 1, &mut scratch, &mut output);
     });
-    panics_with("JetPlan::validate_batch: output", || {
+    panics_with("JetPlan::evaluate_batch_into", || {
         plan.evaluate_batch_into(&input, 6, 1, &mut scratch, &mut [0_u8; 2]);
     });
 }
@@ -355,8 +355,8 @@ fn jet_scratch_rejection_leaves_the_scratch_reusable() {
     let mut scratch = small.scratch(1).expect("scratch");
     let coefficients = [b(1), b(2), b(3), b(4)];
     let mut rejected = [b(9); 2];
-    panics_with("JetPlan::evaluate_into", || {
-        large.evaluate_into(&coefficients, &mut scratch, &mut rejected);
+    panics_with("recursion slots", || {
+        large.evaluate_into(&coefficients[..2], &mut scratch, &mut rejected);
     });
 
     let mut output = [b(0); 2];

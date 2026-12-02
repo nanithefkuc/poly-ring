@@ -38,7 +38,7 @@ fn scalar_output_length_is_checked_first() {
     let mut scratch = plan.scratch(1).expect("scratch");
     let coefficients = [Elem::<Gf8B>::from_raw(1); 4];
     let mut output = [Elem::<Gf8B>::from_raw(9); 2];
-    panics_with("JetPlan::validate_batch: output", || {
+    panics_with("JetPlan::evaluate_into", || {
         plan.evaluate_into(&coefficients, &mut scratch, &mut output);
     });
     assert_eq!(output, [Elem::<Gf8B>::from_raw(9); 2]);
@@ -97,12 +97,12 @@ fn batch_validation_names_each_violation() {
     });
 
     // Three bytes cannot hold four one-lane rows.
-    panics_with("JetPlan::validate_batch: coefficients", || {
+    panics_with("JetPlan::evaluate_batch_into", || {
         plan.evaluate_batch_into(&[0_u8; 3], 4, 1, &mut scratch, &mut output);
     });
 
     // Two output bytes cannot hold three one-lane rows.
-    panics_with("JetPlan::validate_batch: output", || {
+    panics_with("JetPlan::evaluate_batch_into", || {
         plan.evaluate_batch_into(&input, 4, 1, &mut scratch, &mut output[..2]);
     });
     assert_eq!(output, [0_u8; 3]);

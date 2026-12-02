@@ -597,6 +597,32 @@ fn bivariate_substitution_reports_allocation_failure() {
     );
 }
 
+/// The allocating `Polynomial::divide_by_x_power` entry shares the fallible
+/// packed assignment, so a refused quotient buffer is an error and the input
+/// stays usable.
+#[test]
+fn polynomial_quotient_reports_allocation_failure() {
+    let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(0), b(4)]).expect("row");
+    polynomial.divide_by_x_power(1).expect("warm-up");
+    with_threshold(0, || {
+        assert!(matches!(
+            polynomial.divide_by_x_power(1),
+            Err(XPowerDivisionError::Allocation(AllocationError { .. }))
+        ));
+    });
+    assert_eq!(
+        polynomial
+            .divide_by_x_power(1)
+            .expect("restored")
+            .coefficient_count(),
+        2
+    );
+    assert_eq!(
+        polynomial.divide_by_x_power(1).expect("restored"),
+        Polynomial::<Gf8B>::from_coefficients(&[b(0), b(4)]).expect("quotient")
+    );
+}
+
 /// Bivariate `X`-power quotients report the quotient-row failure.
 #[test]
 fn bivariate_quotient_reports_allocation_failure() {

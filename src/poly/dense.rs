@@ -8,7 +8,7 @@ use fgf::ops;
 use fgf::{Elem, FieldBuffer, FieldElem};
 
 use crate::error::AllocationError;
-use crate::geometry::{checked_product, try_zeroed};
+use crate::geometry::{checked_buffer_len, checked_product, try_zeroed};
 
 /// A normalized dense monomial-basis polynomial.
 ///
@@ -252,9 +252,18 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// # Panics
     ///
-    /// Panics when the coefficient byte length overflows `usize`.
+    /// Panics when the coefficient byte length overflows `usize` or exceeds
+    /// the maximum `Vec` buffer length.
     pub fn resize_coefficients(&mut self, coefficient_count: usize) -> Result<(), AllocationError> {
-        let byte_len = checked_product("polynomial coefficient bytes", coefficient_count, F::BYTES);
+        let byte_len = checked_product(
+            "Polynomial::resize_coefficients: coefficient bytes",
+            coefficient_count,
+            F::BYTES,
+        );
+        checked_buffer_len(
+            "Polynomial::resize_coefficients: coefficient bytes",
+            byte_len,
+        );
         if byte_len > self.coefficients.len() {
             let additional = byte_len - self.coefficients.len();
             self.coefficients

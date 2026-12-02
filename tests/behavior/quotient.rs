@@ -3,8 +3,8 @@
 use crate::fields::Mersenne31;
 use fgf::Elem;
 use poly_ring::{
-    ConstantModulusError, DivisionByZeroError, InverseError, ModulusError, NotInvertibleError,
-    poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial,
+    ComposeModError, ConstantModulusError, DivisionByZeroError, InverseError, ModulusError,
+    NotInvertibleError, poly::ModulusPlan, poly::ModulusScratch, poly::Polynomial,
 };
 
 fn m31(value: u32) -> Elem<Mersenne31> {
@@ -100,6 +100,28 @@ fn quotient_plan_rejects_degenerate_moduli() {
         ModulusPlan::new(&polynomial(&[7])),
         Err(ModulusError::ConstantModulus(ConstantModulusError))
     );
+}
+
+/// `compose_mod` reports a degenerate modulus through the composition
+/// family and leaves both operands unchanged.
+#[test]
+fn compose_mod_reports_a_degenerate_modulus() {
+    let outer = polynomial(&[1, 2, 3]);
+    let inner = polynomial(&[4, 5]);
+    assert_eq!(
+        outer.compose_mod(&inner, &Polynomial::zero()),
+        Err(ComposeModError::Modulus(ModulusError::ZeroModulus(
+            DivisionByZeroError
+        )))
+    );
+    assert_eq!(
+        outer.compose_mod(&inner, &polynomial(&[7])),
+        Err(ComposeModError::Modulus(ModulusError::ConstantModulus(
+            ConstantModulusError
+        )))
+    );
+    assert_eq!(outer.coefficient_count(), 3);
+    assert_eq!(inner.coefficient_count(), 2);
 }
 
 #[test]

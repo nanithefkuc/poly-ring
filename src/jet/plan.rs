@@ -366,34 +366,15 @@ impl<F: PolynomialField> JetPlan<F> {
             "{operation}: coefficients need {coefficient_count}, the plan holds {}",
             self.max_coefficients
         );
-        let input_bytes = rows_bytes(
-            "JetPlan::validate_batch: coefficients",
-            coefficient_count,
-            batch,
-            F::BYTES,
-        );
-        crate::geometry::require_bytes(
-            "JetPlan::validate_batch: coefficients",
-            input_bytes,
-            coefficients_len,
-        );
-        let output_bytes = rows_bytes(
-            "JetPlan::validate_batch: output",
-            self.multiplicity,
-            batch,
-            F::BYTES,
-        );
-        crate::geometry::require_bytes("JetPlan::validate_batch: output", output_bytes, output_len);
+        let input_bytes = rows_bytes(operation, coefficient_count, batch, F::BYTES);
+        crate::geometry::require_bytes(operation, input_bytes, coefficients_len);
+        let output_bytes = rows_bytes(operation, self.multiplicity, batch, F::BYTES);
+        crate::geometry::require_bytes(operation, output_bytes, output_len);
 
         // Staging buffers and recursion slots are part of the layout: a
         // scratch built for a different plan shape must be rejected here,
         // before `evaluate_into` takes its scalar buffers.
-        let slot_bytes = rows_bytes(
-            "JetPlan::validate_batch: recursion slot bytes",
-            self.multiplicity,
-            batch,
-            F::BYTES,
-        );
+        let slot_bytes = rows_bytes(operation, self.multiplicity, batch, F::BYTES);
         let levels = recursion_depth(self.max_coefficients);
         assert!(
             levels == 0

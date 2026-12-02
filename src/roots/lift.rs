@@ -334,7 +334,7 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
                     limits.max_output_roots,
                 )?;
                 let mut buffer = scratch.candidate_pool.pop().unwrap_or_default();
-                buffer.assign_from(&scratch.candidate);
+                buffer.assign_packed(scratch.candidate.as_packed())?;
                 output.push(buffer);
             }
             continue;
@@ -970,38 +970,30 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
     )?;
 
     let mut budget = Budget::new(weighted_size, initial_bytes);
-    push_frame(
-        scratch,
-        DncFrame::new(initial, precision),
-        &mut budget,
-        limits,
-    )?;
+    let initial_frame = DncFrame::new(initial, precision);
+    // Validate the first node's derived layout and cumulative budget before
+    // the frame stack takes any storage: a rejected request leaves the
+    // caller's scratch untouched.
+    {
+        let mut preflight = budget.clone();
+        charge_enter(&initial_frame, &mut preflight, limits)?;
+    }
+    push_frame(scratch, initial_frame, &mut budget, limits)?;
 
     while let Some(mut frame) = scratch.frames.pop() {
         match frame.state {
             FrameState::Enter => {
-                if frame.precision == 1 {
-                    let constant_y_count = frame.rows.len();
-                    let splitter_coefficients = constant_y_count
-                        .checked_mul(constant_y_count)
-                        .and_then(|count| count.checked_mul(4))
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "alekhnovich_roots_into: Alekhnovich scalar splitter coefficients exceeds the address space"
-                            )
-                        });
-                    let family_bytes = core::mem::size_of::<AffineRootFamily<F>>()
-                        .checked_mul(frame.rows.len().saturating_sub(1))
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "alekhnovich_roots_into: Alekhnovich scalar family bytes exceeds the address space"
-                            )
-                        });
-                    budget.charge_materialization::<F>(
-                        splitter_coefficients,
-                        family_bytes,
+                if let Some(coarse_precision) = charge_enter(&frame, &mut budget, limits)? {
+                    let coarse_rows = rows_truncated_x(&frame.rows, coarse_precision);
+                    frame.state = FrameState::AwaitCoarse;
+                    scratch.frames.push(frame);
+                    push_frame(
+                        scratch,
+                        DncFrame::new(coarse_rows, coarse_precision),
+                        &mut budget,
                         limits,
                     )?;
+                } else {
                     constant_y_polynomial_into(
                         &frame.rows,
                         &mut scratch.constant_y_coeffs,
@@ -1031,31 +1023,6 @@ fn alekhnovich_roots_inner<F: BinaryField + FieldBuffer>(
                         )?;
                     }
                     finish_frame(scratch, families);
-                } else {
-                    let coarse_precision = frame.precision.div_ceil(2);
-                    let coarse_coefficients = frame
-                        .rows
-                        .len()
-                        .checked_mul(coarse_precision)
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "alekhnovich_roots_into: Alekhnovich coarse coefficient bound exceeds the address space"
-                            )
-                        });
-                    budget.charge_materialization::<F>(
-                        coarse_coefficients,
-                        core::mem::size_of::<DncFrame<F>>(),
-                        limits,
-                    )?;
-                    let coarse_rows = rows_truncated_x(&frame.rows, coarse_precision);
-                    frame.state = FrameState::AwaitCoarse;
-                    scratch.frames.push(frame);
-                    push_frame(
-                        scratch,
-                        DncFrame::new(coarse_rows, coarse_precision),
-                        &mut budget,
-                        limits,
-                    )?;
                 }
             }
             FrameState::AwaitCoarse => {
@@ -1254,11 +1221,25 @@ fn rows_divide_by_x_power<F: FieldBuffer>(
 }
 
 #[cfg(feature = "fft")]
+#[derive(Clone)]
 struct Budget {
     work_items: usize,
     families: usize,
     coefficients: usize,
     scratch_bytes: usize,
+}
+
+/// Report a cumulative budget that no `usize` can represent.
+///
+/// The saturated request is `usize::MAX`; the configured limit is reported
+/// unchanged, so the payload stays representable instead of panicking.
+#[cfg(feature = "fft")]
+const fn budget_overflow(resource: &'static str, limit: usize) -> AlekhnovichError {
+    AlekhnovichError::ResourceLimit(ResourceLimitError {
+        resource,
+        required: usize::MAX,
+        limit,
+    })
 }
 
 #[cfg(feature = "fft")]
@@ -1278,27 +1259,25 @@ impl Budget {
         structural_bytes: usize,
         limits: AlekhnovichLimits,
     ) -> Result<(), AlekhnovichError> {
-        let required_coefficients =
-            self.coefficients
-                .checked_add(coefficients)
-                .unwrap_or_else(|| {
-                    panic!("Alekhnovich budget: cumulative coefficients exceeds the address space")
-                });
+        let required_coefficients = self
+            .coefficients
+            .checked_add(coefficients)
+            .ok_or_else(|| budget_overflow("Alekhnovich coefficients", limits.max_coefficients))?;
         enforce_limit(
             "Alekhnovich coefficients",
             required_coefficients,
             limits.max_coefficients,
         )?;
-        let coefficient_bytes = coefficients.checked_mul(F::BYTES).unwrap_or_else(|| {
-            panic!("Alekhnovich budget: coefficient scratch bytes exceeds the address space")
-        });
+        let coefficient_bytes = coefficients.checked_mul(F::BYTES).ok_or_else(|| {
+            budget_overflow("Alekhnovich scratch bytes", limits.max_scratch_bytes)
+        })?;
         let required_bytes = self
             .scratch_bytes
             .checked_add(coefficient_bytes)
             .and_then(|bytes| bytes.checked_add(structural_bytes))
-            .unwrap_or_else(|| {
-                panic!("Alekhnovich budget: cumulative scratch bytes exceeds the address space")
-            });
+            .ok_or_else(|| {
+                budget_overflow("Alekhnovich scratch bytes", limits.max_scratch_bytes)
+            })?;
         enforce_limit(
             "Alekhnovich scratch bytes",
             required_bytes,
@@ -1307,6 +1286,55 @@ impl Budget {
         self.coefficients = required_coefficients;
         self.scratch_bytes = required_bytes;
         Ok(())
+    }
+}
+
+/// Charge one node's `Enter` transition without touching scratch.
+///
+/// Returns the coarse precision the caller must use for the divide step, or
+/// `None` for a scalar node that completes at precision one.
+#[cfg(feature = "fft")]
+fn charge_enter<F: BinaryField + FieldBuffer>(
+    frame: &DncFrame<F>,
+    budget: &mut Budget,
+    limits: AlekhnovichLimits,
+) -> Result<Option<usize>, AlekhnovichError> {
+    if frame.precision == 1 {
+        let constant_y_count = frame.rows.len();
+        let splitter_coefficients = constant_y_count
+            .checked_mul(constant_y_count)
+            .and_then(|count| count.checked_mul(4))
+            .unwrap_or_else(|| {
+                panic!(
+                    "alekhnovich_roots_into: Alekhnovich scalar splitter coefficients exceeds the address space"
+                )
+            });
+        let family_bytes = core::mem::size_of::<AffineRootFamily<F>>()
+            .checked_mul(frame.rows.len().saturating_sub(1))
+            .unwrap_or_else(|| {
+                panic!(
+                    "alekhnovich_roots_into: Alekhnovich scalar family bytes exceeds the address space"
+                )
+            });
+        budget.charge_materialization::<F>(splitter_coefficients, family_bytes, limits)?;
+        Ok(None)
+    } else {
+        let coarse_precision = frame.precision.div_ceil(2);
+        let coarse_coefficients = frame
+            .rows
+            .len()
+            .checked_mul(coarse_precision)
+            .unwrap_or_else(|| {
+                panic!(
+                    "alekhnovich_roots_into: Alekhnovich coarse coefficient bound exceeds the address space"
+                )
+            });
+        budget.charge_materialization::<F>(
+            coarse_coefficients,
+            core::mem::size_of::<DncFrame<F>>(),
+            limits,
+        )?;
+        Ok(Some(coarse_precision))
     }
 }
 
@@ -1320,10 +1348,10 @@ fn push_frame<F: BinaryField + FieldBuffer>(
     let required = budget
         .work_items
         .checked_add(1)
-        .unwrap_or_else(|| panic!("Alekhnovich budget: work item count exceeds the address space"));
+        .ok_or_else(|| budget_overflow("Alekhnovich work items", limits.max_work_items))?;
     enforce_limit("Alekhnovich work items", required, limits.max_work_items)?;
     crate::geometry::checked_capacity::<DncFrame<F>>(
-        "Alekhnovich explicit work stack",
+        "alekhnovich_roots_into: explicit work stack",
         scratch.frames.len() + 1,
     );
     scratch.frames.try_reserve(1).map_err(|_| AllocationError {
@@ -1369,9 +1397,12 @@ fn insert_family<F: BinaryField + FieldBuffer>(
         return Ok(());
     }
     families.retain(|existing| !family_contains(&family, existing));
-    let required = budget.families.checked_add(1).unwrap_or_else(|| {
-        panic!("Alekhnovich budget: affine family count exceeds the address space")
-    });
+    let required = budget.families.checked_add(1).ok_or_else(|| {
+        budget_overflow(
+            "Alekhnovich intermediate families",
+            limits.max_intermediate_families,
+        )
+    })?;
     enforce_limit(
         "Alekhnovich intermediate families",
         required,

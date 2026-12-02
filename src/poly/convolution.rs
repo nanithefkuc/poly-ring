@@ -764,10 +764,29 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             .checked_add(max_right)
             .and_then(|sum| sum.checked_sub(1))
             .unwrap_or(0);
+        // Validate every required lane layout before the first reservation:
+        // an unrepresentable product size must not surface as an operand
+        // allocation refusal.
+        let operand_bytes = checked_product(
+            "ConvolutionScratch::new: prepared operand lanes",
+            max_operand,
+            F::BYTES,
+        );
+        checked_buffer_len(
+            "ConvolutionScratch::new: prepared operand lanes",
+            operand_bytes,
+        );
+        let product_bytes = checked_product(
+            "ConvolutionScratch::new: prepared product lanes",
+            max_full,
+            F::BYTES,
+        );
+        checked_buffer_len(
+            "ConvolutionScratch::new: prepared product lanes",
+            product_bytes,
+        );
         let lane_bytes =
-            |context: &'static str, count: usize| -> Result<Vec<u8>, AllocationError> {
-                let bytes = checked_product(context, count, F::BYTES);
-                checked_buffer_len(context, bytes);
+            |context: &'static str, bytes: usize| -> Result<Vec<u8>, AllocationError> {
                 let mut buffer = Vec::new();
                 buffer
                     .try_reserve_exact(bytes)
@@ -783,9 +802,9 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             max_left,
             max_right,
             max_batch: batch_capacity,
-            lane_left: lane_bytes("prepared operand lanes", max_operand)?,
-            lane_right: lane_bytes("prepared operand lanes", max_operand)?,
-            lane_product: lane_bytes("prepared product lanes", max_full)?,
+            lane_left: lane_bytes("prepared operand lanes", operand_bytes)?,
+            lane_right: lane_bytes("prepared operand lanes", operand_bytes)?,
+            lane_product: lane_bytes("prepared product lanes", product_bytes)?,
             karatsuba: KaratsubaScratch::new(),
             operands: Vec::new(),
             products: Vec::new(),
@@ -922,7 +941,6 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             let Some(plan) = build_plan::<F>(transform_size, lanes) else {
                 return Ok(());
             };
-            let (operands, products, conversion) = work_bytes::<F>(transform_size, lanes);
             grow(&mut self.operands, operands, "prepared transform operands")?;
             grow(&mut self.products, products, "prepared transform products")?;
             grow(
