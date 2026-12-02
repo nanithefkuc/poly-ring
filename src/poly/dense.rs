@@ -138,9 +138,8 @@ impl<F: FieldBuffer> Polynomial<F> {
         );
         let coefficient_count = coefficients.len() / F::BYTES;
         self.resize_coefficients(coefficient_count)?;
-        self.coefficients[..coefficients.len()].copy_from_slice(coefficients);
+        ops::canonicalize_into::<F>(&mut self.coefficients[..coefficients.len()], coefficients);
         self.coefficients.truncate(coefficients.len());
-        ops::canonicalize_assign::<F>(&mut self.coefficients);
         self.normalize();
         Ok(())
     }

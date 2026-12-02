@@ -19,9 +19,8 @@
 //! - **Multiplicative transform** (`fft`) — `butterfly-fft`'s NTT over
 //!   `Goldilocks` and `QuadMersenne31`, padded to the **full** product size.
 //! - **Embedded** (`fft`) — Mersenne31 convolves inside
-//!   `QuadMersenne31` by restricting to the real component with a zero
-//!   imaginary component, because its own multiplicative group admits no
-//!   useful radix-two transform.
+//!   `QuadMersenne31` through the prime-subfield embedding because its own
+//!   multiplicative group admits no useful radix-two transform.
 //!
 //! `Auto` keeps the measured binary-field AFFT crossovers
 //! ([`crate::cost::select_product`]). Prepared Goldilocks and
@@ -54,7 +53,7 @@ use {
     butterfly_fft::ntt::{NttPlan, NttScratch},
     butterfly_fft::transform::TransformPlan,
     core::any::TypeId,
-    fgf::{Elem, FieldElem},
+    fgf::{FieldElem, maps::Embedding},
 };
 
 /// A field whose polynomials the prepared product engine serves.
@@ -131,7 +130,10 @@ pub(crate) enum RoutePlan {
     AfftFanPaar64(TransformPlan<FanPaar64>),
     NttGoldilocks(NttRoute<Goldilocks>),
     NttQuadMersenne31(NttRoute<QuadMersenne31>),
-    Embedded(NttRoute<QuadMersenne31>),
+    Embedded {
+        ntt: NttRoute<QuadMersenne31>,
+        map: Embedding<Mersenne31, QuadMersenne31>,
+    },
 }
 
 /// Without `fft` no presentation has a transform route, so the plan type is
@@ -348,7 +350,11 @@ fn build_plan<F: FieldBuffer>(full_size: usize, batch: usize) -> Option<RoutePla
         return ntt_plan!(QuadMersenne31, NttQuadMersenne31, full_size, batch);
     }
     if id == TypeId::of::<Mersenne31>() {
-        return ntt_plan!(QuadMersenne31, Embedded, full_size, batch);
+        let size = full_size.checked_next_power_of_two()?;
+        return NttRoute::new(size, batch).map(|ntt| RoutePlan::Embedded {
+            ntt,
+            map: Embedding::new(),
+        });
     }
     None
 }
@@ -531,10 +537,9 @@ fn ntt_rows_convolve<F: FieldBuffer>(
 // Mersenne31: exact restriction through QuadMersenne31.
 //
 // `p − 1 = 2 · (2^30 − 1)` admits no radix-two transform beyond size two, so
-// Mersenne31 convolution writes each coefficient into the real component of
-// a `QuadMersenne31` element with a zero imaginary component (the exact
-// embedding's image), convolves there, and reads back only the real
-// component. The imaginary component of every input and product is zero.
+// Mersenne31 convolution maps coefficients into the quadratic extension,
+// convolves there, and reads back the real component. Products stay in the
+// prime-subfield image.
 
 /// Run the embedded Mersenne31 convolution over `QuadMersenne31` lanes.
 #[cfg(feature = "fft")]
@@ -547,6 +552,7 @@ fn embedded_transform_rows(
     batch: usize,
     precision: usize,
     route: &mut NttRoute<QuadMersenne31>,
+    map: &Embedding<Mersenne31, QuadMersenne31>,
     operands: &mut [u8],
     products: &mut [u8],
     output: &mut [u8],
@@ -556,8 +562,8 @@ fn embedded_transform_rows(
     let (left_block, right_block) = operands.split_at_mut(block);
     left_block.fill(0);
     right_block.fill(0);
-    embed_rows(left, left_count, batch, left_block);
-    embed_rows(right, right_count, batch, right_block);
+    embed_rows(left, left_count, batch, left_block, map);
+    embed_rows(right, right_count, batch, right_block, map);
 
     let scratch = &mut route.scratch;
     route
@@ -596,22 +602,22 @@ fn embedded_transform_rows(
     }
 }
 
-/// Write base-field lane rows into the real component of `QuadMersenne31`
-/// elements, with a zero imaginary component.
-///
-/// Each lane is decoded through the base field before its components are
-/// written, so raw aliases are reduced without a level walk or a staged
-/// buffer.
+/// Map decoded base-field lanes into their prime-subfield image.
 #[cfg(feature = "fft")]
-fn embed_rows(rows: &[u8], count: usize, batch: usize, destination: &mut [u8]) {
+fn embed_rows(
+    rows: &[u8],
+    count: usize,
+    batch: usize,
+    destination: &mut [u8],
+    map: &Embedding<Mersenne31, QuadMersenne31>,
+) {
     let wide_row = batch * QuadMersenne31::BYTES;
     for degree in 0..count {
         for lane in 0..batch {
             let source = (degree * batch + lane) * Mersenne31::BYTES;
-            let wide = Elem::<QuadMersenne31>::from_components([
-                Mersenne31::decode(&rows[source..source + Mersenne31::BYTES]),
-                Elem::<Mersenne31>::ZERO,
-            ]);
+            let wide = map.embed(Mersenne31::decode(
+                &rows[source..source + Mersenne31::BYTES],
+            ));
             let target = degree * wide_row + lane * QuadMersenne31::BYTES;
             QuadMersenne31::encode(
                 &mut destination[target..target + QuadMersenne31::BYTES],
@@ -686,14 +692,15 @@ fn transform_rows(rows: TransformRows<'_, RoutePlan>) {
         RoutePlan::AfftFanPaar64(plan) => afft_call!(FanPaar64, plan),
         RoutePlan::NttGoldilocks(plan) => ntt_call!(Goldilocks, plan),
         RoutePlan::NttQuadMersenne31(plan) => ntt_call!(QuadMersenne31, plan),
-        RoutePlan::Embedded(plan) => embedded_transform_rows(
+        RoutePlan::Embedded { ntt, map } => embedded_transform_rows(
             left,
             left_count,
             right,
             right_count,
             batch,
             precision,
-            plan,
+            ntt,
+            map,
             operands,
             products,
             output,
@@ -1374,10 +1381,8 @@ fn oneshot_ntt_convolve<F: FieldBuffer + fgf::HasGenerator>(
 }
 
 /// Run the embedded Mersenne31 route once over freshly allocated work
-/// buffers: write each coefficient into the real component of a
-/// `QuadMersenne31` lane with a zero imaginary component, convolve there,
-/// and read back the real component. The imaginary component stays zero
-/// because the embedding image is a subfield.
+/// buffers. The convolution stays in the prime-subfield image, so the
+/// real component is the base-field result.
 #[cfg(feature = "fft")]
 fn mersenne31_oneshot_convolve(
     left: &[u8],
@@ -1387,7 +1392,7 @@ fn mersenne31_oneshot_convolve(
 ) -> Option<Vec<u8>> {
     let full = left_count.checked_add(right_count)?.checked_sub(1)?;
     let size = full.checked_next_power_of_two()?;
-    let Some(RoutePlan::Embedded(mut route)) = build_plan::<Mersenne31>(full, 1) else {
+    let Some(RoutePlan::Embedded { mut ntt, map }) = build_plan::<Mersenne31>(full, 1) else {
         return None;
     };
     let (operands_bytes, products_bytes, _) = work_bytes::<Mersenne31>(size, 1);
@@ -1402,7 +1407,8 @@ fn mersenne31_oneshot_convolve(
         right_count,
         1,
         full,
-        &mut route,
+        &mut ntt,
+        &map,
         &mut operands,
         &mut products,
         &mut output,
@@ -1435,6 +1441,10 @@ fn gather_lane<F: FieldBuffer>(
     out: &mut [u8],
 ) {
     let gathered = &mut out[..count * F::BYTES];
+    if batch == 1 {
+        ops::canonicalize_into::<F>(gathered, &rows[..gathered.len()]);
+        return;
+    }
     for degree in 0..count {
         let source = (degree * batch + lane) * F::BYTES;
         let destination = degree * F::BYTES;

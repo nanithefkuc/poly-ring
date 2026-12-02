@@ -300,8 +300,7 @@ impl<F: PolynomialField> JetPlan<F> {
             F::BYTES,
         );
         let mut staged = core::mem::take(&mut scratch.batch_input);
-        staged[..input_bytes_total].copy_from_slice(coefficients);
-        ops::canonicalize_assign::<F>(&mut staged[..input_bytes_total]);
+        ops::canonicalize_into::<F>(&mut staged[..input_bytes_total], coefficients);
         self.run_translation(
             &staged[..input_bytes_total],
             coefficient_count,

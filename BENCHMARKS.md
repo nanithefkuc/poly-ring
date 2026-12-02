@@ -1,7 +1,7 @@
 # Benchmarks
 
-Measured through **2026-09-26**. Paired values are **Lunar Lake / Golden
-Cove**; units are in the headers.
+Historical paired values are **Lunar Lake / Golden Cove**. Rows marked
+**4.2.0 pins** use **Willow Cove / Golden Cove**. Units are in the headers.
 
 ## Environment
 
@@ -72,6 +72,23 @@ operand and one polynomial per lane. Product timings reuse prepared
 | `QuadMersenne31` | 1,024 | 117/104 | 154/157 | 942/859 |
 | `QuadMersenne31` | 4,096 | 464/404 | 681/703 | 4,510/4,043 |
 | `QuadMersenne31` | 65,536 | 8,298/7,108 | 14,109/13,968 | 100,733/94,452 |
+| `Gf8B` (4.2.0 pins) | 64 | - | 0.671/0.383 | 11.764/6.355 |
+| `Gf8B` (4.2.0 pins) | 256 | - | 3.450/2.455 | 53.959/40.785 |
+| `Gf16` (4.2.0 pins) | 64 | - | 1.168/0.684 | 20.169/11.898 |
+| `Gf16` (4.2.0 pins) | 256 | - | 6.466/4.088 | 110.248/64.356 |
+
+- The 4.2.0-pin rows report `a7bc7cc` against the paired `d8da32c`
+  baseline, not against historical rows. Baseline pins: `fgf` 4.1.0,
+  `gfm` 2.0.0, `butterfly-fft` 2.0.0. Candidate pins: `fgf` 4.2.0,
+  `gfm` 2.1.0, `butterfly-fft` 2.0.1.
+- Willow Cove: Intel Core i5-1135G7, Linux 7.2.7, pinned core 3. Golden
+  Cove: Intel Core i7-12700K, Linux 7.2.6, pinned core 8. Both use Rust
+  1.99.1, one Rayon thread, and `--all-features`.
+- Field dispatch resolves to `v3_gfni_crypto` at the process level; the
+  named prime fields report `v3`, and the AES-field additive plan reports
+  `v3_gfni_crypto`. Each row is the median of four Criterion quick-run
+  medians per host, with baseline/candidate order interleaved ABBA.
+  Inputs, scratch, and prepared transform plans are outside timing.
 
 ## Weighted evaluation
 
