@@ -24,8 +24,9 @@ Historical paired values are **Lunar Lake / Golden Cove**. Rows marked
 
 ## Dense arithmetic
 
-Operands are coefficient counts. Inputs are prepared outside timing; result
-allocation and destruction are included.
+Operands are coefficient counts. Inputs are prepared outside timing. Full
+products include allocation and destruction; reusable-prefix extraction
+reuses a prewarmed destination.
 
 | Field | Operation | Geometry | Time (µs) |
 | --- | --- | --- | ---: |
@@ -38,6 +39,18 @@ allocation and destruction are included.
 | `Gf16` | `gcd` | 200 × 150 | 15.2/13.4 |
 | `Gf16` | `extended_gcd` | 200 × 150 | 43.5/39.2 |
 | `Gf16` | `inverse_mod_x_power` | precision 512 | 21.7/18.7 |
+| `Gf16` | `product_coefficient` | 16 × 8, degree 12 | 0.0384 |
+| `Gf16` | `multiply` + `coefficient` | 16 × 8, degree 12 | 0.179 |
+| `Gf16` | `multiply_truncated_into` + `coefficient` | 16 × 8, degree 12 | 0.344 |
+
+- The coefficient-extraction rows use Lunar Lake, CPU 3, Arch Linux
+  (Linux 7.3.6), Rust 1.99.1, `fgf` 4.2.0, and Criterion 0.8.2 at revision
+  `9f3d32b78f`. Packed `Gf16` operations resolve to `v3_gfni_crypto`;
+  the diagonal uses scalar field elements.
+- The three cases run together in each of three consecutive Criterion runs.
+  Each row is the median of the three central time estimates, with ten
+  samples, a 50 ms warmup, and a 100 ms requested measurement window per
+  case. The harness checks equality before timing.
 
 ## Batched products
 
