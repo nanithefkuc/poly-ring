@@ -4,11 +4,18 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## [2.1.0] - 2026-12-03
+
 ### Added
 
 - `Polynomial::product_coefficient` queries a single product coefficient
   without allocating a polynomial ([#15](https://github.com/nanithefkuc/poly-ring/issues/15),
   [#16](https://github.com/nanithefkuc/poly-ring/pull/16)).
+
+### Changed
+
+- Pin `fgf = "=4.2.1"`, `gfm = "=2.1.1"`, and `butterfly-fft = "=2.0.2"`.
+  Consumers with a direct `fgf` dependency must match that pin.
 
 ## [2.0.0] - 2026-12-02
 

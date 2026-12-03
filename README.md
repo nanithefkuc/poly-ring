@@ -53,8 +53,8 @@ The minimum supported Rust version is 1.93, edition 2024.
 
 ```toml
 [dependencies]
-poly-ring = "2.0"
-fgf = "=4.2.0"
+poly-ring = "2.1"
+fgf = "=4.2.1"
 ```
 
 The exact `fgf` pin keeps one field-type copy across the graph; it tracks
@@ -64,8 +64,8 @@ For the portable `no_std` core ring without the transform feature:
 
 ```toml
 [dependencies]
-poly-ring = { version = "2.0", default-features = false }
-fgf = { version = "=4.2.0", default-features = false }
+poly-ring = { version = "2.1", default-features = false }
+fgf = { version = "=4.2.1", default-features = false }
 ```
 
 ## Quick start

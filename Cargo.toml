@@ -1,6 +1,6 @@
 [package]
 name = "poly-ring"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 rust-version = "1.93"
 license = "MIT"
@@ -44,14 +44,14 @@ internals = []
 # at an exact release: a floating dependency is a format-break risk when the
 # dependency feeds wire bytes. Every consumer resolves this same release so
 # one `fgf` compiles.
-fgf = { version = "=4.2.0", default-features = false }
+fgf = { version = "=4.2.1", default-features = false }
 # GF(2) elimination for subspace-basis independence and the linearized/affine
 # root solver, composed (never re-implemented) through `gfm::bits`. Types from
 # this crate never appear in the public API.
-gfm = { version = "=2.1.0", default-features = false }
+gfm = { version = "=2.1.1", default-features = false }
 # Additive-FFT transforms for subspace/coset domains, composed (never
 # re-implemented) under the default-on `fft` feature.
-butterfly-fft = { version = "=2.0.1", optional = true, default-features = false }
+butterfly-fft = { version = "=2.0.2", optional = true, default-features = false }
 
 [dev-dependencies]
 # Tests and benches exercise the unstable internals facade directly; a
