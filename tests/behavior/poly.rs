@@ -23,22 +23,35 @@ fn product_coefficient_matches_full_product() {
         let short = Polynomial::from_coefficients(&[one, zero, one.neg()]).unwrap();
         let empty = Polynomial::zero();
         let constant = Polynomial::constant(one).unwrap();
+        let dense_left = noise_poly::<F>(16, 0x5EED_0001);
+        let dense_right = noise_poly::<F>(8, 0x5EED_0002);
         for (left, right) in [
             (&long, &short),
             (&short, &long),
             (&long, &constant),
             (&long, &empty),
             (&empty, &long),
+            (&dense_left, &dense_right),
         ] {
             let full = left.multiply(right).unwrap();
-            for degree in (0..=9).chain([usize::MAX]) {
-                assert!(left.product_coefficient(right, degree) == full.coefficient(degree));
+            assert_eq!(full, naive_multiply(left, right));
+            let end = left.coefficient_count() + right.coefficient_count();
+            for degree in (0..=end).chain([usize::MAX]) {
+                assert!(
+                    left.product_coefficient(right, degree) == full.coefficient(degree),
+                    "{}: degree {degree} for {} × {} coefficients",
+                    core::any::type_name::<F>(),
+                    left.coefficient_count(),
+                    right.coefficient_count(),
+                );
             }
         }
     }
 
+    check::<Gf8B>();
     check::<Gf16>();
     check::<Mersenne31>();
+    check::<Goldilocks>();
 }
 
 fn assert_ring_identities<F: FieldBuffer>() {

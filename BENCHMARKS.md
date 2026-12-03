@@ -1,9 +1,13 @@
 # Benchmarks
 
-Historical paired values are **Lunar Lake / Golden Cove**. Rows marked
-**4.2.0 pins** use **Willow Cove / Golden Cove**. Units are in the headers.
+Paired values are **Lunar Lake / Golden Cove** unless marked **4.2.0 pins**
+or **coefficient extraction**. Those rows use **Willow Cove / Golden Cove**
+and document their run settings below the respective tables. Units are in
+the headers.
 
 ## Environment
+
+These settings describe the historical Lunar Lake / Golden Cove runs.
 
 | Host | CPU | OS | Rust | Pinned CPU |
 | --- | --- | --- | --- | ---: |
@@ -39,9 +43,9 @@ reuses a prewarmed destination.
 | `Gf16` | `gcd` | 200 × 150 | 15.2/13.4 |
 | `Gf16` | `extended_gcd` | 200 × 150 | 43.5/39.2 |
 | `Gf16` | `inverse_mod_x_power` | precision 512 | 21.7/18.7 |
-| `Gf16` | `product_coefficient` | 16 × 8, degree 12 | 0.0611/0.0284 |
-| `Gf16` | `multiply` + `coefficient` | 16 × 8, degree 12 | 0.192/0.119 |
-| `Gf16` | `multiply_truncated_into` + `coefficient` | 16 × 8, degree 12 | 0.515/0.246 |
+| `Gf16` (coefficient extraction) | `product_coefficient` | 16 × 8, degree 12 | 0.0611/0.0284 |
+| `Gf16` (coefficient extraction) | `multiply` + `coefficient` | 16 × 8, degree 12 | 0.192/0.119 |
+| `Gf16` (coefficient extraction) | `multiply_truncated_into` + `coefficient` | 16 × 8, degree 12 | 0.515/0.246 |
 
 - The coefficient-extraction rows are **Willow Cove / Golden Cove** at
   revision `9f3d32b78f`: Intel Core i5-1135G7, Linux 7.2.7-arch1-1, core 3 /

@@ -68,16 +68,23 @@ fn noise<F: fgf::FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
 
 #[test]
 fn product_coefficient_does_not_allocate() {
-    let left = noise::<Gf16>(16, 0x51);
-    let right = noise::<Gf16>(8, 0x52);
-    assert_eq!(
-        count_allocations(|| {
-            for degree in (0..=23).chain([usize::MAX]) {
-                std::hint::black_box(left.product_coefficient(&right, degree));
-            }
-        }),
-        0
-    );
+    fn check<F: FieldBuffer>() {
+        let left = noise::<F>(16, 0x51);
+        let right = noise::<F>(8, 0x52);
+        assert_eq!(
+            count_allocations(|| {
+                for degree in (0..=23).chain([usize::MAX]) {
+                    std::hint::black_box(left.product_coefficient(&right, degree));
+                }
+            }),
+            0,
+            "{}",
+            core::any::type_name::<F>(),
+        );
+    }
+
+    check::<Gf16>();
+    check::<Mersenne31>();
 }
 
 #[test]
