@@ -3,6 +3,8 @@
 #[path = "../tests/fields/mod.rs"]
 mod fields;
 
+use core::hint::black_box;
+
 use criterion::{Criterion, criterion_group, criterion_main};
 use fgf::Elem;
 use fields::{Gf8B, Gf16};
@@ -41,6 +43,44 @@ fn multiply(c: &mut Criterion) {
     group.finish();
 }
 
+fn product_coefficient(c: &mut Criterion) {
+    let left = noise_poly::<Gf16>(16, 0x5EED_0001);
+    let right = noise_poly::<Gf16>(8, 0x5EED_0002);
+    let degree = 12;
+    let mut prefix = Polynomial::zero();
+    left.multiply_truncated_into(&right, degree + 1, &mut prefix)
+        .expect("prefix product");
+    let expected = left.multiply(&right).expect("product").coefficient(degree);
+    assert_eq!(left.product_coefficient(&right, degree), expected);
+    assert_eq!(prefix.coefficient(degree), expected);
+    eprintln!(
+        "product coefficient: Gf16 backend {:?}",
+        fgf::backend_for::<Gf16>()
+    );
+
+    let mut group = c.benchmark_group("product_coefficient/16x8/degree12");
+    group.bench_function("diagonal", |b| {
+        b.iter(|| black_box(&left).product_coefficient(black_box(&right), black_box(degree)))
+    });
+    group.bench_function("full", |b| {
+        b.iter(|| {
+            black_box(&left)
+                .multiply(black_box(&right))
+                .expect("product")
+                .coefficient(black_box(degree))
+        })
+    });
+    group.bench_function("reusable_prefix", |b| {
+        b.iter(|| {
+            black_box(&left)
+                .multiply_truncated_into(black_box(&right), black_box(degree) + 1, &mut prefix)
+                .expect("prefix product");
+            prefix.coefficient(black_box(degree))
+        })
+    });
+    group.finish();
+}
+
 fn divide_and_gcd(c: &mut Criterion) {
     let mut group = c.benchmark_group("divide");
     let dividend: Polynomial<Gf16> = noise_poly(256, 0x5EED_0003);
@@ -73,5 +113,11 @@ fn series(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, multiply, divide_and_gcd, series);
+criterion_group!(
+    benches,
+    multiply,
+    product_coefficient,
+    divide_and_gcd,
+    series
+);
 criterion_main!(benches);

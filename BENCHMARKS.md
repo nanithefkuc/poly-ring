@@ -1,9 +1,13 @@
 # Benchmarks
 
-Historical paired values are **Lunar Lake / Golden Cove**. Rows marked
-**4.2.0 pins** use **Willow Cove / Golden Cove**. Units are in the headers.
+Paired values are **Lunar Lake / Golden Cove** unless marked **4.2.0 pins**
+or **coefficient extraction**. Those rows use **Willow Cove / Golden Cove**
+and document their run settings below the respective tables. Units are in
+the headers.
 
 ## Environment
+
+These settings describe the historical Lunar Lake / Golden Cove runs.
 
 | Host | CPU | OS | Rust | Pinned CPU |
 | --- | --- | --- | --- | ---: |
@@ -24,8 +28,9 @@ Historical paired values are **Lunar Lake / Golden Cove**. Rows marked
 
 ## Dense arithmetic
 
-Operands are coefficient counts. Inputs are prepared outside timing; result
-allocation and destruction are included.
+Operands are coefficient counts. Inputs are prepared outside timing. Full
+products include allocation and destruction; reusable-prefix extraction
+reuses a prewarmed destination.
 
 | Field | Operation | Geometry | Time (µs) |
 | --- | --- | --- | ---: |
@@ -38,6 +43,20 @@ allocation and destruction are included.
 | `Gf16` | `gcd` | 200 × 150 | 15.2/13.4 |
 | `Gf16` | `extended_gcd` | 200 × 150 | 43.5/39.2 |
 | `Gf16` | `inverse_mod_x_power` | precision 512 | 21.7/18.7 |
+| `Gf16` (coefficient extraction) | `product_coefficient` | 16 × 8, degree 12 | 0.0611/0.0284 |
+| `Gf16` (coefficient extraction) | `multiply` + `coefficient` | 16 × 8, degree 12 | 0.192/0.119 |
+| `Gf16` (coefficient extraction) | `multiply_truncated_into` + `coefficient` | 16 × 8, degree 12 | 0.515/0.246 |
+
+- The coefficient-extraction rows are **Willow Cove / Golden Cove** at
+  revision `9f3d32b78f`: Intel Core i5-1135G7, Linux 7.2.7-arch1-1, core 3 /
+  Intel Core i7-12700K, Linux 7.2.6-1-cachyos, core 8. Both use Rust 1.99.1,
+  `fgf` 4.2.0, Criterion 0.8.2, and one Rayon thread. Packed `Gf16` operations
+  resolve to `v3_gfni_crypto` on both hosts; the diagonal uses scalar field
+  elements.
+- The three cases run together in each of three consecutive Criterion runs.
+  Each row is the median of the three central time estimates, with ten
+  samples, a 50 ms warmup, and a 100 ms requested measurement window per
+  case. The harness checks equality before timing.
 
 ## Batched products
 

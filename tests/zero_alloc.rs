@@ -5,7 +5,6 @@ mod fields;
 use fgf::FieldBuffer;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf12, Gf16, Goldilocks, Mersenne31};
@@ -18,19 +17,20 @@ use poly_ring::{
 
 struct CountingAllocator;
 
-// The counter is scoped to the counting thread: sibling tests running in
-// parallel must not be charged to this measurement.
+// Parallel tests count allocations independently.
 thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
+    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
 }
-
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let pointer = unsafe { System.alloc(layout) };
-        if !pointer.is_null() && COUNTING.with(Cell::get) {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        if !pointer.is_null() {
+            ALLOCATIONS.with(|count| {
+                if let Some(current) = count.get() {
+                    count.set(Some(current + 1));
+                }
+            });
         }
         pointer
     }
@@ -47,11 +47,9 @@ fn count_allocations<F>(mut operation: F) -> usize
 where
     F: FnMut(),
 {
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    COUNTING.with(|counting| counting.set(true));
+    ALLOCATIONS.set(Some(0));
     operation();
-    COUNTING.with(|counting| counting.set(false));
-    ALLOCATIONS.load(Ordering::Relaxed)
+    ALLOCATIONS.replace(None).unwrap()
 }
 
 fn noise<F: fgf::FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
@@ -66,6 +64,27 @@ fn noise<F: fgf::FieldBuffer>(len: usize, seed: u64) -> Polynomial<F> {
         })
         .collect();
     Polynomial::from_coefficients(&coefficients).expect("noise polynomial")
+}
+
+#[test]
+fn product_coefficient_does_not_allocate() {
+    fn check<F: FieldBuffer>() {
+        let left = noise::<F>(16, 0x51);
+        let right = noise::<F>(8, 0x52);
+        assert_eq!(
+            count_allocations(|| {
+                for degree in (0..=23).chain([usize::MAX]) {
+                    std::hint::black_box(left.product_coefficient(&right, degree));
+                }
+            }),
+            0,
+            "{}",
+            core::any::type_name::<F>(),
+        );
+    }
+
+    check::<Gf16>();
+    check::<Mersenne31>();
 }
 
 #[test]

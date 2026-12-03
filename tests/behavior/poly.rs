@@ -14,6 +14,46 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{naive_div_rem, naive_evaluate, naive_gcd_ext, naive_multiply, noise, noise_poly};
 
+#[test]
+fn product_coefficient_matches_full_product() {
+    fn check<F: FieldBuffer>() {
+        let one = Elem::<F>::ONE;
+        let zero = Elem::<F>::ZERO;
+        let long = Polynomial::from_coefficients(&[one, zero, one, zero, zero, one]).unwrap();
+        let short = Polynomial::from_coefficients(&[one, zero, one.neg()]).unwrap();
+        let empty = Polynomial::zero();
+        let constant = Polynomial::constant(one).unwrap();
+        let dense_left = noise_poly::<F>(16, 0x5EED_0001);
+        let dense_right = noise_poly::<F>(8, 0x5EED_0002);
+        for (left, right) in [
+            (&long, &short),
+            (&short, &long),
+            (&long, &constant),
+            (&long, &empty),
+            (&empty, &long),
+            (&dense_left, &dense_right),
+        ] {
+            let full = left.multiply(right).unwrap();
+            assert_eq!(full, naive_multiply(left, right));
+            let end = left.coefficient_count() + right.coefficient_count();
+            for degree in (0..=end).chain([usize::MAX]) {
+                assert!(
+                    left.product_coefficient(right, degree) == full.coefficient(degree),
+                    "{}: degree {degree} for {} × {} coefficients",
+                    core::any::type_name::<F>(),
+                    left.coefficient_count(),
+                    right.coefficient_count(),
+                );
+            }
+        }
+    }
+
+    check::<Gf8B>();
+    check::<Gf16>();
+    check::<Mersenne31>();
+    check::<Goldilocks>();
+}
+
 fn assert_ring_identities<F: FieldBuffer>() {
     let p = oracles::noise_poly::<F>(11, 0x5EED_0001);
     let q = oracles::noise_poly::<F>(7, 0x5EED_0002);
