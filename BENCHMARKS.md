@@ -39,14 +39,16 @@ reuses a prewarmed destination.
 | `Gf16` | `gcd` | 200 × 150 | 15.2/13.4 |
 | `Gf16` | `extended_gcd` | 200 × 150 | 43.5/39.2 |
 | `Gf16` | `inverse_mod_x_power` | precision 512 | 21.7/18.7 |
-| `Gf16` | `product_coefficient` | 16 × 8, degree 12 | 0.0384 |
-| `Gf16` | `multiply` + `coefficient` | 16 × 8, degree 12 | 0.179 |
-| `Gf16` | `multiply_truncated_into` + `coefficient` | 16 × 8, degree 12 | 0.344 |
+| `Gf16` | `product_coefficient` | 16 × 8, degree 12 | 0.0611/0.0284 |
+| `Gf16` | `multiply` + `coefficient` | 16 × 8, degree 12 | 0.192/0.119 |
+| `Gf16` | `multiply_truncated_into` + `coefficient` | 16 × 8, degree 12 | 0.515/0.246 |
 
-- The coefficient-extraction rows use Lunar Lake, CPU 3, Arch Linux
-  (Linux 7.3.6), Rust 1.99.1, `fgf` 4.2.0, and Criterion 0.8.2 at revision
-  `9f3d32b78f`. Packed `Gf16` operations resolve to `v3_gfni_crypto`;
-  the diagonal uses scalar field elements.
+- The coefficient-extraction rows are **Willow Cove / Golden Cove** at
+  revision `9f3d32b78f`: Intel Core i5-1135G7, Linux 7.2.7-arch1-1, core 3 /
+  Intel Core i7-12700K, Linux 7.2.6-1-cachyos, core 8. Both use Rust 1.99.1,
+  `fgf` 4.2.0, Criterion 0.8.2, and one Rayon thread. Packed `Gf16` operations
+  resolve to `v3_gfni_crypto` on both hosts; the diagonal uses scalar field
+  elements.
 - The three cases run together in each of three consecutive Criterion runs.
   Each row is the median of the three central time estimates, with ten
   samples, a 50 ms warmup, and a 100 ms requested measurement window per
