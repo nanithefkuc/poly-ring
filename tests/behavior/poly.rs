@@ -14,6 +14,33 @@ use poly_ring::{
 use crate::oracles;
 use oracles::{naive_div_rem, naive_evaluate, naive_gcd_ext, naive_multiply, noise, noise_poly};
 
+#[test]
+fn product_coefficient_matches_full_product() {
+    fn check<F: FieldBuffer>() {
+        let one = Elem::<F>::ONE;
+        let zero = Elem::<F>::ZERO;
+        let long = Polynomial::from_coefficients(&[one, zero, one, zero, zero, one]).unwrap();
+        let short = Polynomial::from_coefficients(&[one, zero, one.neg()]).unwrap();
+        let empty = Polynomial::zero();
+        let constant = Polynomial::constant(one).unwrap();
+        for (left, right) in [
+            (&long, &short),
+            (&short, &long),
+            (&long, &constant),
+            (&long, &empty),
+            (&empty, &long),
+        ] {
+            let full = left.multiply(right).unwrap();
+            for degree in (0..=9).chain([usize::MAX]) {
+                assert!(left.product_coefficient(right, degree) == full.coefficient(degree));
+            }
+        }
+    }
+
+    check::<Gf16>();
+    check::<Mersenne31>();
+}
+
 fn assert_ring_identities<F: FieldBuffer>() {
     let p = oracles::noise_poly::<F>(11, 0x5EED_0001);
     let q = oracles::noise_poly::<F>(7, 0x5EED_0002);

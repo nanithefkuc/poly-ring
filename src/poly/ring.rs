@@ -228,6 +228,32 @@ impl<F: FieldBuffer> Polynomial<F> {
         }
     }
 
+    /// Return the coefficient of `X^degree` in `self * other`.
+    ///
+    /// Only coefficient pairs whose degrees sum to `degree` are multiplied.
+    /// Returns zero if either operand is zero or the degree exceeds the
+    /// product's degree. Does not allocate or modify either operand.
+    #[must_use]
+    pub fn product_coefficient(&self, other: &Self, degree: usize) -> Elem<F> {
+        let (Some(left_degree), Some(right_degree)) = (self.degree(), other.degree()) else {
+            return Elem::<F>::ZERO;
+        };
+        let first = degree.saturating_sub(right_degree);
+        let last = degree.min(left_degree);
+        if first > last {
+            return Elem::<F>::ZERO;
+        }
+
+        let left = &self.coefficients[first * F::BYTES..(last + 1) * F::BYTES];
+        let right =
+            &other.coefficients[(degree - last) * F::BYTES..(degree - first + 1) * F::BYTES];
+        left.chunks_exact(F::BYTES)
+            .zip(right.chunks_exact(F::BYTES).rev())
+            .fold(Elem::<F>::ZERO, |sum, (a, b)| {
+                sum.add(F::decode(a).mul(F::decode(b)))
+            })
+    }
+
     /// Return the product truncated to coefficients below `coefficient_count`.
     ///
     /// # Errors

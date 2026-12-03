@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### Added
+
+- `Polynomial::product_coefficient` queries a single product coefficient
+  without allocating a polynomial ([#15](https://github.com/nanithefkuc/poly-ring/issues/15)).
+
 ## [2.0.0] - 2026-12-02
 
 ### Added

@@ -482,6 +482,7 @@ pub fn poly_ring::poly::Polynomial<F>::multiply_truncated_into(&self, &Self, usi
 pub fn poly_ring::poly::Polynomial<F>::multiply_x_plus(&self, fgf::field::Elem<F>) -> core::result::Result<Self, poly_ring::AllocationError>
 pub fn poly_ring::poly::Polynomial<F>::negate_assign(&mut self)
 pub fn poly_ring::poly::Polynomial<F>::negated(&self) -> Self
+pub fn poly_ring::poly::Polynomial<F>::product_coefficient(&self, &Self, usize) -> fgf::field::Elem<F>
 pub fn poly_ring::poly::Polynomial<F>::scale_assign(&mut self, fgf::field::Elem<F>)
 pub fn poly_ring::poly::Polynomial<F>::scaled(&self, fgf::field::Elem<F>) -> Self
 pub fn poly_ring::poly::Polynomial<F>::set_zero(&mut self)
