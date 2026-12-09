@@ -251,11 +251,11 @@ were checked for exact equality.
 
 ## Reproduction
 
-From the crate root, on each host (with an exclusive benchmark lock and pinned
-to `ETALE_CORE`):
+From the crate root, on each host (with an exclusive benchmark lock and
+`ETALE_CORE` set to the isolated core ID):
 
 ```sh
-export ETALE_CORE=<cpu> RAYON_NUM_THREADS=1
+export RAYON_NUM_THREADS=1
 for run in 1 2 3 4 5; do
     printf '%s\n' poly competitors prepared hasse | shuf | while read -r target; do
         taskset -c "$ETALE_CORE" cargo bench --all-features --bench "$target" -- \
