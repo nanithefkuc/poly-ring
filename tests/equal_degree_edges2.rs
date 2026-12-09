@@ -294,10 +294,79 @@ fn is_allocation_failure(_error: &poly_ring::AllocationError) -> bool {
     true
 }
 
+/// Refuses each recorded `(size, skip)` allocation inside a split over a
+/// fresh scratch: every refusal must be reported as an allocation failure,
+/// every successful gated run must return exactly `expected`, and the same
+/// scratch must recover the full root set afterwards — including the runs
+/// whose failure left factors on the stack, which the next call must
+/// recycle rather than leak.
+fn each_matching_refusal_recovers<F: fgf::binary::BinaryField + FieldBuffer>(
+    polynomial: &Polynomial<F>,
+    expected: &[Elem<F>],
+    gates: &[(usize, usize)],
+    rewarmed: bool,
+) {
+    for &(size, skip) in gates {
+        let mut scratch = BinaryRootScratch::<F>::new();
+        let mut found = Vec::new();
+        let gated = reject_matching(size, skip, || {
+            binary_field_roots_into(&mut found, polynomial, &mut scratch).map(|_| ())
+        });
+        match gated {
+            Ok(()) => assert_eq!(found, expected, "size {size} skip {skip}"),
+            Err(error) => assert!(
+                is_allocation_failure(&error),
+                "size {size} skip {skip}: {error:?}"
+            ),
+        }
+        let mut recovered = Vec::new();
+        binary_field_roots_into(&mut recovered, polynomial, &mut scratch).expect("recovered");
+        assert_eq!(recovered, expected, "size {size} skip {skip}");
+        if rewarmed {
+            // A reused root buffer needs no new reservation at all.
+            binary_field_roots_into(&mut recovered, polynomial, &mut scratch).expect("rewarmed");
+            assert_eq!(recovered, expected, "size {size} skip {skip}");
+        }
+    }
+}
+
+/// Arms each recorded size threshold inside a split over a fresh scratch:
+/// a refusal must be reported as an allocation failure (or, when
+/// `must_refuse`, the split must fail outright), and the same scratch must
+/// recover the full root set afterwards.
+fn each_threshold_refusal_recovers<F: fgf::binary::BinaryField + FieldBuffer>(
+    polynomial: &Polynomial<F>,
+    expected: &[Elem<F>],
+    thresholds: &[usize],
+    must_refuse: bool,
+) {
+    for &threshold in thresholds {
+        let mut scratch = BinaryRootScratch::<F>::new();
+        let mut found = Vec::new();
+        let gated = with_threshold(threshold, || {
+            binary_field_roots_into(&mut found, polynomial, &mut scratch).map(|_| ())
+        });
+        match gated {
+            Ok(()) => {
+                assert!(!must_refuse, "threshold {threshold}: the split succeeded");
+                assert_eq!(found, expected, "threshold {threshold}");
+            }
+            Err(error) => assert!(
+                is_allocation_failure(&error),
+                "threshold {threshold}: {error:?}"
+            ),
+        }
+        let mut recovered = Vec::new();
+        binary_field_roots_into(&mut recovered, polynomial, &mut scratch).expect("recovered");
+        assert_eq!(recovered, expected, "threshold {threshold}");
+    }
+}
+
 /// Allocation refusal anywhere inside a split is reported as a reservation
 /// failure, and the same scratch recovers the full root set afterwards —
 /// including the runs whose failure left factors on the stack, which the
 /// next call must recycle rather than leak.
+#[rustfmt::skip]
 #[test]
 fn allocation_refusal_reports_and_recovers() {
     let roots: Vec<Elem<Gf16>> = (1_u16..=8).map(g16).collect();
@@ -305,64 +374,26 @@ fn allocation_refusal_reports_and_recovers() {
     let expected = chien_list(&polynomial);
     assert_eq!(expected.len(), 8);
 
-    let check = |scratch: &mut BinaryRootScratch<Gf16>| {
-        let mut found = Vec::new();
-        binary_field_roots_into(&mut found, &polynomial, scratch).expect("recovered");
-        assert_eq!(found, expected);
-    };
-
     // Size thresholds: each refuses a progressively later reservation.
     // The list steps around the buffer sizes that supporting arithmetic
     // grows by plain cloning; refusing one of those aborts the process
     // instead of reporting, so every threshold here lands on a checked
     // reservation instead.
-    for threshold in [
-        0_usize, 1, 2, 3, 8, 9, 16, 18, 20, 24, 28, 36, 40, 48, 64, 96, 120, 168,
-    ] {
-        let mut scratch = BinaryRootScratch::<Gf16>::new();
-        let mut found = Vec::new();
-        let gated = with_threshold(threshold, || {
-            binary_field_roots_into(&mut found, &polynomial, &mut scratch).map(|_| ())
-        });
-        match gated {
-            Ok(()) => assert_eq!(found, expected),
-            Err(error) => assert!(
-                is_allocation_failure(&error),
-                "threshold {threshold}: {error:?}"
-            ),
-        }
-        check(&mut scratch);
-    }
+    each_threshold_refusal_recovers::<Gf16>(
+        &polynomial,
+        &expected,
+        &[0, 1, 2, 3, 8, 9, 16, 18, 20, 24, 28, 36, 40, 48, 64, 96, 120, 168],
+        false,
+    );
 
     // Matching gates: refusing a specific allocation of one exact size
     // lands the failure at a different supporting operation each time.
-    for (size, skip) in [
-        (4_usize, 0_usize),
-        (4, 1),
-        (4, 2),
-        (10, 0),
-        (10, 1),
-        (16, 1),
-        (16, 3),
-        (18, 0),
-        (30, 0),
-    ] {
-        let mut scratch = BinaryRootScratch::<Gf16>::new();
-        let mut found = Vec::new();
-        let gated = reject_matching(size, skip, || {
-            binary_field_roots_into(&mut found, &polynomial, &mut scratch).map(|_| ())
-        });
-        match gated {
-            Ok(()) => assert_eq!(found, expected),
-            Err(error) => {
-                assert!(
-                    is_allocation_failure(&error),
-                    "size {size} skip {skip}: {error:?}"
-                )
-            }
-        }
-        check(&mut scratch);
-    }
+    each_matching_refusal_recovers::<Gf16>(
+        &polynomial,
+        &expected,
+        &[(4, 0), (4, 1), (4, 2), (10, 0), (10, 1), (16, 1), (16, 3), (18, 0), (30, 0)],
+        false,
+    );
 
     // The same discipline over GF(2^8), where the two-byte coefficient
     // reservations of the trace splitter are matched exactly: a failure
@@ -372,57 +403,14 @@ fn allocation_refusal_reports_and_recovers() {
     let polynomial8 = with_planted_roots::<Gf8B>(&roots8);
     let expected8 = chien_list(&polynomial8);
     assert_eq!(expected8.len(), 10);
-    for (size, skip) in [
-        (2_usize, 0_usize),
-        (2, 1),
-        (2, 2),
-        (3, 0),
-        (3, 1),
-        (4, 0),
-        (5, 0),
-        (5, 1),
-        (5, 2),
-        (7, 0),
-        (9, 0),
-        (9, 1),
-        (10, 0),
-        (17, 0),
-        (240, 0),
-        (240, 1),
-    ] {
-        let mut scratch = BinaryRootScratch::<Gf8B>::new();
-        let mut found = Vec::new();
-        let gated = reject_matching(size, skip, || {
-            binary_field_roots_into(&mut found, &polynomial8, &mut scratch).map(|_| ())
-        });
-        match gated {
-            Ok(()) => assert_eq!(found, expected8),
-            Err(error) => {
-                assert!(
-                    is_allocation_failure(&error),
-                    "size {size} skip {skip}: {error:?}"
-                )
-            }
-        }
-        let mut recovered = Vec::new();
-        binary_field_roots_into(&mut recovered, &polynomial8, &mut scratch).expect("recovered");
-        assert_eq!(recovered, expected8);
-        // A reused root buffer needs no new reservation at all.
-        binary_field_roots_into(&mut recovered, &polynomial8, &mut scratch).expect("rewarmed");
-        assert_eq!(recovered, expected8);
-    }
-    for threshold in [100_usize, 200] {
-        let mut scratch = BinaryRootScratch::<Gf8B>::new();
-        let mut found = Vec::new();
-        let gated = with_threshold(threshold, || {
-            binary_field_roots_into(&mut found, &polynomial8, &mut scratch).map(|_| ())
-        });
-        assert!(
-            is_allocation_failure(&gated.unwrap_err()),
-            "threshold {threshold}"
-        );
-        let mut recovered = Vec::new();
-        binary_field_roots_into(&mut recovered, &polynomial8, &mut scratch).expect("recovered");
-        assert_eq!(recovered, expected8);
-    }
+    each_matching_refusal_recovers::<Gf8B>(
+        &polynomial8,
+        &expected8,
+        &[
+            (2, 0), (2, 1), (2, 2), (3, 0), (3, 1), (4, 0), (5, 0), (5, 1),
+            (5, 2), (7, 0), (9, 0), (9, 1), (10, 0), (17, 0), (240, 0), (240, 1),
+        ],
+        true,
+    );
+    each_threshold_refusal_recovers::<Gf8B>(&polynomial8, &expected8, &[100, 200], true);
 }

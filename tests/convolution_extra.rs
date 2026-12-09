@@ -30,6 +30,23 @@ fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
     packed
 }
 
+/// Pack `lanes` independent coefficient lists into coefficient-major rows.
+fn pack_batch<F: FieldBuffer>(lanes: &[Vec<Elem<F>>]) -> Vec<u8> {
+    let batch = lanes.len();
+    let count = lanes[0].len();
+    let mut rows = vec![0_u8; count * batch * F::BYTES];
+    for (lane, coefficients) in lanes.iter().enumerate() {
+        assert_eq!(coefficients.len(), count, "lanes share one row count");
+        for (degree, value) in coefficients.iter().enumerate() {
+            F::encode(
+                &mut rows[(degree * batch + lane) * F::BYTES..][..F::BYTES],
+                *value,
+            );
+        }
+    }
+    rows
+}
+
 fn naive_product<F: FieldBuffer>(left: &[Elem<F>], right: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut product = vec![Elem::<F>::ZERO; left.len() + right.len() - 1];
     for (i, a) in left.iter().enumerate() {
@@ -51,32 +68,40 @@ fn check_decode<F: FieldBuffer>(output: &[u8], expected: &[Elem<F>]) {
     }
 }
 
+/// Multiplies one lane pair through `scratch` and checks the packed result
+/// against the naive scalar oracle.
+fn multiply_exact<F: FieldBuffer>(
+    scratch: &mut ConvolutionScratch<F>,
+    left: &[Elem<F>],
+    right: &[Elem<F>],
+) {
+    let full = left.len() + right.len() - 1;
+    let mut output = vec![0_u8; full * F::BYTES];
+    multiply_rows_into::<F>(
+        &mut output,
+        &pack::<F>(left),
+        left.len(),
+        &pack::<F>(right),
+        right.len(),
+        1,
+        full,
+        scratch,
+    )
+    .expect("restored");
+    check_decode::<F>(&output, &naive_product::<F>(left, right));
+}
+
 /// A full product past the address space fails before any buffer is sized:
 /// the row-count addition overflows, naming the product rows.
 #[test]
 fn product_row_overflow_is_a_checked_failure() {
     let mut scratch = ConvolutionScratch::<Gf8B>::new(4, 4, 1).expect("scratch");
-    // `left_count + right_count - 1` overflows `usize`; `output_rows` maps
-    // the `None` to the product-rows geometry error. With both counts
-    // zero the row check fires... but `output_rows` short-circuits zeros
-    // to `Some(0)` first, so drive the overflow with counts whose sum
-    // wraps: `usize::MAX` and 1 need matching (impossible) buffers.
-    // Instead assert the overflow through `ConvolutionScratch::new`, whose
-    // `max_full` saturates — no. Reach the `output_rows` `None` arm with
-    // `left_count = usize::MAX, right_count = 1, precision = 1` and buffers
-    // sized by the same overflowing expectation: the expectation itself
-    // overflows first (left-operand-rows context). The row-overflow arm is
-    // reachable only when the buffer expectations fit but the sum does
-    // not — impossible with `F::BYTES >= 1` except via `precision`
-    // overflow... `output_rows` adds counts before touching precision, so
-    // any overflowing pair also overflows the left expectation.
-    //
-    // Observable behavior that does hit this arm: none through the public
-    // entry with finite buffers; the arm guards a differing-BYTES future.
-    // Assert the nearest observable overflow instead: with batch
-    // `usize::MAX` the lane product `count * batch` overflows, naming the
-    // left-operand-rows context; a buffer can never match it, so the
-    // length check reports expected `usize::MAX` vs actual 0.
+    // The product-rows overflow arm is unreachable with finite buffers and
+    // `F::BYTES >= 1`: `output_rows` adds the counts before touching
+    // precision, so any over-`usize` pair already overflows the left-operand
+    // expectation first. Assert the nearest reachable failure through the
+    // public entry instead — a `usize::MAX` batch overflows the lane product
+    // and is reported as a left-operand row-count mismatch.
     panics_with("multiply_rows_into: left operand", || {
         let _ = multiply_rows_into::<Gf8B>(&mut [], &[], 1, &[], 1, usize::MAX, 1, &mut scratch);
     });
@@ -84,20 +109,7 @@ fn product_row_overflow_is_a_checked_failure() {
     let mut scratch = ConvolutionScratch::<Gf8B>::new(5, 4, 1).expect("scratch");
     let left = oracles::noise::<Gf8B>(5, 0xF101);
     let right = oracles::noise::<Gf8B>(4, 0xF102);
-    let full = 5 + 4 - 1;
-    let mut output = vec![0_u8; full * Gf8B::BYTES];
-    multiply_rows_into::<Gf8B>(
-        &mut output,
-        &pack::<Gf8B>(&left),
-        5,
-        &pack::<Gf8B>(&right),
-        4,
-        1,
-        full,
-        &mut scratch,
-    )
-    .expect("restored");
-    check_decode::<Gf8B>(&output, &naive_product::<Gf8B>(&left, &right));
+    multiply_exact::<Gf8B>(&mut scratch, &left, &right);
 }
 
 /// `ConvolutionScratch::new` refuses an unrepresentable lane-byte geometry:
@@ -114,15 +126,11 @@ fn scratch_construction_reports_lane_geometry_overflow() {
 /// once restored the same scratch multiplies exactly.
 #[test]
 fn lane_buffer_growth_reports_allocation_failure() {
-    // Scratch prepared for 4x4 lanes must grow its lane buffers to run an
-    // 8x8 product: under a closed gate the growth names the operand lanes
-    // (9 bytes: 8 coefficients of one byte each plus one more requested
-    // byte triggers the reserve of the delta... assert the context and the
-    // byte element size, plus that the product matches the oracle after).
+    // A 4x4 scratch must grow its lane buffers to run an 8x8 product; under
+    // a closed gate that growth reports the operand coefficient capacity.
     let left = oracles::noise::<Gf8B>(8, 0xF103);
     let right = oracles::noise::<Gf8B>(8, 0xF104);
     let full = 8 + 8 - 1;
-    let expected = naive_product::<Gf8B>(&left, &right);
     let mut scratch = ConvolutionScratch::<Gf8B>::new(4, 4, 1).expect("scratch");
     let packed_left = pack::<Gf8B>(&left);
     let packed_right = pack::<Gf8B>(&right);
@@ -141,19 +149,7 @@ fn lane_buffer_growth_reports_allocation_failure() {
     });
     // A scratch at capacity grows nothing and stays exact.
     let mut scratch = ConvolutionScratch::<Gf8B>::new(8, 8, 1).expect("scratch");
-    let mut output = vec![0_u8; full * Gf8B::BYTES];
-    multiply_rows_into::<Gf8B>(
-        &mut output,
-        &pack::<Gf8B>(&left),
-        8,
-        &pack::<Gf8B>(&right),
-        8,
-        1,
-        full,
-        &mut scratch,
-    )
-    .expect("exact product");
-    check_decode::<Gf8B>(&output, &expected);
+    multiply_exact::<Gf8B>(&mut scratch, &left, &right);
 }
 
 /// Goldilocks NTT work-byte sizing overflows cleanly on a batch that cannot
@@ -162,16 +158,13 @@ fn lane_buffer_growth_reports_allocation_failure() {
 #[test]
 fn transform_work_sizing_overflow_stays_exact_afterwards() {
     let mut scratch = ConvolutionScratch::<Goldilocks>::new(8, 8, 1).expect("scratch");
-    // A lane count that overflows `batch * BYTES` inside the NTT
-    // `work_bytes` when driven through the forced route: the sizing fails
-    // as geometry overflow before any transform runs.
+    // An oversized batch overflows the NTT `work_bytes` lane sizing, failing
+    // as a geometry error before any transform runs.
     let left = oracles::noise::<Goldilocks>(6, 0xF105);
     let right = oracles::noise::<Goldilocks>(5, 0xF106);
     let full = 6 + 5 - 1;
     let huge_batch = usize::MAX / Goldilocks::BYTES + 1;
-    // Without `internals` there is no forced route; the `Auto` path with
-    // an oversized batch fails at the operand-row validation with the
-    // left-operand context (expected bytes overflow vs actual).
+    // The `Auto` path reports it as a left-operand row-count mismatch.
     panics_with("multiply_rows_into: left operand", || {
         let _ = multiply_rows_into::<Goldilocks>(
             &mut [],
@@ -185,21 +178,7 @@ fn transform_work_sizing_overflow_stays_exact_afterwards() {
         );
     });
     // The scratch is undisturbed: an ordinary product matches the oracle.
-    let expected = naive_product::<Goldilocks>(&left, &right);
-    let full = 6 + 5 - 1;
-    let mut output = vec![0_u8; full * Goldilocks::BYTES];
-    multiply_rows_into::<Goldilocks>(
-        &mut output,
-        &pack::<Goldilocks>(&left),
-        6,
-        &pack::<Goldilocks>(&right),
-        5,
-        1,
-        full,
-        &mut scratch,
-    )
-    .expect("restored");
-    check_decode::<Goldilocks>(&output, &expected);
+    multiply_exact::<Goldilocks>(&mut scratch, &left, &right);
 }
 
 /// A forced transform reuses its cached plan exactly; an unrepresentable
@@ -209,38 +188,12 @@ fn transform_work_sizing_overflow_stays_exact_afterwards() {
 fn huge_batch_geometry_panics_after_cached_transform_reuse() {
     use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
 
-    // Prepare a Goldilocks scratch at batch capacity 1, then force a
-    // transform at batch 1 after shrinking... the public surface never
-    // shrinks, so instead: prepare at size 4 (plan cached for batch 1),
-    // then request the transform at a batch within caps but with operands
-    // buffers grown only for the smaller plan. The cleanest observable
-    // route: scratch with max_batch 2, prepare(2, 1) caches size-2 plan
-    // with batch-2 buffers; a forced size-8 transform has no plan at all
-    // (plan error). To hit the *buffer* (not plan) error, prepare size 8
-    // at batch 1 then run batch 2: buffers were sized for batch 1... but
-    // prepare uses max(batch, max_batch) = 2 lanes, so buffers fit.
-    //
-    // Direct observable path: build the scratch, prepare the plan, then
-    // truncate the cached buffers via a second small scratch? Buffers are
-    // private. Instead assert the error through capacity mismatch on the
-    // forced route with a scratch whose caps admit the operands but whose
-    // cached plan is missing: that is the plan error. The buffer error
-    // fires when the plan exists but buffers are short — reachable by
-    // preparing with max_batch 1 then running batch 1 after the plan was
-    // cached for a smaller size... every prepared size caches its own
-    // buffers, so buffers always fit a cached plan.
-    //
-    // The remaining buffer-error trigger: `F::work_bytes` at the *run*
-    // batch exceeds the cached buffers built at scratch capacity. Prepare
-    // caches at `max(batch, max_batch)` lanes, so a run within caps fits.
-    // A run above caps fails earlier with lane-capacity. Hence the buffer
-    // error is reachable only when cached buffers were grown for a smaller
-    // transform size and a larger size reuses the plan slot... plans are
-    // keyed per size, so this also fits.
-    //
-    // Observable trigger that remains: run the forced transform with a
-    // batch whose `work_bytes` overflow the address space — the sizing
-    // itself fails before the buffer comparison.
+    // The cached-plan buffer-shortfall arm is unreachable through the public
+    // surface: every prepared size caches matching buffers, and a run above
+    // the caps fails earlier on lane capacity. The reachable trigger is a
+    // forced transform whose `work_bytes` overflow the address space — the
+    // sizing itself fails before any buffer comparison. First prove the
+    // cached plan is exact, then drive the overflow through the `Auto` path.
     let left = oracles::noise::<Goldilocks>(6, 0xF107);
     let right = oracles::noise::<Goldilocks>(5, 0xF108);
     let full = 6 + 5 - 1;
@@ -262,11 +215,9 @@ fn huge_batch_geometry_panics_after_cached_transform_reuse() {
     .expect("forced transform");
     check_decode::<Goldilocks>(&output, &naive_product::<Goldilocks>(&left, &right));
 
-    // A batch whose work-byte sizing overflows is a geometry failure, not
-    // a silent fallback, under the forced route.
+    // The oversized-batch geometry fails at operand validation rather than
+    // falling back silently.
     let huge_batch = usize::MAX / Goldilocks::BYTES;
-    // Without `internals` the forced route is unavailable; drive the same
-    // overflow through the `Auto` path, which fails at operand validation.
     panics_with("multiply_rows_into: left operand", || {
         let _ = multiply_rows_into::<Goldilocks>(
             &mut [],
@@ -313,24 +264,10 @@ fn embedded_and_second_afft_routes_match_the_oracle() {
     let full = 40 + 37 - 1;
     let mut scratch = ConvolutionScratch::<Gf16>::new(40, 37, 2).expect("scratch");
     let batch = 2;
-    let mut packed_left = vec![0_u8; 40 * batch * Gf16::BYTES];
-    let mut packed_right = vec![0_u8; 37 * batch * Gf16::BYTES];
-    for (degree, value) in left.iter().enumerate() {
-        for lane in 0..batch {
-            Gf16::encode(
-                &mut packed_left[(degree * batch + lane) * Gf16::BYTES..][..Gf16::BYTES],
-                *value,
-            );
-        }
-    }
-    for (degree, value) in right.iter().enumerate() {
-        for lane in 0..batch {
-            Gf16::encode(
-                &mut packed_right[(degree * batch + lane) * Gf16::BYTES..][..Gf16::BYTES],
-                *value,
-            );
-        }
-    }
+    let left_lanes: Vec<Vec<_>> = (0..batch).map(|_| left.clone()).collect();
+    let right_lanes: Vec<Vec<_>> = (0..batch).map(|_| right.clone()).collect();
+    let packed_left = pack_batch::<Gf16>(&left_lanes);
+    let packed_right = pack_batch::<Gf16>(&right_lanes);
     let mut output = vec![0_u8; full * batch * Gf16::BYTES];
     multiply_rows_into::<Gf16>(
         &mut output,

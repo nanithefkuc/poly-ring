@@ -140,6 +140,134 @@ fn planted_list<F: FieldBuffer + fgf::HasGenerator>(roots: &[Elem<F>]) -> Vec<El
     list
 }
 
+/// One field's planted-root recovery: prefix lifting verifies every
+/// candidate and the `into` form agrees with the allocating form.
+fn roth_recovers<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>(
+    rows: &[Polynomial<F>],
+    max_degree: usize,
+) -> Vec<Polynomial<F>> {
+    let found = roth_ruckenstein_roots(rows, max_degree, roth_limits()).expect("planted roots");
+    for candidate in &found {
+        assert!(compose_is_zero(rows, candidate));
+    }
+    let mut scratch = RothRuckensteinScratch::<F>::new();
+    let mut output = Vec::new();
+    roth_ruckenstein_roots_into(&mut output, rows, max_degree, roth_limits(), &mut scratch)
+        .expect("into form");
+    assert_eq!(output, found);
+    found
+}
+
+/// One field's empty-row rejection: a zero bivariate is a geometry error.
+fn roth_rejects_empty<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>() {
+    assert_eq!(
+        roth_ruckenstein_roots::<F>(&[], 2, roth_limits()).map(|_| ()),
+        Err(RothRuckensteinError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
+    );
+}
+
+/// One field's rootless constant-Y quadratic: the traversal exits before
+/// pushing a frame and reports no roots.
+fn rootless_constant_y_is_empty<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>() {
+    let (c1, c2) = rootless_y_quadratic::<F>();
+    let rows = vec![poly::<F>(&[c1]), poly::<F>(&[c2]), poly(&[one::<F>()])];
+    assert!(
+        roth_ruckenstein_roots(&rows, 2, roth_limits())
+            .expect("rootless constant")
+            .is_empty()
+    );
+}
+
+/// One field's dead first branch: `X + 1` splits to a rootless child, which
+/// is recycled, and the parent finishes with no roots.
+fn dead_child_is_empty<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>() {
+    let rows = vec![
+        poly::<F>(&[one::<F>(), one::<F>()]),
+        Polynomial::zero(),
+        poly(&[one::<F>()]),
+    ];
+    assert!(
+        roth_ruckenstein_roots(&rows, 3, roth_limits())
+            .expect("dead branch")
+            .is_empty()
+    );
+}
+
+/// One field's empty-row rejection through the Alekhnovich entry point.
+#[cfg(feature = "fft")]
+fn alekhnovich_rejects_empty<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>() {
+    assert_eq!(
+        alekhnovich_roots::<F>(&[], 2, forced_limits(), &mut AlekhnovichScratch::new()).map(|_| ()),
+        Err(AlekhnovichError::ZeroBivariatePolynomial(
+            ZeroBivariatePolynomialError
+        ))
+    );
+}
+
+/// Two planted roots over one field: the forced divide-and-conquer traversal
+/// and prefix lifting agree; returns the rows and the expected roots.
+#[cfg(feature = "fft")]
+fn alekhnovich_pair_agrees<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>(
+    first: u64,
+    second: u64,
+    tail: u64,
+) -> (Vec<Polynomial<F>>, Vec<Polynomial<F>>) {
+    let rows = rows_with_roots::<F>(&[
+        &[element::<F>(first)],
+        &[element::<F>(second), element::<F>(tail)],
+    ]);
+    let expected = roth_ruckenstein_roots(&rows, 2, roth_limits()).expect("prefix lift");
+    let mut scratch = AlekhnovichScratch::<F>::new();
+    assert_eq!(
+        alekhnovich_roots(&rows, 2, forced_limits(), &mut scratch).expect("forced"),
+        expected
+    );
+    (rows, expected)
+}
+
+/// The forced traversal, the `into` form, and the default crossover all agree
+/// with prefix lifting for one input; returns the prefix-lift roots.
+#[cfg(feature = "fft")]
+fn alekhnovich_forced_into_and_routed<
+    F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator,
+>(
+    rows: &[Polynomial<F>],
+    max_degree: usize,
+) -> Vec<Polynomial<F>> {
+    let expected = roth_ruckenstein_roots(rows, max_degree, roth_limits()).expect("prefix lift");
+    let mut scratch = AlekhnovichScratch::<F>::new();
+    let lifted =
+        alekhnovich_roots(rows, max_degree, forced_limits(), &mut scratch).expect("forced");
+    assert_eq!(lifted, expected);
+    let frames = scratch.frame_capacity();
+    let mut output = vec![poly::<F>(&[element::<F>(14)])];
+    alekhnovich_roots_into(&mut output, rows, max_degree, forced_limits(), &mut scratch)
+        .expect("into");
+    assert_eq!(output, expected);
+    assert!(scratch.frame_capacity() >= frames);
+    let routed =
+        alekhnovich_roots(rows, max_degree, default_limits(), &mut scratch).expect("routed");
+    assert_eq!(routed, expected);
+    expected
+}
+
+/// Two roots sharing their constant term complete to nested affine families;
+/// the forced traversal deduplicates them exactly as prefix lifting does.
+#[cfg(feature = "fft")]
+fn alekhnovich_deduplicated<F: fgf::binary::BinaryField + FieldBuffer + fgf::HasGenerator>(
+    shared: Elem<F>,
+    tail: Elem<F>,
+) -> Vec<Polynomial<F>> {
+    let rows = rows_with_roots::<F>(&[&[shared], &[shared, zero::<F>(), tail]]);
+    let expected = roth_ruckenstein_roots(&rows, 3, roth_limits()).expect("prefix lift");
+    let mut scratch = AlekhnovichScratch::<F>::new();
+    let lifted = alekhnovich_roots(&rows, 3, forced_limits(), &mut scratch).expect("forced");
+    assert_eq!(lifted, expected);
+    lifted
+}
+
 // ── Roth–Ruckenstein over GF(16), GF(8) under 0x11D, GF(32) ─────────────────
 
 /// A three-root extraction over GF(16) from a cold scratch with a stale
@@ -187,27 +315,16 @@ fn roth_gf8d_and_gf32_recover_planted_roots() {
         &[element::<Gf8D>(5), element::<Gf8D>(9)],
         &[element::<Gf8D>(3), element::<Gf8D>(1), element::<Gf8D>(7)],
     ]);
-    let found = roth_ruckenstein_roots(&rows, 3, roth_limits()).expect("gf8d extraction");
+    let found = roth_recovers::<Gf8D>(&rows, 3);
     assert_eq!(found.len(), 3);
-    for candidate in &found {
-        assert!(compose_is_zero(&rows, candidate));
-    }
-    let mut scratch = RothRuckensteinScratch::<Gf8D>::new();
-    let mut output = Vec::new();
-    roth_ruckenstein_roots_into(&mut output, &rows, 3, roth_limits(), &mut scratch)
-        .expect("into form");
-    assert_eq!(output, found);
 
     let rows = rows_with_roots::<Gf32>(&[
         &[element::<Gf32>(0)],
         &[element::<Gf32>(1), element::<Gf32>(3)],
         &[element::<Gf32>(7), element::<Gf32>(2)],
     ]);
-    let found = roth_ruckenstein_roots(&rows, 2, roth_limits()).expect("gf32 extraction");
+    let found = roth_recovers::<Gf32>(&rows, 2);
     assert_eq!(found.len(), 3);
-    for candidate in &found {
-        assert!(compose_is_zero(&rows, candidate));
-    }
 }
 
 /// Rejections and degenerate geometries over the freshly instantiated
@@ -216,24 +333,9 @@ fn roth_gf8d_and_gf32_recover_planted_roots() {
 /// normalize away without changing the roots.
 #[test]
 fn roth_rejects_empty_and_y_free_rows_over_new_fields() {
-    assert_eq!(
-        roth_ruckenstein_roots::<Gf16>(&[], 2, roth_limits()).map(|_| ()),
-        Err(RothRuckensteinError::ZeroBivariatePolynomial(
-            ZeroBivariatePolynomialError
-        ))
-    );
-    assert_eq!(
-        roth_ruckenstein_roots::<Gf8D>(&[], 2, roth_limits()).map(|_| ()),
-        Err(RothRuckensteinError::ZeroBivariatePolynomial(
-            ZeroBivariatePolynomialError
-        ))
-    );
-    assert_eq!(
-        roth_ruckenstein_roots::<Gf32>(&[], 2, roth_limits()).map(|_| ()),
-        Err(RothRuckensteinError::ZeroBivariatePolynomial(
-            ZeroBivariatePolynomialError
-        ))
-    );
+    roth_rejects_empty::<Gf16>();
+    roth_rejects_empty::<Gf8D>();
+    roth_rejects_empty::<Gf32>();
 
     // A single row has Y-degree zero: nothing to lift, stale output cleared.
     let mut scratch = RothRuckensteinScratch::<Gf16>::new();
@@ -274,46 +376,22 @@ fn roth_rejects_empty_and_y_free_rows_over_new_fields() {
 /// `0x11D` and the fan-paär GF(8) tower instantiates the scan there too.
 #[test]
 fn roth_rootless_constant_y_exits_before_the_first_frame() {
+    // The `into` form clears a stale output on the cold GF(16) shape.
     let (c1, c2) = rootless_y_quadratic::<Gf16>();
     let rows = vec![
         poly::<Gf16>(&[c1]),
         poly::<Gf16>(&[c2]),
         poly(&[one::<Gf16>()]),
     ];
-    assert!(
-        roth_ruckenstein_roots(&rows, 2, roth_limits())
-            .expect("rootless constant")
-            .is_empty()
-    );
     let mut scratch = RothRuckensteinScratch::<Gf16>::new();
     let mut output = vec![poly::<Gf16>(&[element::<Gf16>(8)])];
     roth_ruckenstein_roots_into(&mut output, &rows, 2, roth_limits(), &mut scratch)
         .expect("into form agrees");
     assert!(output.is_empty());
 
-    let (d1, d2) = rootless_y_quadratic::<Gf8D>();
-    let rows = vec![
-        poly::<Gf8D>(&[d1]),
-        poly::<Gf8D>(&[d2]),
-        poly(&[one::<Gf8D>()]),
-    ];
-    assert!(
-        roth_ruckenstein_roots(&rows, 2, roth_limits())
-            .expect("rootless over gf8d")
-            .is_empty()
-    );
-
-    let (p1, p2) = rootless_y_quadratic::<FanPaar8>();
-    let rows = vec![
-        poly::<FanPaar8>(&[p1]),
-        poly::<FanPaar8>(&[p2]),
-        poly(&[one::<FanPaar8>()]),
-    ];
-    assert!(
-        roth_ruckenstein_roots(&rows, 2, roth_limits())
-            .expect("rootless over the fan-paär tower")
-            .is_empty()
-    );
+    rootless_constant_y_is_empty::<Gf16>();
+    rootless_constant_y_is_empty::<Gf8D>();
+    rootless_constant_y_is_empty::<FanPaar8>();
 }
 
 /// `Q = X + 1 + Y^2` walks one branch to a child whose constant row is
@@ -321,26 +399,8 @@ fn roth_rootless_constant_y_exits_before_the_first_frame() {
 /// internal zero row leaves the lift unchanged.
 #[test]
 fn roth_dead_child_frame_is_recycled_over_new_fields() {
-    let rows = vec![
-        poly::<Gf16>(&[one::<Gf16>(), one::<Gf16>()]),
-        Polynomial::zero(),
-        poly(&[one::<Gf16>()]),
-    ];
-    assert!(
-        roth_ruckenstein_roots(&rows, 3, roth_limits())
-            .expect("gf16 dead branch")
-            .is_empty()
-    );
-    let rows = vec![
-        poly::<Gf8D>(&[one::<Gf8D>(), one::<Gf8D>()]),
-        Polynomial::zero(),
-        poly(&[one::<Gf8D>()]),
-    ];
-    assert!(
-        roth_ruckenstein_roots(&rows, 3, roth_limits())
-            .expect("gf8d dead branch")
-            .is_empty()
-    );
+    dead_child_is_empty::<Gf16>();
+    dead_child_is_empty::<Gf8D>();
 
     let rows = vec![
         poly::<Gf16>(&[zero::<Gf16>(), one::<Gf16>()]),
@@ -407,22 +467,8 @@ fn alekhnovich_gf16_keeps_vanishing_families_and_agrees_with_prefix_lifting() {
     let f = poly::<Gf16>(&[element::<Gf16>(1), element::<Gf16>(3)]);
     let squared = f.multiply(&f).expect("square");
     let rows = vec![squared, Polynomial::zero(), poly(&[one::<Gf16>()])];
-    let expected = roth_ruckenstein_roots(&rows, 2, roth_limits()).expect("prefix lift");
+    let expected = alekhnovich_forced_into_and_routed::<Gf16>(&rows, 2);
     assert_eq!(expected, vec![f]);
-
-    let mut scratch = AlekhnovichScratch::<Gf16>::new();
-    let lifted = alekhnovich_roots(&rows, 2, forced_limits(), &mut scratch).expect("forced");
-    assert_eq!(lifted, expected);
-    let frames = scratch.frame_capacity();
-    let mut output = Vec::new();
-    alekhnovich_roots_into(&mut output, &rows, 2, forced_limits(), &mut scratch).expect("reuse");
-    assert_eq!(output, expected);
-    assert!(scratch.frame_capacity() >= frames);
-
-    // Below the default crossover the entry point delegates to prefix
-    // lifting and returns the same root without forcing.
-    let routed = alekhnovich_roots(&rows, 2, default_limits(), &mut scratch).expect("routed");
-    assert_eq!(routed, expected);
 }
 
 /// A cubic in `Y` with three planted roots over GF(16) walks the full
@@ -437,22 +483,11 @@ fn alekhnovich_gf16_cubic_walks_the_full_refinement_machine() {
         &[element::<Gf16>(5), element::<Gf16>(9)],
         &[element::<Gf16>(11), zero::<Gf16>(), element::<Gf16>(3)],
     ]);
-    let expected = roth_ruckenstein_roots(&rows, 3, roth_limits()).expect("prefix lift");
+    let expected = alekhnovich_forced_into_and_routed::<Gf16>(&rows, 3);
     assert_eq!(expected.len(), 3);
-
-    let mut scratch = AlekhnovichScratch::<Gf16>::new();
-    let lifted = alekhnovich_roots(&rows, 3, forced_limits(), &mut scratch).expect("forced");
-    assert_eq!(lifted, expected);
-    for candidate in &lifted {
+    for candidate in &expected {
         assert!(compose_is_zero(&rows, candidate));
     }
-    let mut output = vec![poly::<Gf16>(&[element::<Gf16>(14)])];
-    alekhnovich_roots_into(&mut output, &rows, 3, forced_limits(), &mut scratch).expect("into");
-    assert_eq!(output, expected);
-
-    // Default crossover: the same rows route through prefix lifting.
-    let routed = alekhnovich_roots(&rows, 3, default_limits(), &mut scratch).expect("routed");
-    assert_eq!(routed, expected);
 }
 
 /// Two roots sharing their degree-zero coefficient — a constant and a
@@ -464,26 +499,13 @@ fn alekhnovich_gf16_cubic_walks_the_full_refinement_machine() {
 fn alekhnovich_shared_prefix_roots_deduplicate_families() {
     let shared = element::<Gf16>(7);
     let tail = element::<Gf16>(4);
-    let rows = rows_with_roots::<Gf16>(&[&[shared], &[shared, zero::<Gf16>(), tail]]);
-    let expected = roth_ruckenstein_roots(&rows, 3, roth_limits()).expect("prefix lift");
-    assert_eq!(expected.len(), 2);
-
-    let mut scratch = AlekhnovichScratch::<Gf16>::new();
-    let lifted = alekhnovich_roots(&rows, 3, forced_limits(), &mut scratch).expect("forced");
-    assert_eq!(lifted, expected);
+    let lifted = alekhnovich_deduplicated::<Gf16>(shared, tail);
+    assert_eq!(lifted.len(), 2);
     assert!(lifted.contains(&poly::<Gf16>(&[shared])));
     assert!(lifted.contains(&poly::<Gf16>(&[shared, zero::<Gf16>(), tail])));
 
     // The same shape over GF(8) under 0x11B instantiates the dedup there.
-    let shared = element::<Gf8B>(9);
-    let tail = element::<Gf8B>(5);
-    let rows = rows_with_roots::<Gf8B>(&[&[shared], &[shared, zero::<Gf8B>(), tail]]);
-    let expected = roth_ruckenstein_roots(&rows, 3, roth_limits()).expect("prefix lift");
-    let mut scratch = AlekhnovichScratch::<Gf8B>::new();
-    assert_eq!(
-        alekhnovich_roots(&rows, 3, forced_limits(), &mut scratch).expect("forced"),
-        expected
-    );
+    let _ = alekhnovich_deduplicated::<Gf8B>(element::<Gf8B>(9), element::<Gf8B>(5));
 }
 
 /// The forced divide-and-conquer path over GF(8) under `0x11D`, GF(32), and
@@ -522,30 +544,11 @@ fn alekhnovich_new_fields_recover_planted_roots_and_leaf_nodes() {
     );
 
     // GF(32) and the fan-paär GF(8) tower instantiate the same machinery.
-    let rows = rows_with_roots::<Gf32>(&[
-        &[element::<Gf32>(2)],
-        &[element::<Gf32>(1), element::<Gf32>(6)],
-    ]);
-    let expected = roth_ruckenstein_roots(&rows, 2, roth_limits()).expect("prefix lift");
-    let mut scratch = AlekhnovichScratch::<Gf32>::new();
-    assert_eq!(
-        alekhnovich_roots(&rows, 2, forced_limits(), &mut scratch).expect("forced"),
-        expected
-    );
+    let (rows, expected) = alekhnovich_pair_agrees::<Gf32>(2, 1, 6);
     for candidate in &expected {
         assert!(compose_is_zero(&rows, candidate));
     }
-
-    let rows = rows_with_roots::<FanPaar8>(&[
-        &[element::<FanPaar8>(3)],
-        &[element::<FanPaar8>(1), element::<FanPaar8>(2)],
-    ]);
-    let expected = roth_ruckenstein_roots(&rows, 2, roth_limits()).expect("prefix lift");
-    let mut scratch = AlekhnovichScratch::<FanPaar8>::new();
-    assert_eq!(
-        alekhnovich_roots(&rows, 2, forced_limits(), &mut scratch).expect("forced"),
-        expected
-    );
+    let _ = alekhnovich_pair_agrees::<FanPaar8>(3, 1, 2);
 }
 
 /// `Q = X^5 + Y` has the single power-series root `X^5`: below the bound it
@@ -579,20 +582,8 @@ fn alekhnovich_gf16_drops_the_family_above_the_degree_bound() {
 #[cfg(feature = "fft")]
 #[test]
 fn alekhnovich_new_fields_reject_empty_and_clear_y_free_outputs() {
-    assert_eq!(
-        alekhnovich_roots::<Gf8D>(&[], 2, forced_limits(), &mut AlekhnovichScratch::new())
-            .map(|_| ()),
-        Err(AlekhnovichError::ZeroBivariatePolynomial(
-            ZeroBivariatePolynomialError
-        ))
-    );
-    assert_eq!(
-        alekhnovich_roots::<Gf32>(&[], 2, forced_limits(), &mut AlekhnovichScratch::new())
-            .map(|_| ()),
-        Err(AlekhnovichError::ZeroBivariatePolynomial(
-            ZeroBivariatePolynomialError
-        ))
-    );
+    alekhnovich_rejects_empty::<Gf8D>();
+    alekhnovich_rejects_empty::<Gf32>();
 
     let y_free = vec![poly::<FanPaar8>(&[
         element::<FanPaar8>(1),

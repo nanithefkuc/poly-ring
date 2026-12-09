@@ -16,7 +16,7 @@ mod oracles;
 use fgf::FieldBuffer;
 use fgf::{Elem, Field, FieldElem};
 use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
-use oracles::panics_with;
+use oracles::{naive_evaluate, naive_hasse_jet, noise, panics_with};
 use poly_ring::{
     derivative::DerivativePlan, eval::HermitePlan, eval::MultiplicityPlan, eval::MultipointScratch,
     eval::RemainderTree, eval::evaluate_multipoint, eval::evaluate_multipoint_into,
@@ -27,41 +27,6 @@ use poly_ring::{
 
 // ---------------------------------------------------------------------------
 // Shared scalar oracles and generators.
-
-/// Fixed-seed LCG in `fgf`'s `noise` shape: the raw state bytes decode to
-/// one field element per draw.
-fn noise<F: FieldBuffer>(len: usize, seed: u64) -> Vec<Elem<F>> {
-    let mut state = seed;
-    (0..len)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            let bytes = state.to_le_bytes();
-            F::decode(&bytes[..F::BYTES])
-        })
-        .collect()
-}
-
-/// The Horner jet: `D^[j]f(a)` for `j < multiplicity`, one scalar operation
-/// at a time through the recurrence `jet ← jet·(a + T) + c`.
-fn horner_jet<F: FieldBuffer>(
-    coefficients: &[Elem<F>],
-    point: Elem<F>,
-    multiplicity: usize,
-) -> Vec<Elem<F>> {
-    let mut jet = vec![Elem::<F>::ZERO; multiplicity];
-    if multiplicity == 0 {
-        return jet;
-    }
-    for &coefficient in coefficients.iter().rev() {
-        for degree in (1..multiplicity).rev() {
-            jet[degree] = jet[degree - 1].add(jet[degree].mul(point));
-        }
-        jet[0] = jet[0].mul(point).add(coefficient);
-    }
-    jet
-}
 
 /// The integer `n` embedded in the field by repeated doubling of one.
 fn embed<F: Field>(n: u64) -> Elem<F> {
@@ -113,12 +78,7 @@ fn field_binomial<F: Field>(n: u64, k: u64) -> Elem<F> {
 fn horner_values<F: FieldBuffer>(polynomial: &Polynomial<F>, points: &[Elem<F>]) -> Vec<Elem<F>> {
     points
         .iter()
-        .map(|point| {
-            polynomial
-                .coefficients()
-                .rev()
-                .fold(Elem::<F>::ZERO, |acc, c| acc.mul(*point).add(c))
-        })
+        .map(|point| naive_evaluate(polynomial, *point))
         .collect()
 }
 
@@ -214,6 +174,12 @@ fn pack_lanes<F: FieldBuffer>(lanes: &[Vec<Elem<F>>]) -> Vec<u8> {
     packed
 }
 
+/// One element out of coefficient-major packed rows: flat position `index`
+/// counts rows across lanes, so a lane caller passes `row * lanes + lane`.
+fn elem_at<F: FieldBuffer>(packed: &[u8], index: usize) -> Elem<F> {
+    F::decode(&packed[index * F::BYTES..(index + 1) * F::BYTES])
+}
+
 // ---------------------------------------------------------------------------
 // Jets through the divide-and-conquer recursion.
 
@@ -226,7 +192,10 @@ fn jet_case<F: PolynomialField>(multiplicity: usize, count: usize, seed: u64) {
         let mut scratch = plan.scratch(3).expect("jet scratch");
         let mut output = vec![Elem::<F>::ZERO; multiplicity];
         plan.evaluate_into(&coefficients, &mut scratch, &mut output);
-        assert_eq!(output, horner_jet::<F>(&coefficients, point, multiplicity));
+        assert_eq!(
+            output,
+            naive_hasse_jet::<F>(&coefficients, point, multiplicity)
+        );
 
         // Three distinct polynomials as lanes, then a warmed second run
         // over the same scratch: the recursion slots must come back intact.
@@ -240,11 +209,10 @@ fn jet_case<F: PolynomialField>(multiplicity: usize, count: usize, seed: u64) {
         let mut batched = vec![0_u8; multiplicity * 3 * F::BYTES];
         plan.evaluate_batch_into(&packed, live, 3, &mut scratch, &mut batched);
         for (lane, lane_coefficients) in lanes.iter().enumerate() {
-            let expected = horner_jet::<F>(lane_coefficients, point, multiplicity);
+            let expected = naive_hasse_jet::<F>(lane_coefficients, point, multiplicity);
             for (order, &want) in expected.iter().enumerate() {
-                let start = (order * 3 + lane) * F::BYTES;
-                let value = F::decode(&batched[start..start + F::BYTES]);
-                assert_eq!(value, want, "lane {lane} order {order}");
+                let got = elem_at::<F>(&batched, order * 3 + lane);
+                assert_eq!(got, want, "lane {lane} order {order}");
             }
         }
         plan.evaluate_batch_into(&packed, live, 3, &mut scratch, &mut batched);
@@ -288,7 +256,7 @@ fn weighted_case<F: PolynomialField>(seed: u64) {
         .expect("scalar weighted evaluation");
     let mut expected = Vec::new();
     for (point, &weight) in points.iter().zip(&multiplicities) {
-        expected.extend(horner_jet::<F>(&coefficients, *point, weight));
+        expected.extend(naive_hasse_jet::<F>(&coefficients, *point, weight));
     }
     assert_eq!(output, expected);
 
@@ -304,12 +272,11 @@ fn weighted_case<F: PolynomialField>(seed: u64) {
         .expect("batched weighted evaluation");
     for (lane, lane_coefficients) in lanes.iter().enumerate() {
         for (index, (point, &weight)) in points.iter().zip(&multiplicities).enumerate() {
-            let jet = horner_jet::<F>(lane_coefficients, *point, weight);
+            let jet = naive_hasse_jet::<F>(lane_coefficients, *point, weight);
             let offset = plan.offsets()[index];
             for (order, &want) in jet.iter().enumerate() {
-                let start = ((offset + order) * 3 + lane) * F::BYTES;
-                let value = F::decode(&batched[start..start + F::BYTES]);
-                assert_eq!(value, want, "lane {lane} point {index}");
+                let got = elem_at::<F>(&batched, (offset + order) * 3 + lane);
+                assert_eq!(got, want, "lane {lane} point {index}");
             }
         }
     }
@@ -328,7 +295,7 @@ fn weighted_case<F: PolynomialField>(seed: u64) {
     }
     let mut uniform_expected = Vec::new();
     for point in &points[1..] {
-        uniform_expected.extend(horner_jet::<F>(&coefficients, *point, 2));
+        uniform_expected.extend(naive_hasse_jet::<F>(&coefficients, *point, 2));
     }
     assert_eq!(uniform_output, uniform_expected);
 }
@@ -441,9 +408,8 @@ fn remainder_case<F: PolynomialField>(seed: u64) {
                     "oracle shapes stay consistent"
                 );
                 for (row, &want) in remainder.iter().enumerate() {
-                    let start = ((offset + row) * 3 + lane) * F::BYTES;
-                    let value = F::decode(&output[start..start + F::BYTES]);
-                    assert_eq!(value, want, "lane {lane} round {round}");
+                    let got = elem_at::<F>(&output, (offset + row) * 3 + lane);
+                    assert_eq!(got, want, "lane {lane} round {round}");
                 }
                 offset += degree;
             }
@@ -492,18 +458,11 @@ fn derivative_case<F: PolynomialField>(seed: u64) {
         let mut batched = vec![0_u8; out_rows * 3 * F::BYTES];
         plan.apply_batch_into(&packed, live, 3, &mut batched);
         for (lane, lane_coefficients) in lanes.iter().enumerate() {
-            let lane_factor = |degree: usize| -> Elem<F> {
-                lane_coefficients[degree + order]
-                    .mul(field_binomial::<F>((degree + order) as u64, order as u64))
-            };
             for degree in 0..lane_coefficients.len() - order {
-                let start = (degree * 3 + lane) * F::BYTES;
-                let value = F::decode(&batched[start..start + F::BYTES]);
-                assert_eq!(
-                    value,
-                    lane_factor(degree),
-                    "lane {lane} degree {degree} order {order}"
-                );
+                let want = lane_coefficients[degree + order]
+                    .mul(field_binomial::<F>((degree + order) as u64, order as u64));
+                let got = elem_at::<F>(&batched, degree * 3 + lane);
+                assert_eq!(got, want, "lane {lane} degree {degree} order {order}");
             }
         }
     }
@@ -866,19 +825,10 @@ fn bivariate_case<F: FieldBuffer>(seed: u64) {
     if F::BYTES > 1 {
         // One byte short of a whole element: the whole call rejects.
         let mut short = packed_rows[0].clone();
-        for _ in 0..F::BYTES - 1 {
-            short.pop();
-        }
-        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        short.truncate(F::BYTES - 1);
+        panics_with("assign_y_coefficients_packed", || {
             let _ = rejected.assign_y_coefficients_packed(Some(short.as_slice()).into_iter());
-        }))
-        .expect_err("partial row must panic");
-        let message = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("");
-        assert!(message.contains("assign_y_coefficients_packed"));
+        });
         assert!(rejected.is_zero());
     }
 }
@@ -1031,16 +981,8 @@ fn multivariate_case<F: FieldBuffer>(seed: u64) {
     let mut terms: Vec<Term<F, 2>> = Vec::new();
     for x in left.terms() {
         for y in right.terms() {
-            let mut exponents = [0_usize; 2];
-            for (i, (e1, e2)) in x
-                .exponents
-                .exponents()
-                .iter()
-                .zip(y.exponents.exponents())
-                .enumerate()
-            {
-                exponents[i] = e1 + e2;
-            }
+            let exponents =
+                core::array::from_fn(|i| x.exponents.exponents()[i] + y.exponents.exponents()[i]);
             terms.push(Term {
                 coefficient: x.coefficient.mul(y.coefficient),
                 exponents: MultiIndex::new(exponents),
@@ -1455,17 +1397,14 @@ fn debug_case<F: PolynomialField>(seed: u64) {
     let multiplicities = [2_usize, 1, 3];
     let plan = MultiplicityPlan::<F>::new(&points, &multiplicities, 16).expect("plan");
     let scratch = plan.scratch(1).expect("scratch");
-    let rendered = format!("{plan:?} {scratch:?}");
-    assert!(!rendered.is_empty());
+    assert!(!format!("{plan:?} {scratch:?}").is_empty());
 
     let jet = JetPlan::<F>::new(points[0], 3, 16).expect("jet");
     let jet_scratch = jet.scratch(1).expect("jet scratch");
-    let rendered = format!("{jet:?} {jet_scratch:?}");
-    assert!(!rendered.is_empty());
+    assert!(!format!("{jet:?} {jet_scratch:?}").is_empty());
 
     let hermite = HermitePlan::<F>::new(&points, &multiplicities).expect("hermite");
-    let rendered = format!("{hermite:?}");
-    assert!(!rendered.is_empty());
+    assert!(!format!("{hermite:?}").is_empty());
 
     let moduli: Vec<Polynomial<F>> = [2_usize, 4]
         .iter()
@@ -1474,12 +1413,10 @@ fn debug_case<F: PolynomialField>(seed: u64) {
         .collect();
     let tree = RemainderTree::<F>::new(&moduli, 16).expect("tree");
     let tree_scratch = tree.scratch(1).expect("tree scratch");
-    let rendered = format!("{tree:?} {tree_scratch:?}");
-    assert!(!rendered.is_empty());
+    assert!(!format!("{tree:?} {tree_scratch:?}").is_empty());
 
     let derivative = DerivativePlan::<F>::new(2, 16).expect("derivative");
-    let rendered = format!("{derivative:?}");
-    assert!(!rendered.is_empty());
+    assert!(!format!("{derivative:?}").is_empty());
 }
 
 #[test]
