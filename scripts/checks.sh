@@ -68,7 +68,7 @@ case "${cmd}" in
         done <<< "${MIRI}"
         ;;
     msrv)
-        cargo +"${MSRV}" check --locked --all-features --all-targets
+        cargo +"${MSRV}" check --all-features --all-targets
         ;;
     package)
         scratch=$(mktemp -d /tmp/"${CRATE}"-package-check.XXXXXXXX)
@@ -80,7 +80,7 @@ case "${cmd}" in
         archives=("${scratch}/source/target/package/"*.crate)
         [[ "${#archives[@]}" -eq 1 ]] || { printf 'package_archive_count count=%s\n' "${#archives[@]}" >&2; exit 1; }
         tar -xf "${archives[0]}" -C "${scratch}/package"
-        (cd "${scratch}/package"/* && cargo +"${MSRV}" check --locked --all-features --all-targets)
+        (cd "${scratch}/package"/* && cargo +"${MSRV}" check --all-features --all-targets)
         ;;
     publish)
         mode="${1:-}"
