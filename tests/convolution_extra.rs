@@ -31,6 +31,7 @@ fn pack<F: FieldBuffer>(coefficients: &[Elem<F>]) -> Vec<u8> {
 }
 
 /// Pack `lanes` independent coefficient lists into coefficient-major rows.
+#[cfg(feature = "fft")]
 fn pack_batch<F: FieldBuffer>(lanes: &[Vec<Elem<F>>]) -> Vec<u8> {
     let batch = lanes.len();
     let count = lanes[0].len();
