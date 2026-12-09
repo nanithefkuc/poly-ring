@@ -254,7 +254,7 @@ were checked for exact equality.
 From the crate root, on each host:
 
 ```sh
-export FEC_GOLDEN_CORE=<cpu> RAYON_NUM_THREADS=1
+export ETALE_CORE=<cpu> RAYON_NUM_THREADS=1
 for run in 1 2 3 4 5; do
     printf '%s\n' poly competitors prepared hasse | shuf | while read -r target; do
         just _bench-run "$target" --noplot --sample-size 10 --warm-up-time 0.05 \

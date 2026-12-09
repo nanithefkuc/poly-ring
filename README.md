@@ -194,37 +194,26 @@ all-zero `Y` rows. `SparsePolynomial<F, N>` stores exactly its nonzero
 terms, sorted and merged. Conversions between the dense and sparse forms
 are explicit and lossless.
 
-The crate forbids unsafe Rust; the architecture-specific kernels are
-supplied by its dependencies. Invalid geometry, buffer lengths, scratch
-capacities, caller-knowable capacity limits, and representable-size overflows
-panic with the operation name; data-dependent outcomes return typed errors at
-the crate root. Safe memory access does not imply constant-time execution.
+The crate forbids unsafe Rust in its library code; the architecture-specific
+kernels are supplied by its dependencies, and the library owns no `unsafe`.
+The only `unsafe` residue is test-only allocators, enumerated in
+[UNSAFE.md](https://github.com/nanithefkuc/poly-ring/blob/main/UNSAFE.md).
+Invalid geometry, buffer lengths, scratch capacities, caller-knowable capacity
+limits, and representable-size overflows panic with the operation name;
+data-dependent outcomes return typed errors at the crate root. Safe memory
+access does not imply constant-time execution.
 
 ## Performance
 
 [BENCHMARKS.md](https://github.com/nanithefkuc/poly-ring/blob/main/BENCHMARKS.md)
-records public API measurements and competitor comparisons. `poly` and
-`prepared` mix public paths with internal variants; the public record excludes
-the internal timings. `hasse` measures weighted evaluation and construction,
-and `competitors` runs the dev-only comparison panel:
-
-```sh
-FEC_GOLDEN_CORE=8 just bench-save poly
-FEC_GOLDEN_CORE=8 just bench poly
-```
+records public API measurements and competitor comparisons, with reproduction
+commands and harness requirements.
 
 ## Building
 
-From the repository, `just` provides the build and verification commands:
-
-```sh
-just build       # release build with all features
-just features    # no-default, default, and all-feature tests
-just test
-just test-tiers  # one run per backend tier; dispatch resolves one backend per process
-just doc
-just validate    # complete CI gate, including coverage
-```
+From the repository root, `cargo build` and `cargo test` cover the fast inner
+loop. The `justfile` wraps the verification gates CI runs; `just --list` prints
+the current commands.
 
 ## License
 
