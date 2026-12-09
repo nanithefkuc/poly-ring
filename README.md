@@ -28,7 +28,7 @@ lossless.
 
 | Main property | What it provides |
 | --- | --- |
-| Checked public API | Typed errors describe invalid polynomial, buffer, workspace, and domain geometry. |
+| Checked public API | Contract and geometry violations panic naming the operation; data-dependent algebraic outcomes and allocation refusals return typed errors. |
 | Composed field arithmetic | Coefficient operations use `fgf` scalar elements and packed kernels. |
 | Composed elimination | Subspace-basis independence and linearized/affine root solving build and solve `gfm::bits` systems; no GF(2) elimination is local. |
 | Reusable workspace | Prepared products and weighted evaluation have scratch-backed execution, covered by counting-allocator tests. |
@@ -53,8 +53,8 @@ The minimum supported Rust version is 1.93, edition 2024.
 
 ```toml
 [dependencies]
-poly-ring = "2.1"
-fgf = "=4.3.0"
+poly-ring = "=2.1.2"
+fgf = "=4.3.2"
 ```
 
 The exact `fgf` pin keeps one field-type copy across the graph; it tracks
@@ -64,8 +64,8 @@ For the portable `no_std` core ring without the transform feature:
 
 ```toml
 [dependencies]
-poly-ring = { version = "2.1", default-features = false }
-fgf = { version = "=4.3.0", default-features = false }
+poly-ring = { version = "=2.1.2", default-features = false }
+fgf = { version = "=4.3.2", default-features = false }
 ```
 
 ## Quick start

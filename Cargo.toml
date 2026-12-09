@@ -1,13 +1,12 @@
 [package]
 name = "poly-ring"
-version = "2.1.1"
+version = "2.1.2"
 edition = "2024"
 rust-version = "1.93"
 license = "MIT"
 repository = "https://github.com/nanithefkuc/poly-ring"
 description = "Univariate and multivariate polynomial arithmetic, evaluation, interpolation, and factorization over finite fields."
 readme = "README.md"
-homepage = "https://github.com/nanithefkuc/poly-ring"
 categories = ["mathematics", "algorithms", "no-std"]
 keywords = ["polynomial", "finite-field", "interpolation", "factorization", "simd"]
 # Package the library, tests, benchmarks, examples, and release documents.
@@ -44,14 +43,14 @@ internals = []
 # at an exact release: a floating dependency is a format-break risk when the
 # dependency feeds wire bytes. Every consumer resolves this same release so
 # one `fgf` compiles.
-fgf = { version = "=4.3.0", default-features = false }
+fgf = { version = "=4.3.2", default-features = false }
 # GF(2) elimination for subspace-basis independence and the linearized/affine
 # root solver, composed (never re-implemented) through `gfm::bits`. Types from
 # this crate never appear in the public API.
-gfm = { version = "=2.2.0", default-features = false }
+gfm = { version = "=2.2.1", default-features = false }
 # Additive-FFT transforms for subspace/coset domains, composed (never
 # re-implemented) under the default-on `fft` feature.
-butterfly-fft = { version = "=2.0.3", optional = true, default-features = false }
+butterfly-fft = { version = "=2.0.5", optional = true, default-features = false }
 
 [dev-dependencies]
 # Tests and benches exercise the unstable internals facade directly; a
