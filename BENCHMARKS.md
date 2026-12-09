@@ -251,13 +251,15 @@ were checked for exact equality.
 
 ## Reproduction
 
-From the crate root, on each host:
+From the crate root, on each host (with an exclusive benchmark lock and pinned
+to `ETALE_CORE`):
 
 ```sh
 export ETALE_CORE=<cpu> RAYON_NUM_THREADS=1
 for run in 1 2 3 4 5; do
     printf '%s\n' poly competitors prepared hasse | shuf | while read -r target; do
-        just _bench-run "$target" --noplot --sample-size 10 --warm-up-time 0.05 \
+        taskset -c "$ETALE_CORE" cargo bench --all-features --bench "$target" -- \
+            --noplot --sample-size 10 --warm-up-time 0.05 \
             --measurement-time 0.1 --save-baseline "public-r${run}"
     done
 done
@@ -267,10 +269,12 @@ For the Goldilocks NTT boundary rows, run three rounds on each host:
 
 ```sh
 for run in 1 2 3; do
-    just _bench-run prepared --noplot --sample-size 10 --warm-up-time 0.05 \
+    taskset -c "$ETALE_CORE" cargo bench --all-features --bench prepared -- \
+        --noplot --sample-size 10 --warm-up-time 0.05 \
         --measurement-time 0.1 --save-baseline "boundary-r${run}" \
         prepared_tuning/goldilocks
-    just _bench-run prepared --noplot --sample-size 10 --warm-up-time 0.05 \
+    taskset -c "$ETALE_CORE" cargo bench --all-features --bench prepared -- \
+        --noplot --sample-size 10 --warm-up-time 0.05 \
         --measurement-time 0.1 --save-baseline "boundary-r${run}" \
         oneshot_tuning/goldilocks
 done

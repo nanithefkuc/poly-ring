@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## [2.1.2] - 2026-12-09
+
+### Changed
+
+- Pin `fgf = "=4.3.2"`, `gfm = "=2.2.1"`, and `butterfly-fft = "=2.0.5"`.
+  Consumers with a direct `fgf` dependency must match that pin.
+
 ## [2.1.1] - 2026-12-04
 
 ### Changed
