@@ -120,6 +120,47 @@ fn monic_product<F: FieldBuffer + fgf::HasGenerator>(factors: &[Polynomial<F>]) 
     product
 }
 
+/// The product of every factor raised to its multiplicity: for a successful
+/// decomposition, the monic associate of the input.
+fn reconstruct_monic<'a, F: FieldBuffer + fgf::HasGenerator, I>(factors: I) -> Polynomial<F>
+where
+    I: IntoIterator<Item = (&'a Polynomial<F>, usize)>,
+{
+    let mut product = Polynomial::<F>::one().expect("one");
+    for (factor, multiplicity) in factors {
+        product = product
+            .multiply(&power(factor, multiplicity))
+            .expect("reconstruction product");
+    }
+    product
+}
+
+/// A successful equal-degree split contains every input factor, nothing
+/// else, and multiplies back to the monic input.
+fn assert_full_split<F: FieldBuffer + PartialEq + fgf::HasGenerator>(
+    inputs: &[Polynomial<F>],
+    product: &Polynomial<F>,
+    split: &[Polynomial<F>],
+) {
+    assert_eq!(split.len(), inputs.len());
+    assert!(inputs.iter().all(|factor| split.contains(factor)));
+    assert_eq!(monic_product(split), *product);
+}
+
+/// The degree-seven test series shared by the truncated-Euclidean checks.
+fn key_equation_series<F: FieldBuffer + fgf::HasGenerator>() -> Polynomial<F> {
+    poly::<F>(&[
+        Elem::<F>::ONE,
+        element::<F>(1),
+        Elem::<F>::ZERO,
+        element::<F>(4),
+        element::<F>(2),
+        Elem::<F>::ONE,
+        element::<F>(3),
+        element::<F>(7),
+    ])
+}
+
 /// The monic monomial `X^degree`.
 fn monomial<F: FieldBuffer + fgf::HasGenerator>(degree: usize) -> Polynomial<F> {
     let mut coefficients = vec![Elem::<F>::ZERO; degree];
@@ -263,13 +304,14 @@ fn square_free_multiplicities_recover_for<F: FieldBuffer + PartialEq + fgf::HasG
             multiplicity: 3,
         }
     );
-    let mut reconstructed = Polynomial::<F>::one().expect("one");
-    for entry in &factors {
-        reconstructed = reconstructed
-            .multiply(&power(&entry.factor, entry.multiplicity))
-            .expect("reconstruction product");
-    }
-    assert_eq!(reconstructed, input.monic());
+    assert_eq!(
+        reconstruct_monic(
+            factors
+                .iter()
+                .map(|entry| (&entry.factor, entry.multiplicity))
+        ),
+        input.monic()
+    );
 
     assert!(
         poly::<F>(&[element::<F>(7)])
@@ -306,13 +348,14 @@ fn frobenius_powers_decompose_for<F: FieldBuffer + PartialEq + fgf::HasGenerator
     let factors = deep.square_free_factorization().expect("nested p-th roots");
     assert_eq!(factors.len(), 1);
     assert_eq!(factors[0].multiplicity, 4);
-    let mut reconstructed = Polynomial::<F>::one().expect("one");
-    for entry in &factors {
-        reconstructed = reconstructed
-            .multiply(&power(&entry.factor, entry.multiplicity))
-            .expect("reconstruction product");
-    }
-    assert_eq!(reconstructed, deep.monic());
+    assert_eq!(
+        reconstruct_monic(
+            factors
+                .iter()
+                .map(|entry| (&entry.factor, entry.multiplicity))
+        ),
+        deep.monic()
+    );
 }
 
 fn distinct_degree_groups_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
@@ -412,10 +455,7 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
     let split = pair
         .equal_degree_factorization(2)
         .expect("split the quadratic pair");
-    assert_eq!(split.len(), 2);
-    assert!(split.contains(&quadratics[0]));
-    assert!(split.contains(&quadratics[1]));
-    assert_eq!(monic_product(&split), pair);
+    assert_full_split(&quadratics[..2], &pair, &split);
 
     // In odd characteristic three factors exercise the pending stack across
     // two split levels. The quadratic-character separator tracks the
@@ -427,11 +467,7 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
         let split = triple
             .equal_degree_factorization(2)
             .expect("split the quadratic triple");
-        assert_eq!(split.len(), 3);
-        for quadratic in &quadratics {
-            assert!(split.contains(quadratic));
-        }
-        assert_eq!(monic_product(&split), triple);
+        assert_full_split(&quadratics, &triple, &split);
     }
 
     // Linear factors split at degree one.
@@ -441,9 +477,7 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
     let split = linear_pair
         .equal_degree_factorization(1)
         .expect("split the linear pair");
-    assert_eq!(split.len(), 2);
-    assert!(split.contains(&first));
-    assert!(split.contains(&second));
+    assert_full_split(&[first.clone(), second], &linear_pair, &split);
 
     // Cubic pairs split at degree three where the field has them.
     if !cubics.is_empty() {
@@ -451,10 +485,7 @@ fn equal_degree_splits_recover_for<F: FieldBuffer + PartialEq + fgf::HasGenerato
         let split = pair
             .equal_degree_factorization(3)
             .expect("split the cubic pair");
-        assert_eq!(split.len(), 2);
-        assert!(split.contains(&cubics[0]));
-        assert!(split.contains(&cubics[1]));
-        assert_eq!(monic_product(&split), pair);
+        assert_full_split(&cubics, &pair, &split);
     }
 
     assert_eq!(
@@ -522,15 +553,14 @@ fn complete_factorization_recovers_for<F: FieldBuffer + PartialEq + fgf::HasGene
             core::any::type_name::<F>()
         );
     }
-    let reconstructed = factors.iter().fold(
-        Polynomial::<F>::one().expect("one"),
-        |accumulator, entry| {
-            accumulator
-                .multiply(&power(&entry.factor, entry.multiplicity))
-                .expect("reconstruction product")
-        },
+    assert_eq!(
+        reconstruct_monic(
+            factors
+                .iter()
+                .map(|entry| (&entry.factor, entry.multiplicity))
+        ),
+        input.monic()
     );
-    assert_eq!(reconstructed, input.monic());
 
     // Irreducibility of the constructed inputs and of their products.
     assert!(first.is_irreducible().expect("linear"));
@@ -684,7 +714,9 @@ fn quotient_ring_routes_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>
     );
 }
 
-fn euclidean_identities_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+/// The Euclidean test pair: two cubics sharing exactly one irreducible
+/// quadratic factor.
+fn euclidean_pair<F: FieldBuffer + fgf::HasGenerator>() -> (Polynomial<F>, Polynomial<F>) {
     let quadratics = irreducible_quadratics::<F>(2);
     let left = linear::<F>(element::<F>(0))
         .multiply(&linear::<F>(element::<F>(5)))
@@ -696,6 +728,12 @@ fn euclidean_identities_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>
         .expect("right input")
         .multiply(&quadratics[1])
         .expect("right input");
+    (left, right)
+}
+
+fn euclidean_identities_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>() {
+    let (left, right) = euclidean_pair::<F>();
+    let quadratics = irreducible_quadratics::<F>(2);
 
     assert_eq!(left.gcd(&right).expect("gcd"), quadratics[0]);
     assert_eq!(
@@ -761,16 +799,7 @@ fn euclidean_identities_hold_for<F: FieldBuffer + PartialEq + fgf::HasGenerator>
     // The truncated algorithm stops at the key-equation bound and keeps the
     // same identity; a bound above every degree stops immediately.
     let dividend = monomial::<F>(8);
-    let series = poly::<F>(&[
-        Elem::<F>::ONE,
-        element::<F>(1),
-        Elem::<F>::ZERO,
-        element::<F>(4),
-        element::<F>(2),
-        Elem::<F>::ONE,
-        element::<F>(3),
-        element::<F>(7),
-    ]);
+    let series = key_equation_series::<F>();
     let stopped = truncated_eea(&dividend, &series, 4).expect("truncated relation");
     assert!(
         stopped.remainder.degree().is_none_or(|degree| degree < 4),
@@ -952,650 +981,254 @@ fn euclidean_and_series_routes_instantiate_across_every_field() {
     truncated_series_routes_hold_for::<QuadMersenne31>();
 }
 
-/// Refusing any single fallible allocation in the odd-characteristic routes surfaces `AllocationError` through that route
-///
-/// Each entry names one recorded allocation by its exact byte size and the
-/// number of same-size allocations admitted before it; the geometries are
-/// the ones the other tests in this file already established.
-#[test]
-fn quad_mersenne_routes_report_refused_allocations() {
-    let quadratics = irreducible_quadratics::<QuadMersenne31>(2);
-    let a = linear::<QuadMersenne31>(element::<QuadMersenne31>(0))
-        .multiply(&linear::<QuadMersenne31>(element::<QuadMersenne31>(5)))
-        .expect("left input")
-        .multiply(&quadratics[0])
-        .expect("left input");
-    let b = linear::<QuadMersenne31>(element::<QuadMersenne31>(11))
-        .multiply(&quadratics[0])
-        .expect("right input")
-        .multiply(&quadratics[1])
-        .expect("right input");
-    let dividend = monomial::<QuadMersenne31>(8);
-    let series = poly::<QuadMersenne31>(&[
-        Elem::<QuadMersenne31>::ONE,
-        element::<QuadMersenne31>(1),
-        Elem::<QuadMersenne31>::ZERO,
-        element::<QuadMersenne31>(4),
-        element::<QuadMersenne31>(2),
-        Elem::<QuadMersenne31>::ONE,
-        element::<QuadMersenne31>(3),
-        element::<QuadMersenne31>(7),
-    ]);
-    let plan = ModulusPlan::new(&quadratics[0]).expect("plan");
-    let value = poly::<QuadMersenne31>(&[
-        element::<QuadMersenne31>(1),
-        element::<QuadMersenne31>(2),
-        Elem::<QuadMersenne31>::ONE,
-    ]);
-    let other =
-        poly::<QuadMersenne31>(&[element::<QuadMersenne31>(3), Elem::<QuadMersenne31>::ONE]);
-    let unit = poly::<QuadMersenne31>(&[Elem::<QuadMersenne31>::ZERO, Elem::<QuadMersenne31>::ONE]);
-    let sparse = poly::<QuadMersenne31>(&[
-        element::<QuadMersenne31>(5),
-        Elem::<QuadMersenne31>::ZERO,
-        Elem::<QuadMersenne31>::ONE,
-    ]);
-    let mixed = linear::<QuadMersenne31>(element::<QuadMersenne31>(0))
-        .multiply(&quadratics[0])
-        .expect("mixed product");
-    let repeated = power(&linear::<QuadMersenne31>(element::<QuadMersenne31>(0)), 2)
-        .multiply(&power(
-            &linear::<QuadMersenne31>(element::<QuadMersenne31>(5)),
-            3,
-        ))
-        .expect("repeated input");
-    let pair = monic_product(&quadratics);
-    let input = power(&linear::<QuadMersenne31>(element::<QuadMersenne31>(0)), 2)
-        .multiply(&quadratics[0])
-        .expect("mixed input")
-        .multiply(&quadratics[1])
-        .expect("mixed input");
-    // the extended gcd
-    for &(size, skip) in &[
-        (8, 0),
-        (16, 0),
-        (16, 1),
-        (16, 3),
-        (16, 4),
-        (24, 0),
-        (24, 1),
-        (16, 7),
-        (16, 8),
-        (32, 1),
-        (32, 2),
-        (24, 3),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(a.extended_gcd(&b), Err(AllocationError { .. })),
-                "the extended gcd reports the refused allocation"
-            );
-        });
-    }
-    // the truncated Euclidean algorithm
-    for &(size, skip) in &[
-        (8, 0),
-        (16, 0),
-        (16, 2),
-        (16, 4),
-        (16, 6),
-        (24, 0),
-        (16, 9),
-        (24, 3),
-        (32, 1),
-        (16, 12),
-        (32, 3),
-        (40, 1),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    truncated_eea(&dividend, &series, 4),
-                    Err(AllocationError { .. })
-                ),
-                "the truncated Euclidean algorithm reports the refused allocation"
-            );
-        });
-    }
-    // Newton series inversion
-    for &(size, skip) in &[
-        (8, 0),
-        (8, 1),
-        (16, 0),
-        (16, 1),
-        (16, 2),
-        (32, 0),
-        (32, 1),
-        (32, 2),
-        (48, 0),
-        (48, 1),
-        (48, 2),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    series.inverse_mod_x_power(6),
-                    Err(SeriesError::Allocation(AllocationError { .. }))
-                ),
-                "Newton series inversion reports the refused allocation"
-            );
-        });
-    }
-    // series division
-    for &(size, skip) in &[
-        (8, 0),
-        (8, 1),
-        (16, 0),
-        (16, 1),
-        (16, 2),
-        (32, 0),
-        (32, 1),
-        (32, 2),
-        (48, 0),
-        (48, 1),
-        (48, 2),
-        (48, 3),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    series_divide(&a, &series, 6),
-                    Err(SeriesError::Allocation(AllocationError { .. }))
-                ),
-                "series division reports the refused allocation"
-            );
-        });
-    }
-    // the prepared remainder
-    {
-        let &(size, skip) = &(8, 0);
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(plan.reduce(&value), Err(AllocationError { .. })),
-                "the prepared remainder reports the refused allocation"
-            );
-        });
-    }
-    // the prepared product
-    for &(size, skip) in &[(32, 0), (16, 0)] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(plan.multiply(&value, &other), Err(AllocationError { .. })),
-                "the prepared product reports the refused allocation"
-            );
-        });
-    }
-    // the prepared power
-    for &(size, skip) in &[(8, 0), (8, 1), (16, 0), (24, 1)] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(plan.pow(&value, 13), Err(AllocationError { .. })),
-                "the prepared power reports the refused allocation"
-            );
-        });
-    }
-    // the prepared inverse
-    for &(size, skip) in &[(8, 0), (16, 1), (16, 2), (16, 3), (24, 2), (24, 3)] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    plan.inverse(&unit),
-                    Err(InverseError::Allocation(AllocationError { .. }))
-                ),
-                "the prepared inverse reports the refused allocation"
-            );
-        });
-    }
-    // the prepared composition
-    for &(size, skip) in &[(8, 0), (16, 1), (24, 0), (8, 1)] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(plan.compose(&sparse, &other), Err(AllocationError { .. })),
-                "the prepared composition reports the refused allocation"
-            );
-        });
-    }
-    // distinct-degree grouping
-    for &(size, skip) in &[
-        (24, 0),
-        (16, 21),
-        (16, 39),
-        (16, 56),
-        (32, 3),
-        (40, 78),
-        (16, 107),
-        (16, 125),
-        (16, 142),
-        (40, 148),
-        (40, 166),
-        (8, 6),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    mixed.distinct_degree_factorization(),
-                    Err(DistinctDegreeFactorizationError::Allocation(
-                        AllocationError { .. }
-                    ))
-                ),
-                "distinct-degree grouping reports the refused allocation"
-            );
-        });
-    }
-    // irreducibility testing
-    for &(size, skip) in &[
-        (16, 0),
-        (16, 13),
-        (8, 10),
-        (8, 32),
-        (8, 52),
-        (16, 23),
-        (16, 33),
-        (16, 43),
-        (16, 53),
-        (8, 110),
-        (8, 120),
-        (128, 0),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(quadratics[0].is_irreducible(), Err(AllocationError { .. })),
-                "irreducibility testing reports the refused allocation"
-            );
-        });
-    }
-    // square-free decomposition
-    for &(size, skip) in &[
-        (40, 0),
-        (16, 0),
-        (16, 3),
-        (24, 1),
-        (16, 5),
-        (16, 6),
-        (16, 9),
-        (16, 13),
-        (8, 2),
-        (16, 16),
-        (16, 21),
-        (8, 8),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    repeated.square_free_factorization(),
-                    Err(SquareFreeFactorizationError::Allocation(
-                        AllocationError { .. }
-                    ))
-                ),
-                "square-free decomposition reports the refused allocation"
-            );
-        });
-    }
-    // equal-degree splitting
-    for &(size, skip) in &[
-        (32, 0),
-        (8, 16),
-        (8, 38),
-        (40, 62),
-        (8, 74),
-        (40, 86),
-        (48, 30),
-        (8, 107),
-        (16, 66),
-        (8, 134),
-        (8, 156),
-        (8, 179),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    pair.equal_degree_factorization(2),
-                    Err(EqualDegreeFactorizationError::Allocation(
-                        AllocationError { .. }
-                    ))
-                ),
-                "equal-degree splitting reports the refused allocation"
-            );
-        });
-    }
-    // complete factorization
-    for &(size, skip) in &[
-        (48, 0),
-        (16, 25),
-        (40, 24),
-        (40, 46),
-        (40, 68),
-        (16, 44),
-        (8, 92),
-        (16, 65),
-        (8, 114),
-        (16, 87),
-        (8, 140),
-        (8, 162),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    input.factor(),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
-                ),
-                "complete factorization reports the refused allocation"
-            );
-        });
-    }
+/// The per-route tables of `(size, skip)` pairs: one entry per recorded
+/// allocation whose refusal must surface through the named route. The
+/// geometries and admission counts are the ones the per-field stage tests
+/// above established.
+struct RefusalTables {
+    extended_gcd: &'static [(usize, usize)],
+    truncated_eea: &'static [(usize, usize)],
+    newton_inverse: &'static [(usize, usize)],
+    series_divide: &'static [(usize, usize)],
+    prepared_remainder: &'static [(usize, usize)],
+    prepared_product: &'static [(usize, usize)],
+    prepared_power: &'static [(usize, usize)],
+    prepared_inverse: &'static [(usize, usize)],
+    prepared_compose: &'static [(usize, usize)],
+    distinct_degree: &'static [(usize, usize)],
+    irreducibility: &'static [(usize, usize)],
+    square_free: &'static [(usize, usize)],
+    equal_degree: &'static [(usize, usize)],
+    complete_factorization: &'static [(usize, usize)],
 }
 
-/// Refusing any single fallible allocation in the characteristic-two routes surfaces `AllocationError` through that route
-///
-/// Each entry names one recorded allocation by its exact byte size and the
-/// number of same-size allocations admitted before it; the geometries are
-/// the ones the other tests in this file already established.
-#[test]
-fn gf8d_routes_report_refused_allocations() {
-    let quadratics = irreducible_quadratics::<Gf8D>(2);
-    let a = linear::<Gf8D>(element::<Gf8D>(0))
-        .multiply(&linear::<Gf8D>(element::<Gf8D>(5)))
-        .expect("left input")
-        .multiply(&quadratics[0])
-        .expect("left input");
-    let b = linear::<Gf8D>(element::<Gf8D>(11))
-        .multiply(&quadratics[0])
-        .expect("right input")
-        .multiply(&quadratics[1])
-        .expect("right input");
-    let dividend = monomial::<Gf8D>(8);
-    let series = poly::<Gf8D>(&[
-        Elem::<Gf8D>::ONE,
-        element::<Gf8D>(1),
-        Elem::<Gf8D>::ZERO,
-        element::<Gf8D>(4),
-        element::<Gf8D>(2),
-        Elem::<Gf8D>::ONE,
-        element::<Gf8D>(3),
-        element::<Gf8D>(7),
-    ]);
+/// Refuses each recorded allocation in turn and asserts the operation
+/// reports it.
+macro_rules! assert_each_refusal {
+    ($table:expr, $error:pat, $message:literal, $operation:expr) => {
+        for &(size, skip) in $table {
+            reject_matching(size, skip, || {
+                assert!(matches!($operation, $error), $message);
+            });
+        }
+    };
+}
+
+/// Refusing any single recorded allocation in a route surfaces
+/// `AllocationError` through that route.
+fn refusals_surface_for<F: FieldBuffer + fgf::HasGenerator>(tables: &RefusalTables) {
+    let quadratics = irreducible_quadratics::<F>(2);
+    let (a, b) = euclidean_pair::<F>();
+    let dividend = monomial::<F>(8);
+    let series = key_equation_series::<F>();
     let plan = ModulusPlan::new(&quadratics[0]).expect("plan");
-    let value = poly::<Gf8D>(&[element::<Gf8D>(1), element::<Gf8D>(2), Elem::<Gf8D>::ONE]);
-    let other = poly::<Gf8D>(&[element::<Gf8D>(3), Elem::<Gf8D>::ONE]);
-    let unit = poly::<Gf8D>(&[Elem::<Gf8D>::ZERO, Elem::<Gf8D>::ONE]);
-    let sparse = poly::<Gf8D>(&[element::<Gf8D>(5), Elem::<Gf8D>::ZERO, Elem::<Gf8D>::ONE]);
-    let mixed = linear::<Gf8D>(element::<Gf8D>(0))
+    let value = poly::<F>(&[element::<F>(1), element::<F>(2), Elem::<F>::ONE]);
+    let other = poly::<F>(&[element::<F>(3), Elem::<F>::ONE]);
+    let unit = poly::<F>(&[Elem::<F>::ZERO, Elem::<F>::ONE]);
+    let sparse = poly::<F>(&[element::<F>(5), Elem::<F>::ZERO, Elem::<F>::ONE]);
+    let mixed = linear::<F>(element::<F>(0))
         .multiply(&quadratics[0])
         .expect("mixed product");
-    let repeated = power(&linear::<Gf8D>(element::<Gf8D>(0)), 2)
-        .multiply(&power(&linear::<Gf8D>(element::<Gf8D>(5)), 3))
+    let repeated = power(&linear::<F>(element::<F>(0)), 2)
+        .multiply(&power(&linear::<F>(element::<F>(5)), 3))
         .expect("repeated input");
     let pair = monic_product(&quadratics);
-    let input = power(&linear::<Gf8D>(element::<Gf8D>(0)), 2)
+    let input = power(&linear::<F>(element::<F>(0)), 2)
         .multiply(&quadratics[0])
         .expect("mixed input")
         .multiply(&quadratics[1])
         .expect("mixed input");
-    // the extended gcd
-    for &(size, skip) in &[
-        (1, 0),
-        (2, 0),
-        (2, 1),
-        (2, 3),
-        (2, 4),
-        (3, 0),
-        (3, 1),
-        (2, 7),
-        (2, 8),
-        (4, 1),
-        (4, 2),
-        (3, 3),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(a.extended_gcd(&b), Err(AllocationError { .. })),
-                "the extended gcd reports the refused allocation"
-            );
-        });
-    }
-    // the truncated Euclidean algorithm
-    for &(size, skip) in &[
-        (1, 0),
-        (2, 0),
-        (2, 2),
-        (2, 4),
-        (2, 6),
-        (3, 0),
-        (2, 9),
-        (3, 3),
-        (4, 1),
-        (2, 12),
-        (4, 3),
-        (5, 1),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    truncated_eea(&dividend, &series, 4),
-                    Err(AllocationError { .. })
-                ),
-                "the truncated Euclidean algorithm reports the refused allocation"
-            );
-        });
-    }
-    // Newton series inversion
-    for &(size, skip) in &[
-        (1, 0),
-        (1, 1),
-        (1, 2),
-        (2, 0),
-        (3, 0),
-        (4, 0),
-        (6, 0),
-        (6, 1),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    series.inverse_mod_x_power(6),
-                    Err(SeriesError::Allocation(AllocationError { .. }))
-                ),
-                "Newton series inversion reports the refused allocation"
-            );
-        });
-    }
-    // series division
-    for &(size, skip) in &[
-        (1, 0),
-        (1, 1),
-        (1, 2),
-        (2, 0),
-        (3, 0),
-        (4, 0),
-        (6, 0),
-        (6, 1),
-        (6, 2),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    series_divide(&a, &series, 6),
-                    Err(SeriesError::Allocation(AllocationError { .. }))
-                ),
-                "series division reports the refused allocation"
-            );
-        });
-    }
-    // the prepared remainder
-    {
-        let &(size, skip) = &(1, 0);
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(plan.reduce(&value), Err(AllocationError { .. })),
-                "the prepared remainder reports the refused allocation"
-            );
-        });
-    }
-    // the prepared product
-    for &(size, skip) in &[(4, 0), (2, 0)] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(plan.multiply(&value, &other), Err(AllocationError { .. })),
-                "the prepared product reports the refused allocation"
-            );
-        });
-    }
-    // the prepared power
-    for &(size, skip) in &[(1, 0), (1, 1), (2, 0), (3, 0)] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(plan.pow(&value, 13), Err(AllocationError { .. })),
-                "the prepared power reports the refused allocation"
-            );
-        });
-    }
-    // the prepared inverse
-    for &(size, skip) in &[(1, 0), (2, 0), (2, 1), (2, 2), (3, 0)] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    plan.inverse(&unit),
-                    Err(InverseError::Allocation(AllocationError { .. }))
-                ),
-                "the prepared inverse reports the refused allocation"
-            );
-        });
-    }
-    // the prepared composition
-    for &(size, skip) in &[(1, 0), (2, 0), (3, 0), (1, 1)] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(plan.compose(&sparse, &other), Err(AllocationError { .. })),
-                "the prepared composition reports the refused allocation"
-            );
-        });
-    }
-    // distinct-degree grouping
-    for &(size, skip) in &[
-        (3, 0),
-        (3, 3),
-        (1, 1),
-        (2, 6),
-        (2, 8),
-        (5, 6),
-        (5, 8),
-        (2, 15),
-        (2, 17),
-        (2, 21),
-        (128, 0),
-        (1, 4),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    mixed.distinct_degree_factorization(),
-                    Err(DistinctDegreeFactorizationError::Allocation(
-                        AllocationError { .. }
-                    ))
-                ),
-                "distinct-degree grouping reports the refused allocation"
-            );
-        });
-    }
-    // irreducibility testing
-    for &(size, skip) in &[
-        (2, 0),
-        (3, 4),
-        (3, 9),
-        (3, 10),
-        (3, 12),
-        (1, 10),
-        (1, 12),
-        (1, 15),
-        (1, 17),
-        (1, 19),
-        (2, 7),
-        (128, 0),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(quadratics[0].is_irreducible(), Err(AllocationError { .. })),
-                "irreducibility testing reports the refused allocation"
-            );
-        });
-    }
-    // square-free decomposition
-    for &(size, skip) in &[
-        (5, 0),
-        (2, 2),
-        (4, 1),
-        (4, 3),
-        (1, 3),
-        (2, 14),
-        (2, 19),
-        (3, 6),
-        (1, 5),
-        (2, 28),
-        (2, 34),
-        (1, 13),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    repeated.square_free_factorization(),
-                    Err(SquareFreeFactorizationError::Allocation(
-                        AllocationError { .. }
-                    ))
-                ),
-                "square-free decomposition reports the refused allocation"
-            );
-        });
-    }
-    // equal-degree splitting
-    for &(size, skip) in &[
-        (4, 0),
-        (7, 0),
-        (7, 8),
-        (2, 9),
-        (3, 26),
-        (3, 34),
-        (2, 17),
-        (4, 10),
-        (3, 47),
-        (3, 55),
-        (3, 63),
-        (3, 70),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    pair.equal_degree_factorization(2),
-                    Err(EqualDegreeFactorizationError::Allocation(
-                        AllocationError { .. }
-                    ))
-                ),
-                "equal-degree splitting reports the refused allocation"
-            );
-        });
-    }
-    // complete factorization
-    for &(size, skip) in &[
-        (6, 0),
-        (1, 2),
-        (7, 4),
-        (2, 28),
-        (3, 44),
-        (1, 24),
-        (2, 45),
-        (3, 80),
-        (3, 88),
-        (3, 100),
-        (3, 115),
-        (24, 1),
-    ] {
-        reject_matching(size, skip, || {
-            assert!(
-                matches!(
-                    input.factor(),
-                    Err(FactorizationError::Allocation(AllocationError { .. }))
-                ),
-                "complete factorization reports the refused allocation"
-            );
-        });
-    }
+
+    assert_each_refusal!(
+        tables.extended_gcd,
+        Err(AllocationError { .. }),
+        "the extended gcd reports the refused allocation",
+        a.extended_gcd(&b)
+    );
+    assert_each_refusal!(
+        tables.truncated_eea,
+        Err(AllocationError { .. }),
+        "the truncated Euclidean algorithm reports the refused allocation",
+        truncated_eea(&dividend, &series, 4)
+    );
+    assert_each_refusal!(
+        tables.newton_inverse,
+        Err(SeriesError::Allocation(AllocationError { .. })),
+        "Newton series inversion reports the refused allocation",
+        series.inverse_mod_x_power(6)
+    );
+    assert_each_refusal!(
+        tables.series_divide,
+        Err(SeriesError::Allocation(AllocationError { .. })),
+        "series division reports the refused allocation",
+        series_divide(&a, &series, 6)
+    );
+    assert_each_refusal!(
+        tables.prepared_remainder,
+        Err(AllocationError { .. }),
+        "the prepared remainder reports the refused allocation",
+        plan.reduce(&value)
+    );
+    assert_each_refusal!(
+        tables.prepared_product,
+        Err(AllocationError { .. }),
+        "the prepared product reports the refused allocation",
+        plan.multiply(&value, &other)
+    );
+    assert_each_refusal!(
+        tables.prepared_power,
+        Err(AllocationError { .. }),
+        "the prepared power reports the refused allocation",
+        plan.pow(&value, 13)
+    );
+    assert_each_refusal!(
+        tables.prepared_inverse,
+        Err(InverseError::Allocation(AllocationError { .. })),
+        "the prepared inverse reports the refused allocation",
+        plan.inverse(&unit)
+    );
+    assert_each_refusal!(
+        tables.prepared_compose,
+        Err(AllocationError { .. }),
+        "the prepared composition reports the refused allocation",
+        plan.compose(&sparse, &other)
+    );
+    assert_each_refusal!(
+        tables.distinct_degree,
+        Err(DistinctDegreeFactorizationError::Allocation(
+            AllocationError { .. }
+        )),
+        "distinct-degree grouping reports the refused allocation",
+        mixed.distinct_degree_factorization()
+    );
+    assert_each_refusal!(
+        tables.irreducibility,
+        Err(AllocationError { .. }),
+        "irreducibility testing reports the refused allocation",
+        quadratics[0].is_irreducible()
+    );
+    assert_each_refusal!(
+        tables.square_free,
+        Err(SquareFreeFactorizationError::Allocation(
+            AllocationError { .. }
+        )),
+        "square-free decomposition reports the refused allocation",
+        repeated.square_free_factorization()
+    );
+    assert_each_refusal!(
+        tables.equal_degree,
+        Err(EqualDegreeFactorizationError::Allocation(
+            AllocationError { .. }
+        )),
+        "equal-degree splitting reports the refused allocation",
+        pair.equal_degree_factorization(2)
+    );
+    assert_each_refusal!(
+        tables.complete_factorization,
+        Err(FactorizationError::Allocation(AllocationError { .. })),
+        "complete factorization reports the refused allocation",
+        input.factor()
+    );
+}
+
+/// Refusing any single fallible allocation in the odd-characteristic routes
+/// surfaces `AllocationError` through that route. Each entry names one
+/// recorded allocation by its exact byte size and the number of same-size
+/// allocations admitted before it.
+#[rustfmt::skip]
+#[test]
+fn quad_mersenne_routes_report_refused_allocations() {
+    refusals_surface_for::<QuadMersenne31>(&RefusalTables {
+        extended_gcd: &[
+            (8, 0), (16, 0), (16, 1), (16, 3), (16, 4), (24, 0), (24, 1), (16, 7),
+            (16, 8), (32, 1), (32, 2), (24, 3),
+        ],
+        truncated_eea: &[
+            (8, 0), (16, 0), (16, 2), (16, 4), (16, 6), (24, 0), (16, 9), (24, 3),
+            (32, 1), (16, 12), (32, 3), (40, 1),
+        ],
+        newton_inverse: &[
+            (8, 0), (8, 1), (16, 0), (16, 1), (16, 2), (32, 0), (32, 1), (32, 2),
+            (48, 0), (48, 1), (48, 2),
+        ],
+        series_divide: &[
+            (8, 0), (8, 1), (16, 0), (16, 1), (16, 2), (32, 0), (32, 1), (32, 2),
+            (48, 0), (48, 1), (48, 2), (48, 3),
+        ],
+        prepared_remainder: &[(8, 0)],
+        prepared_product: &[(32, 0), (16, 0)],
+        prepared_power: &[(8, 0), (8, 1), (16, 0), (24, 1)],
+        prepared_inverse: &[(8, 0), (16, 1), (16, 2), (16, 3), (24, 2), (24, 3)],
+        prepared_compose: &[(8, 0), (16, 1), (24, 0), (8, 1)],
+        distinct_degree: &[
+            (24, 0), (16, 21), (16, 39), (16, 56), (32, 3), (40, 78), (16, 107),
+            (16, 125), (16, 142), (40, 148), (40, 166), (8, 6),
+        ],
+        irreducibility: &[
+            (16, 0), (16, 13), (8, 10), (8, 32), (8, 52), (16, 23), (16, 33),
+            (16, 43), (16, 53), (8, 110), (8, 120), (128, 0),
+        ],
+        square_free: &[
+            (40, 0), (16, 0), (16, 3), (24, 1), (16, 5), (16, 6), (16, 9), (16, 13),
+            (8, 2), (16, 16), (16, 21), (8, 8),
+        ],
+        equal_degree: &[
+            (32, 0), (8, 16), (8, 38), (40, 62), (8, 74), (40, 86), (48, 30),
+            (8, 107), (16, 66), (8, 134), (8, 156), (8, 179),
+        ],
+        complete_factorization: &[
+            (48, 0), (16, 25), (40, 24), (40, 46), (40, 68), (16, 44), (8, 92),
+            (16, 65), (8, 114), (16, 87), (8, 140), (8, 162),
+        ],
+    });
+}
+
+/// Refusing any single fallible allocation in the characteristic-two routes
+/// surfaces `AllocationError` through that route. Each entry names one
+/// recorded allocation by its exact byte size and the number of same-size
+/// allocations admitted before it.
+#[rustfmt::skip]
+#[test]
+fn gf8d_routes_report_refused_allocations() {
+    refusals_surface_for::<Gf8D>(&RefusalTables {
+        extended_gcd: &[
+            (1, 0), (2, 0), (2, 1), (2, 3), (2, 4), (3, 0), (3, 1), (2, 7), (2, 8),
+            (4, 1), (4, 2), (3, 3),
+        ],
+        truncated_eea: &[
+            (1, 0), (2, 0), (2, 2), (2, 4), (2, 6), (3, 0), (2, 9), (3, 3), (4, 1),
+            (2, 12), (4, 3), (5, 1),
+        ],
+        newton_inverse: &[
+            (1, 0), (1, 1), (1, 2), (2, 0), (3, 0), (4, 0), (6, 0), (6, 1),
+        ],
+        series_divide: &[
+            (1, 0), (1, 1), (1, 2), (2, 0), (3, 0), (4, 0), (6, 0), (6, 1), (6, 2),
+        ],
+        prepared_remainder: &[(1, 0)],
+        prepared_product: &[(4, 0), (2, 0)],
+        prepared_power: &[(1, 0), (1, 1), (2, 0), (3, 0)],
+        prepared_inverse: &[(1, 0), (2, 0), (2, 1), (2, 2), (3, 0)],
+        prepared_compose: &[(1, 0), (2, 0), (3, 0), (1, 1)],
+        distinct_degree: &[
+            (3, 0), (3, 3), (1, 1), (2, 6), (2, 8), (5, 6), (5, 8), (2, 15),
+            (2, 17), (2, 21), (128, 0), (1, 4),
+        ],
+        irreducibility: &[
+            (2, 0), (3, 4), (3, 9), (3, 10), (3, 12), (1, 10), (1, 12), (1, 15),
+            (1, 17), (1, 19), (2, 7), (128, 0),
+        ],
+        square_free: &[
+            (5, 0), (2, 2), (4, 1), (4, 3), (1, 3), (2, 14), (2, 19), (3, 6),
+            (1, 5), (2, 28), (2, 34), (1, 13),
+        ],
+        equal_degree: &[
+            (4, 0), (7, 0), (7, 8), (2, 9), (3, 26), (3, 34), (2, 17), (4, 10),
+            (3, 47), (3, 55), (3, 63), (3, 70),
+        ],
+        complete_factorization: &[
+            (6, 0), (1, 2), (7, 4), (2, 28), (3, 44), (1, 24), (2, 45), (3, 80),
+            (3, 88), (3, 100), (3, 115), (24, 1),
+        ],
+    });
 }

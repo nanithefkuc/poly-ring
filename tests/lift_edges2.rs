@@ -105,6 +105,46 @@ fn reject_matching<R>(size: usize, skip: usize, operation: impl FnOnce() -> R) -
     operation()
 }
 
+/// Rejects the `skip + 1`-th allocation of `size` bytes for each `(size, skip)`
+/// case: the gated call either yields the expected output or reports a
+/// reservation failure, and the same scratch recovers afterwards.
+macro_rules! reject_allocations {
+    ($cases:expr, $label:expr, $expected:expr, $make:expr, $run:expr, $check:expr) => {
+        for (size, skip) in $cases {
+            let mut scratch = $make;
+            let mut output = Vec::new();
+            let gated = reject_matching(size, skip, || $run(&mut scratch, &mut output).map(|_| ()));
+            match gated {
+                Ok(()) => assert_eq!(output, $expected, "{} size {size} skip {skip}", $label),
+                Err(error) => assert!(
+                    is_reservation_failure(&error),
+                    "{} size {size} skip {skip}: {error:?}",
+                    $label
+                ),
+            }
+            $check(&mut scratch);
+        }
+    };
+}
+
+/// Rejects every allocation above each threshold in turn, then re-checks
+/// recovery on the same scratch.
+macro_rules! reject_thresholds {
+    ($thresholds:expr, $label:expr, $make:expr, $run:expr, $check:expr) => {
+        for threshold in $thresholds {
+            let mut scratch = $make;
+            let mut output = Vec::new();
+            let gated = with_threshold(threshold, || $run(&mut scratch, &mut output).map(|_| ()));
+            assert!(
+                is_reservation_failure(&gated.unwrap_err()),
+                "{} threshold {threshold}",
+                $label
+            );
+            $check(&mut scratch);
+        }
+    };
+}
+
 fn b(value: u8) -> Elem<Gf8B> {
     Elem::<Gf8B>::from_raw(value)
 }
@@ -143,6 +183,15 @@ fn square_rows() -> Vec<Polynomial<Gf8B>> {
     let f = poly(&[b(0x5), b(0x3)]);
     let squared = f.multiply(&f).expect("square");
     vec![squared, Polynomial::zero(), Polynomial::one().expect("one")]
+}
+
+/// A scratch warmed by one traversal of the square-row input: backend tables
+/// and pools are in place, so each gate lands on a traversal-time reservation.
+#[cfg(feature = "fft")]
+fn warmed_square_scratch(rows: &[Polynomial<Gf8B>]) -> AlekhnovichScratch<Gf8B> {
+    let mut scratch = AlekhnovichScratch::new();
+    let _ = alekhnovich_roots_into(&mut Vec::new(), rows, 2, forced_limits(), &mut scratch);
+    scratch
 }
 
 /// Two planted roots: one constant, one linear.
@@ -493,69 +542,32 @@ fn roth_allocation_refusal_reports_and_recovers() {
         roth_ruckenstein_roots_into(&mut output, &rows, 2, limits(), scratch).expect("recovered");
         assert_eq!(output, expected);
     };
+    let run = |scratch: &mut RothRuckensteinScratch<Gf8B>, output: &mut Vec<Polynomial<Gf8B>>| {
+        roth_ruckenstein_roots_into(output, &rows, 2, limits(), scratch)
+    };
 
-    for threshold in [8_usize, 32, 96, 168] {
-        let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
-        let mut output = Vec::new();
-        let gated = with_threshold(threshold, || {
-            roth_ruckenstein_roots_into(&mut output, &rows, 2, limits(), &mut scratch).map(|_| ())
-        });
-        assert!(
-            is_reservation_failure(&gated.unwrap_err()),
-            "threshold {threshold}"
-        );
-        check(&mut scratch);
-    }
+    reject_thresholds!(
+        [8_usize, 32, 96, 168],
+        "roth",
+        RothRuckensteinScratch::<Gf8B>::new(),
+        run,
+        check
+    );
 
-    for (size, skip) in [
-        (2_usize, 0_usize),
-        (2, 1),
-        (2, 2),
-        (2, 3),
-        (2, 4),
-        (2, 5),
-        (2, 6),
-        (2, 7),
-        (2, 8),
-        (2, 9),
-        (2, 10),
-        (1, 0),
-        (1, 1),
-        (1, 2),
-        (1, 3),
-        (1, 4),
-        (3, 0),
-        (3, 1),
-        (3, 2),
-        (3, 3),
-        (3, 4),
-        (3, 5),
-        (4, 0),
-        (8, 0),
-        (8, 4),
-        (8, 11),
-        (96, 0),
-        (96, 1),
-        (96, 2),
-        (96, 3),
-        (96, 4),
-    ] {
-        let mut scratch = RothRuckensteinScratch::<Gf8B>::new();
-        let mut output = Vec::new();
-        let gated = reject_matching(size, skip, || {
-            roth_ruckenstein_roots_into(&mut output, &rows, 2, limits(), &mut scratch).map(|_| ())
-        });
-        match gated {
-            Ok(()) => assert_eq!(output, expected, "size {size} skip {skip}"),
-            Err(error) => {
-                assert!(
-                    is_reservation_failure(&error),
-                    "size {size} skip {skip}: {error:?}"
-                )
-            }
-        }
-        check(&mut scratch);
-    }
+    let cases = (0..=10_usize)
+        .map(|skip| (2_usize, skip))
+        .chain((0..=4_usize).map(|skip| (1_usize, skip)))
+        .chain((0..=5_usize).map(|skip| (3_usize, skip)))
+        .chain([(4_usize, 0), (8, 0), (8, 4), (8, 11)])
+        .chain((0..=4_usize).map(|skip| (96_usize, skip)));
+    reject_allocations!(
+        cases,
+        "roth",
+        expected,
+        RothRuckensteinScratch::<Gf8B>::new(),
+        run,
+        check
+    );
 }
 
 /// Allocation refusal inside the divide-and-conquer traversal — including
@@ -573,90 +585,66 @@ fn alekhnovich_allocation_refusal_reports_and_recovers() {
         alekhnovich_roots_into(&mut output, &rows, 2, forced_limits(), scratch).expect("recovered");
         assert_eq!(output, expected);
     };
+    let run = |scratch: &mut AlekhnovichScratch<Gf8B>, output: &mut Vec<Polynomial<Gf8B>>| {
+        alekhnovich_roots_into(output, &rows, 2, forced_limits(), scratch)
+    };
 
-    // Warmed scratch: backend tables and pools are already in place, so
-    // each gate lands on a traversal-time reservation.
-    let mut warm = AlekhnovichScratch::<Gf8B>::new();
-    let _ = alekhnovich_roots_into(&mut Vec::new(), &rows, 2, forced_limits(), &mut warm);
-    {
-        let mut scratch = AlekhnovichScratch::<Gf8B>::new();
-        let _ = alekhnovich_roots_into(&mut Vec::new(), &rows, 2, forced_limits(), &mut scratch);
-        let mut output = Vec::new();
-        let gated = with_threshold(80, || {
-            alekhnovich_roots_into(&mut output, &rows, 2, forced_limits(), &mut scratch).map(|_| ())
-        });
-        assert!(
-            is_reservation_failure(&gated.unwrap_err()),
-            "warmed threshold"
-        );
-        check(&mut scratch);
-    }
-    for (size, skip) in [
-        (2_usize, 0_usize),
-        (2, 1),
-        (2, 5),
-        (3, 3),
-        (3, 4),
-        (3, 5),
-        (32, 0),
-        (32, 1),
-        (32, 2),
-        (96, 0),
-        (96, 1),
-        (128, 0),
-        (128, 1),
-        (128, 2),
-    ] {
-        let mut scratch = AlekhnovichScratch::<Gf8B>::new();
-        let _ = alekhnovich_roots_into(&mut Vec::new(), &rows, 2, forced_limits(), &mut scratch);
-        let mut output = Vec::new();
-        let gated = reject_matching(size, skip, || {
-            alekhnovich_roots_into(&mut output, &rows, 2, forced_limits(), &mut scratch).map(|_| ())
-        });
-        match gated {
-            Ok(()) => assert_eq!(output, expected, "size {size} skip {skip}"),
-            Err(error) => {
-                assert!(
-                    is_reservation_failure(&error),
-                    "size {size} skip {skip}: {error:?}"
-                )
-            }
-        }
-        check(&mut scratch);
-    }
+    // Warmed scratch: backend tables and pools are already in place, so each
+    // gate lands on a traversal-time reservation.
+    reject_thresholds!(
+        [80_usize],
+        "alekhnovich warmed",
+        warmed_square_scratch(&rows),
+        run,
+        check
+    );
+    reject_allocations!(
+        [
+            (2_usize, 0_usize),
+            (2, 1),
+            (2, 5),
+            (3, 3),
+            (3, 4),
+            (3, 5),
+            (32, 0),
+            (32, 1),
+            (32, 2),
+            (96, 0),
+            (96, 1),
+            (128, 0),
+            (128, 1),
+            (128, 2),
+        ],
+        "alekhnovich warmed",
+        expected,
+        warmed_square_scratch(&rows),
+        run,
+        check
+    );
 
     // Cold scratch: the explicit work stack and the substitution product
     // allocate for the first time under the gate.
-    for (size, skip) in [
-        (2_usize, 0_usize),
-        (2, 1),
-        (2, 2),
-        (32, 0),
-        (48, 0),
-        (96, 0),
-        (96, 1),
-        (96, 2),
-        (128, 0),
-        (128, 1),
-        (128, 2),
-        (480, 0),
-    ] {
-        let mut scratch = AlekhnovichScratch::<Gf8B>::new();
-        let mut output = Vec::new();
-        let gated = reject_matching(size, skip, || {
-            alekhnovich_roots_into(&mut output, &rows, 2, forced_limits(), &mut scratch).map(|_| ())
-        });
-        match gated {
-            Ok(()) => assert_eq!(output, expected, "cold size {size} skip {skip}"),
-            Err(error) => {
-                assert!(
-                    is_reservation_failure(&error),
-                    "cold size {size} skip {skip}: {error:?}"
-                )
-            }
-        }
-        check(&mut scratch);
-    }
+    reject_allocations!(
+        [
+            (2_usize, 0_usize),
+            (2, 1),
+            (2, 2),
+            (32, 0),
+            (48, 0),
+            (96, 0),
+            (96, 1),
+            (96, 2),
+            (128, 0),
+            (128, 1),
+            (128, 2),
+            (480, 0),
+        ],
+        "alekhnovich cold",
+        expected,
+        AlekhnovichScratch::<Gf8B>::new(),
+        run,
+        check
+    );
 }
 
 /// The precision-one leaf path has its own reservation chain; refusal at
@@ -673,41 +661,33 @@ fn alekhnovich_leaf_allocation_refusal_reports_and_recovers() {
         alekhnovich_roots_into(&mut output, &rows, 0, forced_limits(), scratch).expect("recovered");
         assert_eq!(output, expected);
     };
+    let run = |scratch: &mut AlekhnovichScratch<Gf8B>, output: &mut Vec<Polynomial<Gf8B>>| {
+        alekhnovich_roots_into(output, &rows, 0, forced_limits(), scratch)
+    };
 
-    {
-        let mut scratch = AlekhnovichScratch::<Gf8B>::new();
-        let mut output = Vec::new();
-        let gated = with_threshold(64, || {
-            alekhnovich_roots_into(&mut output, &rows, 0, forced_limits(), &mut scratch).map(|_| ())
-        });
-        assert!(is_reservation_failure(&gated.unwrap_err()), "threshold");
-        check(&mut scratch);
-    }
-    for (size, skip) in [
-        (1_usize, 2_usize),
-        (2, 0),
-        (2, 1),
-        (32, 0),
-        (48, 0),
-        (96, 0),
-        (96, 1),
-        (96, 2),
-        (480, 0),
-    ] {
-        let mut scratch = AlekhnovichScratch::<Gf8B>::new();
-        let mut output = Vec::new();
-        let gated = reject_matching(size, skip, || {
-            alekhnovich_roots_into(&mut output, &rows, 0, forced_limits(), &mut scratch).map(|_| ())
-        });
-        match gated {
-            Ok(()) => assert_eq!(output, expected, "size {size} skip {skip}"),
-            Err(error) => {
-                assert!(
-                    is_reservation_failure(&error),
-                    "size {size} skip {skip}: {error:?}"
-                )
-            }
-        }
-        check(&mut scratch);
-    }
+    reject_thresholds!(
+        [64_usize],
+        "leaf",
+        AlekhnovichScratch::<Gf8B>::new(),
+        run,
+        check
+    );
+    reject_allocations!(
+        [
+            (1_usize, 2_usize),
+            (2, 0),
+            (2, 1),
+            (32, 0),
+            (48, 0),
+            (96, 0),
+            (96, 1),
+            (96, 2),
+            (480, 0),
+        ],
+        "leaf",
+        expected,
+        AlekhnovichScratch::<Gf8B>::new(),
+        run,
+        check
+    );
 }

@@ -63,6 +63,26 @@ fn lane_coefficient<F: FieldBuffer>(
     F::decode(&rows[(degree * batch + lane) * F::BYTES..][..F::BYTES])
 }
 
+/// Assert every lane coefficient of a batched packed product against the
+/// scalar oracle, up to `rows` output rows.
+fn assert_lanes<F: FieldBuffer>(
+    output: &[u8],
+    batch: usize,
+    expected: &[Vec<Elem<F>>],
+    rows: usize,
+    precision: usize,
+) {
+    for (lane, lane_expected) in expected.iter().enumerate() {
+        for (degree, want) in lane_expected.iter().enumerate().take(rows) {
+            assert_eq!(
+                lane_coefficient::<F>(output, batch, degree, lane),
+                *want,
+                "lane {lane} coefficient {degree} at precision {precision}"
+            );
+        }
+    }
+}
+
 /// Naive per-coefficient convolution over scalar elements.
 fn naive_product<F: FieldBuffer>(left: &[Elem<F>], right: &[Elem<F>]) -> Vec<Elem<F>> {
     let mut product = vec![Elem::<F>::ZERO; left.len() + right.len().saturating_sub(1)];
@@ -73,6 +93,41 @@ fn naive_product<F: FieldBuffer>(left: &[Elem<F>], right: &[Elem<F>]) -> Vec<Ele
         }
     }
     product
+}
+
+/// Multiplies batched lanes through the prepared engine and checks every
+/// output coefficient against the scalar oracle at each requested precision.
+fn check_batched<F: FieldBuffer>(
+    scratch: &mut ConvolutionScratch<F>,
+    batch: usize,
+    left: &[Vec<Elem<F>>],
+    right: &[Vec<Elem<F>>],
+    precisions: &[usize],
+) {
+    let left_len = left[0].len();
+    let right_len = right[0].len();
+    let full = left_len + right_len - 1;
+    let packed_left = pack_batch::<F>(left);
+    let packed_right = pack_batch::<F>(right);
+    let expected: Vec<Vec<Elem<F>>> = (0..batch)
+        .map(|lane| naive_product::<F>(&left[lane], &right[lane]))
+        .collect();
+    for &precision in precisions {
+        let out_rows = full.min(precision);
+        let mut output = vec![0_u8; out_rows * batch * F::BYTES];
+        multiply_rows_into::<F>(
+            &mut output,
+            &packed_left,
+            left_len,
+            &packed_right,
+            right_len,
+            batch,
+            precision,
+            scratch,
+        )
+        .expect("batched product");
+        assert_lanes::<F>(&output, batch, &expected, out_rows, precision);
+    }
 }
 
 /// Composition by its definition: Horner over the outer coefficients using
@@ -89,6 +144,13 @@ fn naive_compose<F: FieldBuffer>(outer: &Polynomial<F>, inner: &Polynomial<F>) -
         result = Polynomial::from_coefficients(&coefficients).expect("composition accumulator");
     }
     result
+}
+
+/// The uniform zero-constant-term rejection every series entry point shares.
+fn zero_constant_term() -> SeriesError {
+    SeriesError::ZeroConstantTerm(ZeroConstantTermError {
+        context: "truncated power-series inversion",
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -162,41 +224,11 @@ fn batched_lane_products_match_the_scalar_oracle() {
             let right: Vec<Vec<_>> = (0..batch)
                 .map(|lane| oracles::noise::<Gf8B>(right_len, 0xC201 + lane as u64))
                 .collect();
-            let expected: Vec<Vec<_>> = (0..batch)
-                .map(|lane| naive_product::<Gf8B>(&left[lane], &right[lane]))
-                .collect();
             let full = left_len + right_len - 1;
-            let packed_left = pack_batch::<Gf8B>(&left);
-            let packed_right = pack_batch::<Gf8B>(&right);
             let mut precisions = vec![full, full - 1, 3, 1];
             precisions.sort_unstable();
             precisions.dedup();
-            for precision in precisions {
-                let out_rows = full.min(precision);
-                let mut output = vec![0_u8; out_rows * batch * Gf8B::BYTES];
-                multiply_rows_into::<Gf8B>(
-                    &mut output,
-                    &packed_left,
-                    left_len,
-                    &packed_right,
-                    right_len,
-                    batch,
-                    precision,
-                    &mut scratch,
-                )
-                .expect("batched product");
-                for (lane, expected_lane) in expected.iter().enumerate() {
-                    for (degree, expected_coefficient) in
-                        expected_lane.iter().enumerate().take(out_rows)
-                    {
-                        assert_eq!(
-                            lane_coefficient::<Gf8B>(&output, batch, degree, lane),
-                            *expected_coefficient,
-                            "lane {lane} coefficient {degree} at precision {precision}"
-                        );
-                    }
-                }
-            }
+            check_batched::<Gf8B>(&mut scratch, batch, &left, &right, &precisions);
         }
     }
 }
@@ -213,33 +245,8 @@ fn batched_goldilocks_products_match_the_scalar_oracle() {
         let right: Vec<Vec<_>> = (0..2)
             .map(|lane| oracles::noise::<Goldilocks>(right_len, 0xC401 + lane as u64))
             .collect();
-        let expected: Vec<Vec<_>> = (0..2)
-            .map(|lane| naive_product::<Goldilocks>(&left[lane], &right[lane]))
-            .collect();
         let full = left_len + right_len - 1;
-        let packed_left = pack_batch::<Goldilocks>(&left);
-        let packed_right = pack_batch::<Goldilocks>(&right);
-        let mut output = vec![0_u8; full * 2 * Goldilocks::BYTES];
-        multiply_rows_into::<Goldilocks>(
-            &mut output,
-            &packed_left,
-            left_len,
-            &packed_right,
-            right_len,
-            2,
-            full,
-            &mut scratch,
-        )
-        .expect("wide-field batched product");
-        for (lane, expected_lane) in expected.iter().enumerate() {
-            for (degree, expected_coefficient) in expected_lane.iter().enumerate() {
-                assert_eq!(
-                    lane_coefficient::<Goldilocks>(&output, 2, degree, lane),
-                    *expected_coefficient,
-                    "lane {lane} coefficient {degree}"
-                );
-            }
-        }
+        check_batched::<Goldilocks>(&mut scratch, 2, &left, &right, &[full]);
     }
 }
 
@@ -404,55 +411,47 @@ fn buffer_and_capacity_violations_report_their_contexts() {
     });
 }
 
+/// A forced transform on a field whose product needs a transform size beyond
+/// the field's plan cap panics, never falling back silently.
+#[cfg(all(feature = "fft", feature = "internals"))]
+fn forced_transform_panics_without_a_plan<F: FieldBuffer>(
+    left_len: usize,
+    right_len: usize,
+    seed: u64,
+) {
+    use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
+
+    let left = oracles::noise::<F>(left_len, seed);
+    let right = oracles::noise::<F>(right_len, seed + 1);
+    let full = left_len + right_len - 1;
+    let mut scratch = ConvolutionScratch::<F>::new(left_len, right_len, 1).expect("scratch");
+    let mut output = vec![0_u8; full * F::BYTES];
+    panics_with("prepared plan", || {
+        let _ = multiply_rows_route_into::<F>(
+            &mut output,
+            &pack::<F>(&left),
+            left_len,
+            &pack::<F>(&right),
+            right_len,
+            1,
+            full,
+            ProductRoute::Transform,
+            &mut scratch,
+        );
+    });
+}
+
 /// A forced transform route on a field whose polynomials cannot carry the
 /// requested transform size — beyond the plan cap for the field, or a field
 /// with no transform route at all — panics, not a silent fallback.
 #[cfg(all(feature = "fft", feature = "internals"))]
 #[test]
 fn forced_transform_without_a_plan_panics() {
-    use poly_ring::internals::{ProductRoute, multiply_rows_route_into};
-
     // Gf8B caps its additive transform at the field order: a full product
     // of 559 coefficients needs a size-1024 transform, which has no plan.
-    let left = oracles::noise::<Gf8B>(300, 0xC801);
-    let right = oracles::noise::<Gf8B>(260, 0xC802);
-    let full = 300 + 260 - 1;
-    let mut scratch = ConvolutionScratch::<Gf8B>::new(300, 260, 1).expect("scratch");
-    let mut output = vec![0_u8; full * Gf8B::BYTES];
-    panics_with("prepared plan", || {
-        let _ = multiply_rows_route_into::<Gf8B>(
-            &mut output,
-            &pack::<Gf8B>(&left),
-            300,
-            &pack::<Gf8B>(&right),
-            260,
-            1,
-            full,
-            ProductRoute::Transform,
-            &mut scratch,
-        );
-    });
-
-    // Gf8D caps its additive transform at the field order: a full product
-    // of 289 coefficients needs a size-512 transform, which has no plan.
-    let left = oracles::noise::<Gf8D>(150, 0xC803);
-    let right = oracles::noise::<Gf8D>(140, 0xC804);
-    let full = 150 + 140 - 1;
-    let mut scratch = ConvolutionScratch::<Gf8D>::new(150, 140, 1).expect("scratch");
-    let mut output = vec![0_u8; full * Gf8D::BYTES];
-    panics_with("prepared plan", || {
-        let _ = multiply_rows_route_into::<Gf8D>(
-            &mut output,
-            &pack::<Gf8D>(&left),
-            150,
-            &pack::<Gf8D>(&right),
-            140,
-            1,
-            full,
-            ProductRoute::Transform,
-            &mut scratch,
-        );
-    });
+    forced_transform_panics_without_a_plan::<Gf8B>(300, 260, 0xC801);
+    // Gf8D likewise: a full product of 289 coefficients needs size 512.
+    forced_transform_panics_without_a_plan::<Gf8D>(150, 140, 0xC803);
 }
 
 /// `Auto` on a geometry whose transform size exceeds the field's domain —
@@ -513,15 +512,11 @@ fn auto_beyond_the_transform_cap_falls_back_exactly() {
 // Ring algebra identities.
 
 /// Distributivity, squaring against multiplication, and additive cancellation
-/// hold over both characteristics.
-#[test]
-fn ring_identities_hold_over_both_characteristics() {
-    let a_len = 23_usize;
-    let b_len = 17_usize;
-    // Gf8B (characteristic two): the spread square path.
-    let a = oracles::noise_poly::<Gf8B>(a_len, 0xCA01);
-    let b = oracles::noise_poly::<Gf8B>(b_len, 0xCA02);
-    let c = oracles::noise_poly::<Gf8B>(b_len, 0xCA03);
+/// hold for one field.
+fn check_ring_identities<F: FieldBuffer>(a_len: usize, b_len: usize, seed: u64) {
+    let a = oracles::noise_poly::<F>(a_len, seed);
+    let b = oracles::noise_poly::<F>(b_len, seed + 1);
+    let c = oracles::noise_poly::<F>(b_len, seed + 2);
     let sum = b.add(&c).expect("sum");
     let distributed = a.multiply(&sum).expect("left product");
     let termwise = a
@@ -536,26 +531,16 @@ fn ring_identities_hold_over_both_characteristics() {
     );
     let restored = a.add(&b).expect("sum").sub(&b).expect("difference");
     assert_eq!(restored, a, "(a+b)−b = a");
+}
 
+/// Distributivity, squaring against multiplication, and additive cancellation
+/// hold over both characteristics.
+#[test]
+fn ring_identities_hold_over_both_characteristics() {
+    // Gf8B (characteristic two): the spread square path.
+    check_ring_identities::<Gf8B>(23, 17, 0xCA01);
     // Mersenne31 (odd characteristic): the general square path.
-    let a = oracles::noise_poly::<Mersenne31>(a_len, 0xCA04);
-    let b = oracles::noise_poly::<Mersenne31>(b_len, 0xCA05);
-    let c = oracles::noise_poly::<Mersenne31>(b_len, 0xCA06);
-    let sum = b.add(&c).expect("sum");
-    let distributed = a.multiply(&sum).expect("left product");
-    let termwise = a
-        .multiply(&b)
-        .expect("first product")
-        .add(&a.multiply(&c).expect("second product"))
-        .expect("termwise sum");
-    assert_eq!(distributed, termwise, "a·(b+c) = a·b + a·c over M31");
-    assert_eq!(
-        a.square().expect("square"),
-        a.multiply(&a).expect("product"),
-        "squaring equals multiplication over M31"
-    );
-    let restored = a.add(&b).expect("sum").sub(&b).expect("difference");
-    assert_eq!(restored, a, "(a+b)−b = a over M31");
+    check_ring_identities::<Mersenne31>(23, 17, 0xCA04);
 }
 
 /// Division by a power of X drops the valuation exactly and refuses a
@@ -700,32 +685,21 @@ fn series_inversion_matches_the_linear_solver() {
     let zero_constant = Polynomial::from_coefficients(&coefficients).expect("series");
     assert_eq!(
         zero_constant.inverse_mod_x_power(4),
-        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
-            context: "truncated power-series inversion",
-        }))
+        Err(zero_constant_term())
     );
     let unit = oracles::noise_unit::<Gf8B>(4, 0xCE06);
     assert_eq!(
         series_divide(&zero_constant, &zero_constant, 4),
-        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
-            context: "truncated power-series inversion",
-        }))
+        Err(zero_constant_term())
     );
     assert_eq!(
         series_divide(&unit, &zero_constant, 4),
-        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
-            context: "truncated power-series inversion",
-        }))
+        Err(zero_constant_term())
     );
 
     // The zero polynomial is not invertible either.
     let zero = Polynomial::<Gf8B>::zero();
-    assert_eq!(
-        zero.inverse_mod_x_power(4),
-        Err(SeriesError::ZeroConstantTerm(ZeroConstantTermError {
-            context: "truncated power-series inversion",
-        }))
-    );
+    assert_eq!(zero.inverse_mod_x_power(4), Err(zero_constant_term()));
 }
 
 /// Series division round-trips a truncated product: `(a·b) / b` returns `a`

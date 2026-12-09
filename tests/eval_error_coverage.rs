@@ -108,6 +108,20 @@ fn refuse_after<R>(size: usize, allowed: usize, operation: impl FnOnce() -> R) -
     operation()
 }
 
+/// Refuses the next same-size reservation of `request` through the
+/// exact-size gate, requires the surfaced allocation to name `context`, and
+/// confirms the request succeeds once the gate is open again.
+fn named_refusal<S: std::fmt::Debug>(
+    bytes: usize,
+    allowed: usize,
+    context: &str,
+    request: impl Fn() -> Result<S, AllocationError>,
+) {
+    let error = refuse_after(bytes, allowed, &request).expect_err("gated reservation");
+    assert_eq!(error.context, context);
+    assert!(request().is_ok());
+}
+
 // ── Error construction and Display routing ───────────────────────────────────
 
 /// A constant modulus is rejected by name and a non-coprime residue reports
@@ -158,19 +172,10 @@ fn prime_derivative_plan_zeroes_the_prime_multiple_factor() {
 fn multiplicity_scratch_reports_leaf_staging_reservation_failure() {
     let points = [b(1), b(2)];
     let plan = MultiplicityPlan::<Gf8B>::new(&points, &[2, 1], 8).expect("multiplicity plan");
-    let warm = plan.scratch(2).expect("warm-up");
-    drop(warm);
     // Three weighted rows over two lanes: the leaf staging buffer is the
     // first six-byte reservation on this path.
-    let error = refuse_after(6, 0, || plan.scratch(2)).expect_err("leaf staging");
-    assert!(matches!(
-        error,
-        AllocationError {
-            context: "leaf remainder staging",
-            ..
-        }
-    ));
-    assert!(plan.scratch(2).is_ok());
+    drop(plan.scratch(2).expect("warm-up"));
+    named_refusal(6, 0, "leaf remainder staging", || plan.scratch(2));
 }
 
 /// `JetPlan::scratch` names the scalar-output staging when its reservation
@@ -178,7 +183,6 @@ fn multiplicity_scratch_reports_leaf_staging_reservation_failure() {
 /// in both characteristic two and odd characteristic.
 #[test]
 fn jet_scratch_reports_scalar_output_reservation_failure() {
-    let plan = JetPlan::<Gf8B>::new(b(3), 3, 8).expect("jet plan");
     // The scalar-output staging follows two operand-lane buffers and the
     // twelve recursion slots. Transform-disabled builds have no cached
     // convolution buffers before them.
@@ -186,23 +190,15 @@ fn jet_scratch_reports_scalar_output_reservation_failure() {
     let allowed = 19;
     #[cfg(not(feature = "fft"))]
     let allowed = 14;
+    let plan = JetPlan::<Gf8B>::new(b(3), 3, 8).expect("jet plan");
     drop(plan.scratch(1).expect("warm-up"));
-    let error = refuse_after(3, allowed, || plan.scratch(1)).expect_err("scalar output");
-    assert!(matches!(
-        error,
-        AllocationError {
-            context: "jet scalar output",
-            ..
-        }
-    ));
-    assert!(plan.scratch(1).is_ok());
+    named_refusal(3, allowed, "jet scalar output", || plan.scratch(1));
 }
 
 /// The same scalar-output arm over GF(31), where one element occupies four
 /// bytes and the staging sizes differ from the characteristic-two layout.
 #[test]
 fn prime_jet_scratch_reports_scalar_output_reservation_failure() {
-    let plan = JetPlan::<Mersenne31>::new(m31(3), 2, 8).expect("jet plan");
     // Four-byte elements double every staging size; only the recursion
     // slots match eight bytes before the scalar-output staging in a
     // transform-disabled build.
@@ -210,16 +206,9 @@ fn prime_jet_scratch_reports_scalar_output_reservation_failure() {
     let allowed = 25;
     #[cfg(not(feature = "fft"))]
     let allowed = 14;
+    let plan = JetPlan::<Mersenne31>::new(m31(3), 2, 8).expect("jet plan");
     drop(plan.scratch(1).expect("warm-up"));
-    let error = refuse_after(8, allowed, || plan.scratch(1)).expect_err("scalar output");
-    assert!(matches!(
-        error,
-        AllocationError {
-            context: "jet scalar output",
-            ..
-        }
-    ));
-    assert!(plan.scratch(1).is_ok());
+    named_refusal(8, allowed, "jet scalar output", || plan.scratch(1));
 }
 
 /// A fresh multipoint scratch names its remainder-slot table when the first
