@@ -154,11 +154,13 @@ only leaves the transform route uncached, so execution falls back.
 - **Tiers:** `v3_gfni_crypto`, `v3`, `v2`, `scalar` — the tiers `fgf`'s packed
   field ops reach and, through `fft`, `butterfly-fft`'s butterflies. `just test
   tiers` and coverage start one process per tier because dispatch resolves one
-  backend per process. An unsupported requested tier falls back; forced-tier CI
-  runs exercise routing rather than proving host execution of higher tiers.
+  backend per process. An unsupported requested tier falls back; a green
+  forced-tier run is not execution evidence — `POLY_RING_REQUIRE_TIER` in
+  `tests/backend.rs` fails closed when the resolved backend differs.
 - **Coverage (`U7`):** `COV_IGNORE` is empty — every library line counts toward
-  the ≥95% gate. CI merges one `cargo-llvm-cov` run per forced `SIMD_BACKEND`
-  tier (`scalar`, `v2`, `v3`, `v3_gfni_crypto`) plus `--no-default-features`.
+  the ≥95% gate. CI runs the `native` shard plus the `v3_gfni_crypto` tier under
+  Intel SDE via `.github/scripts/sde-runner.sh` (`just _cover-shard` /
+  `just _cover-merge`, which verifies every shard's build identity).
 - **Unsafe / Miri:** the library denies unsafe (`#![forbid(unsafe_code)]`);
   `MIRI` is empty, so `just validate miri` reports and skips; see `UNSAFE.md`
   for the test-only allocator residues (13 `GlobalAlloc` wrappers across `tests/`).

@@ -30,6 +30,9 @@ API_STABLE_FEATURES="fft,simd,std"
 
 # Coverage: the library forbids unsafe and every line counts; no exclusions.
 COV_IGNORE=""
+# Tiers CI runs under Intel SDE in their own shard so the strongest tier
+# executes whatever CPU the runner picked up; the native shard runs the rest.
+COV_EMULATED_TIERS="v3_gfni_crypto"
 
 # This crate owns no library unsafe (#![forbid(unsafe_code)]); no Miri targets.
 MIRI=""

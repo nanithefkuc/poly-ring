@@ -111,3 +111,13 @@ bench MODE="help" *ARGS:
 # Rewrite the committed api/ inventory (run only inside an authorized API change).
 api-update:
     @scripts/api.sh update
+
+# ── Private CI helpers (hidden from `just --list`) ───────────────────────────
+
+[private]
+_cover-shard SHARD:
+    @scripts/coverage.sh shard "{{SHARD}}"
+
+[private]
+_cover-merge:
+    @scripts/coverage.sh merge
