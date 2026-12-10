@@ -7,7 +7,6 @@ use crate::error::{
     AllocationError, DivisionByZeroError, DivisionError, NonExactDivisionError, RemainderError,
     XPowerDivisionError,
 };
-use crate::geometry::try_zeroed;
 
 use super::dense::Polynomial;
 
@@ -24,45 +23,10 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// The internal leading-coefficient expectations hold for every nonzero
     /// divisor; the zero divisor is rejected with an error first.
     pub fn div_rem(&self, divisor: &Self) -> Result<(Self, Self), RemainderError> {
-        let Some(divisor_degree) = divisor.degree() else {
-            return Err(RemainderError::DivisionByZero(DivisionByZeroError));
-        };
-        let Some(dividend_degree) = self.degree() else {
-            return Ok((Self::zero(), Self::zero()));
-        };
-        if dividend_degree < divisor_degree {
-            return Ok((Self::zero(), self.clone()));
-        }
-
-        let quotient_count = dividend_degree - divisor_degree + 1;
-        let mut quotient = try_zeroed::<Elem<F>>("polynomial quotient", quotient_count)?;
-        let mut remainder = self.clone();
-        let divisor_leading_inverse = divisor
-            .leading_coefficient()
-            .expect("nonzero divisor has a leading coefficient")
-            .inv();
-
-        while let Some(remainder_degree) = remainder.degree() {
-            if remainder_degree < divisor_degree {
-                break;
-            }
-            let shift = remainder_degree - divisor_degree;
-            let scale = remainder
-                .leading_coefficient()
-                .expect("nonzero remainder has a leading coefficient")
-                .mul(divisor_leading_inverse);
-            quotient[shift] = quotient[shift].add(scale);
-            // Eliminate with the negated scale: `r -= scale · X^shift · g`.
-            // In characteristic two negation is the identity and this is the
-            // same XOR it always was.
-            remainder.add_scaled_packed_at(
-                "Polynomial::div_rem",
-                scale.neg(),
-                divisor.as_packed(),
-                shift,
-            )?;
-        }
-        Ok((Self::from_coefficients(&quotient)?, remainder))
+        let mut quotient = Self::zero();
+        let mut remainder = Self::zero();
+        self.div_rem_into(divisor, &mut quotient, &mut remainder)?;
+        Ok((quotient, remainder))
     }
 
     /// Divide exactly, returning an error when the remainder is nonzero.

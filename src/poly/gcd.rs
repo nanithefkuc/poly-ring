@@ -113,8 +113,10 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Returns [`AllocationError`] when an intermediate division buffer
     /// cannot be reserved.
     pub fn gcd(&self, other: &Self) -> Result<Self, AllocationError> {
-        let mut left = self.clone();
-        let mut right = other.clone();
+        let mut left = Self::zero();
+        left.try_assign_from(self)?;
+        let mut right = Self::zero();
+        right.try_assign_from(other)?;
         let mut quotient = Self::zero();
         let mut remainder = Self::zero();
         while !right.is_zero() {
@@ -123,7 +125,10 @@ impl<F: FieldBuffer> Polynomial<F> {
             core::mem::swap(&mut left, &mut right);
             core::mem::swap(&mut right, &mut remainder);
         }
-        Ok(left.monic())
+        if let Some(leading) = left.leading_coefficient() {
+            left.scale_assign(leading.inv());
+        }
+        Ok(left)
     }
 
     /// Return the monic gcd together with its Bézout cofactors.
@@ -139,8 +144,10 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// remainder.
     pub fn extended_gcd(&self, other: &Self) -> Result<BezoutRelation<F>, AllocationError> {
         // r_{-1} = a, r_0 = b; cofactors s (of a) and t (of b).
-        let mut r_old = self.clone();
-        let mut r = other.clone();
+        let mut r_old = Self::zero();
+        r_old.try_assign_from(self)?;
+        let mut r = Self::zero();
+        r.try_assign_from(other)?;
         let mut s_old = Self::one()?;
         let mut s = Self::zero();
         let mut t_old = Self::zero();
@@ -180,10 +187,13 @@ impl<F: FieldBuffer> Polynomial<F> {
             .leading_coefficient()
             .expect("nonzero remainder has a leading coefficient")
             .inv();
+        r_old.scale_assign(inverse);
+        s_old.scale_assign(inverse);
+        t_old.scale_assign(inverse);
         Ok(BezoutRelation {
-            gcd: r_old.scaled(inverse),
-            a_cofactor: s_old.scaled(inverse),
-            b_cofactor: t_old.scaled(inverse),
+            gcd: r_old,
+            a_cofactor: s_old,
+            b_cofactor: t_old,
         })
     }
 }
