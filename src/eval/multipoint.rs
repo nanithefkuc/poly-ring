@@ -109,47 +109,7 @@ impl<F: FieldBuffer> PreparedArbitrary<F> {
         scratch: &mut MultipointScratch<F>,
         values: &mut Vec<Elem<F>>,
     ) -> Result<(), AllocationError> {
-        values.clear();
-        if points.len() < MULTIPOINT_EVAL_CROSSOVER {
-            values.extend(
-                points
-                    .iter()
-                    .copied()
-                    .map(|point| polynomial.evaluate(point)),
-            );
-            return Ok(());
-        }
-        let steps = points.len().saturating_mul(polynomial.coefficient_count());
-        if steps <= MULTIPOINT_LANE_STEP_CROSSOVER {
-            reserve_values(values, points.len(), "multipoint values")?;
-            values.resize(points.len(), Elem::<F>::ZERO);
-            evaluate_lane_into(
-                values,
-                polynomial.as_packed(),
-                polynomial.coefficient_count(),
-                points,
-                &mut scratch.lane,
-            )?;
-            return Ok(());
-        }
-        reserve_values(values, points.len(), "multipoint values")?;
-        values.resize(points.len(), Elem::<F>::ZERO);
-        let root_id = self.tree.len().checked_sub(1).expect("nonempty tree");
-        ensure_remainder_slots(scratch, 1)?;
-        let mut root = core::mem::take(&mut scratch.remainders[0]);
-        root.assign_from(polynomial);
-        descend_evaluate_tree(
-            &self.tree,
-            root_id,
-            0,
-            points.len(),
-            &root,
-            0,
-            scratch,
-            values,
-        )?;
-        scratch.remainders[0] = root;
-        Ok(())
+        evaluate_with_tree_into(values, polynomial, points, Some(&self.tree), scratch)
     }
 
     /// Interpolate the minimal-degree polynomial through `values` over this
@@ -222,6 +182,16 @@ pub fn evaluate_multipoint_into<F: FieldBuffer>(
     points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
 ) -> Result<(), AllocationError> {
+    evaluate_with_tree_into(values, polynomial, points, None, scratch)
+}
+
+fn evaluate_with_tree_into<F: FieldBuffer>(
+    values: &mut Vec<Elem<F>>,
+    polynomial: &Polynomial<F>,
+    points: &[Elem<F>],
+    prepared_tree: Option<&[ProductNode<F>]>,
+    scratch: &mut MultipointScratch<F>,
+) -> Result<(), AllocationError> {
     values.clear();
     if points.len() < MULTIPOINT_EVAL_CROSSOVER {
         values.extend(
@@ -245,23 +215,31 @@ pub fn evaluate_multipoint_into<F: FieldBuffer>(
         )?;
         return Ok(());
     }
-    build_subproduct_tree(points, scratch)?;
-    reserve_values(values, points.len(), "multipoint values")?;
-    values.resize(points.len(), Elem::<F>::ZERO);
-    let root_id = scratch
-        .tree
-        .nodes()
-        .len()
-        .checked_sub(1)
-        .expect("nonempty tree");
-    // A fixed root slot, swapped out for the descent so its buffer returns
-    // intact.
-    ensure_remainder_slots(scratch, 1)?;
-    let mut root = core::mem::take(&mut scratch.remainders[0]);
-    root.assign_from(polynomial);
-    descend_evaluate(root_id, 0, points.len(), &root, 0, scratch, values)?;
-    scratch.remainders[0] = root;
-    Ok(())
+    let owned_tree = if prepared_tree.is_none() {
+        build_subproduct_tree(points, scratch)?;
+        Some(core::mem::take(&mut scratch.tree.tree))
+    } else {
+        None
+    };
+    let tree = prepared_tree.unwrap_or_else(|| owned_tree.as_deref().expect("built tree"));
+    let result = (|| {
+        reserve_values(values, points.len(), "multipoint values")?;
+        values.resize(points.len(), Elem::<F>::ZERO);
+        let root_id = tree.len().checked_sub(1).expect("nonempty tree");
+        // A fixed root slot, swapped out for the descent so its buffer returns
+        // intact.
+        ensure_remainder_slots(scratch, 1)?;
+        let mut root = core::mem::take(&mut scratch.remainders[0]);
+        root.assign_from(polynomial);
+        let descent =
+            descend_evaluate_tree(tree, root_id, 0, points.len(), &root, 0, scratch, values);
+        scratch.remainders[0] = root;
+        descent
+    })();
+    if let Some(tree) = owned_tree {
+        scratch.tree.tree = tree;
+    }
+    result
 }
 
 /// Interpolate the minimal-degree polynomial through the point/value pairs
@@ -355,61 +333,6 @@ fn build_subproduct_tree<F: FieldBuffer>(
         .build(points.len(), &|index| index, &mut |index, destination| {
             destination.assign_coefficients(&[points[index].neg(), Elem::<F>::ONE])
         })
-}
-
-/// Descend the remainder tree, writing leaf evaluations into `values`.
-///
-/// Every recursion depth owns two fixed remainder slots, swapped out for
-/// the recursive calls and returned intact, so a warmed descent over the
-/// same geometry reuses each slot's buffer exactly.
-fn descend_evaluate<F: FieldBuffer>(
-    node: usize,
-    low: usize,
-    high: usize,
-    value: &Polynomial<F>,
-    depth: usize,
-    scratch: &mut MultipointScratch<F>,
-    values: &mut [Elem<F>],
-) -> Result<(), AllocationError> {
-    if high - low == 1 {
-        values[low] = value.coefficient(0);
-        return Ok(());
-    }
-    let middle = low + (high - low) / 2;
-    let (left_child, right_child) = (
-        scratch.tree.nodes()[node].left,
-        scratch.tree.nodes()[node].right,
-    );
-    ensure_remainder_slots(scratch, 2 * depth + 3)?;
-    let mut left = core::mem::take(&mut scratch.remainders[2 * depth + 1]);
-    let mut right = core::mem::take(&mut scratch.remainders[2 * depth + 2]);
-    value
-        .div_rem_into(
-            &scratch.tree.nodes()[left_child].polynomial,
-            &mut scratch.quotient,
-            &mut left,
-        )
-        .map_err(RemainderError::into_allocation)?;
-    value
-        .div_rem_into(
-            &scratch.tree.nodes()[right_child].polynomial,
-            &mut scratch.quotient,
-            &mut right,
-        )
-        .map_err(RemainderError::into_allocation)?;
-    descend_evaluate(left_child, low, middle, &left, depth + 1, scratch, values)?;
-    descend_evaluate(
-        right_child,
-        middle,
-        high,
-        &right,
-        depth + 1,
-        scratch,
-        values,
-    )?;
-    scratch.remainders[2 * depth + 1] = left;
-    scratch.remainders[2 * depth + 2] = right;
-    Ok(())
 }
 
 /// Ensure the fixed remainder-slot vector covers `count` slots.
