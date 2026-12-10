@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- Coefficient rows route to the packed `fgf` kernels from the field family's
+  measured crossover (16 bytes for binary fields, 32 bytes otherwise, capped at
+  the backend lane width) instead of from one full lane, so enabling
+  `simd512` no longer pushes mid-sized rows onto the scalar element loop
+  ([#29](https://github.com/nanithefkuc/poly-ring/issues/29)).
+
 ## [2.2.0] - 2026-12-10
 
 ### Added
