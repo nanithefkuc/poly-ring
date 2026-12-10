@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## [2.2.0] - 2026-12-10
+
+### Added
+
+- `EeaScratch`, `truncated_eea_into`, `TruncatedEea::zero`, and
+  `TruncatedEea: Default` run the truncated extended Euclidean algorithm with
+  zero steady-state heap allocations; `Polynomial::divide_exact_into` divides
+  exactly into caller-owned quotient and scratch storage
+  ([#25](https://github.com/nanithefkuc/poly-ring/issues/25),
+  [#26](https://github.com/nanithefkuc/poly-ring/pull/26)).
+
+### Changed
+
+- `EvaluationDomain::arbitrary` caches its subproduct tree and batch-inverted
+  barycentric weights, so repeated `interpolate_into` calls perform zero
+  steady-state heap allocations; one-shot Lagrange interpolation uses batch
+  inversion ([#24](https://github.com/nanithefkuc/poly-ring/issues/24),
+  [#26](https://github.com/nanithefkuc/poly-ring/pull/26)).
+- Lane Horner evaluation pads working buffers to whole vector widths and seeds
+  the leading coefficient directly
+  ([#23](https://github.com/nanithefkuc/poly-ring/issues/23),
+  [#26](https://github.com/nanithefkuc/poly-ring/pull/26)).
+- `truncated_eea`, `Polynomial::gcd`, `Polynomial::extended_gcd`, and
+  `Polynomial::div_rem` reuse division and product scratch across iterations
+  and report allocation refusal instead of aborting
+  ([#25](https://github.com/nanithefkuc/poly-ring/issues/25),
+  [#26](https://github.com/nanithefkuc/poly-ring/pull/26)).
+- Pin `fgf = "=4.4.0"`, `gfm = "=2.2.2"`, and `butterfly-fft = "=2.0.6"`.
+  Consumers with a direct `fgf` dependency must match that pin
+  ([#27](https://github.com/nanithefkuc/poly-ring/issues/27)).
+
 ## [2.1.2] - 2026-12-09
 
 ### Changed
