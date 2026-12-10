@@ -17,6 +17,7 @@ use crate::poly::Polynomial;
 
 /// Point count at or below which incremental Newton interpolation wins over
 /// the subproduct-tree Lagrange path. Measured; see `BENCHMARKS.md`.
+#[allow(dead_code)]
 pub const NEWTON_INTERPOLATION_CROSSOVER: usize = 8;
 
 /// A prepared Newton basis and its denominators.

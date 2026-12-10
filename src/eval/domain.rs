@@ -34,10 +34,9 @@ use crate::error::{
     AllocationError, ArbitraryDomainError, DependentBasisError, DuplicatePointError,
     SubspaceDomainError,
 };
-use crate::eval::multipoint::MultipointScratch;
+use crate::eval::multipoint::{MultipointScratch, PreparedArbitrary};
 #[cfg(feature = "fft")]
 use crate::eval::transform::TransformScratch;
-use crate::geometry::require_len;
 use crate::poly::Polynomial;
 
 /// Evaluation implementation selected by a validated domain.
@@ -192,25 +191,19 @@ impl<F: FieldBuffer> core::fmt::Debug for Structured<F> {
 #[cfg(feature = "fft")]
 #[derive(Clone, Debug)]
 enum DomainKind<F: FieldBuffer> {
-    Arbitrary,
+    Arbitrary(PreparedArbitrary<F>),
     Structured(Structured<F>),
 }
 
 #[cfg(not(feature = "fft"))]
 #[derive(Clone, Debug)]
 enum DomainKind<F: FieldBuffer> {
-    Arbitrary(core::marker::PhantomData<fn() -> F>),
+    Arbitrary(PreparedArbitrary<F>),
 }
 
 /// Build the domain kind for arbitrary points.
-#[cfg(feature = "fft")]
-fn arbitrary_kind<F: FieldBuffer>() -> DomainKind<F> {
-    DomainKind::Arbitrary
-}
-
-#[cfg(not(feature = "fft"))]
-fn arbitrary_kind<F: FieldBuffer>() -> DomainKind<F> {
-    DomainKind::Arbitrary(core::marker::PhantomData)
+fn arbitrary_kind<F: FieldBuffer>(points: &[Elem<F>]) -> Result<DomainKind<F>, AllocationError> {
+    Ok(DomainKind::Arbitrary(PreparedArbitrary::build(points)?))
 }
 
 #[cfg(feature = "fft")]
@@ -218,7 +211,7 @@ impl<F: FieldBuffer> DomainKind<F> {
     #[allow(dead_code)]
     fn backend(&self, points: usize) -> EvaluationBackend {
         match self {
-            Self::Arbitrary => arbitrary_backend(points),
+            Self::Arbitrary(_) => arbitrary_backend(points),
             Self::Structured(structured) => structured.backend(points),
         }
     }
@@ -231,8 +224,8 @@ impl<F: FieldBuffer> DomainKind<F> {
         values: &mut Vec<Elem<F>>,
     ) -> Result<(), AllocationError> {
         match self {
-            Self::Arbitrary => {
-                evaluate_arbitrary_into(polynomial, points, &mut scratch.multipoint, values)
+            Self::Arbitrary(prepared) => {
+                prepared.evaluate_into(polynomial, points, &mut scratch.multipoint, values)
             }
             Self::Structured(structured) => structured.evaluate_into(polynomial, scratch, values),
         }
@@ -241,12 +234,14 @@ impl<F: FieldBuffer> DomainKind<F> {
     fn interpolate_into(
         &self,
         values: &[Elem<F>],
-        points: &[Elem<F>],
+        _points: &[Elem<F>],
         scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
     ) -> Result<(), AllocationError> {
         match self {
-            Self::Arbitrary => interpolate_arbitrary(points, values, output),
+            Self::Arbitrary(prepared) => {
+                prepared.interpolate_into(values, &mut scratch.multipoint, output)
+            }
             Self::Structured(structured) => structured.interpolate_into(values, scratch, output),
         }
     }
@@ -269,8 +264,8 @@ impl<F: FieldBuffer> DomainKind<F> {
         values: &mut Vec<Elem<F>>,
     ) -> Result<(), AllocationError> {
         match self {
-            Self::Arbitrary(_) => {
-                evaluate_arbitrary_into(polynomial, points, &mut scratch.multipoint, values)
+            Self::Arbitrary(prepared) => {
+                prepared.evaluate_into(polynomial, points, &mut scratch.multipoint, values)
             }
         }
     }
@@ -278,12 +273,14 @@ impl<F: FieldBuffer> DomainKind<F> {
     fn interpolate_into(
         &self,
         values: &[Elem<F>],
-        points: &[Elem<F>],
-        _scratch: &mut DomainScratch<F>,
+        _points: &[Elem<F>],
+        scratch: &mut DomainScratch<F>,
         output: &mut Polynomial<F>,
     ) -> Result<(), AllocationError> {
         match self {
-            Self::Arbitrary(_) => interpolate_arbitrary(points, values, output),
+            Self::Arbitrary(prepared) => {
+                prepared.interpolate_into(values, &mut scratch.multipoint, output)
+            }
         }
     }
 }
@@ -313,10 +310,8 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     /// Panics when the support is empty or larger than the field.
     pub fn arbitrary(points: Vec<Elem<F>>) -> Result<Self, ArbitraryDomainError> {
         validate_points::<F>(&points)?;
-        Ok(Self {
-            points,
-            kind: arbitrary_kind::<F>(),
-        })
+        let kind = arbitrary_kind::<F>(&points)?;
+        Ok(Self { points, kind })
     }
 
     /// Evaluation points in transform order.
@@ -462,7 +457,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         let basis = default_bit_basis::<F>(log_size);
         check_transform_cap::<F>(operation, size);
         let points = enumerate_subspace::<F>(&basis, size)?;
-        let kind = structured_kind::<F>(size, &basis, Elem::<F>::ZERO, false);
+        let kind = structured_kind::<F>(size, &basis, Elem::<F>::ZERO, false, &points)?;
         Ok(Self { points, kind })
     }
 
@@ -499,7 +494,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         validate_basis::<F>(operation, size, basis)?;
         check_transform_cap::<F>(operation, size);
         let points = enumerate_subspace::<F>(basis, size)?;
-        let kind = structured_kind::<F>(size, basis, Elem::<F>::ZERO, false);
+        let kind = structured_kind::<F>(size, basis, Elem::<F>::ZERO, false, &points)?;
         Ok(Self { points, kind })
     }
 
@@ -522,7 +517,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         for point in &mut points {
             *point = fgf::FieldElem::add(shift, *point);
         }
-        let kind = structured_kind::<F>(size, &basis, shift, true);
+        let kind = structured_kind::<F>(size, &basis, shift, true, &points)?;
         Ok(Self { points, kind })
     }
 
@@ -560,7 +555,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
         for point in &mut points {
             *point = fgf::FieldElem::add(shift, *point);
         }
-        let kind = structured_kind::<F>(size, basis, shift, true);
+        let kind = structured_kind::<F>(size, basis, shift, true, &points)?;
         Ok(Self { points, kind })
     }
 }
@@ -571,7 +566,7 @@ impl<F: BinaryField + FieldBuffer> EvaluationDomain<F> {
     #[must_use]
     pub fn transform_plan(&self) -> Option<&TransformPlan<F>> {
         match &self.kind {
-            DomainKind::Arbitrary => None,
+            DomainKind::Arbitrary(_) => None,
             DomainKind::Structured(structured) => structured
                 .plan
                 .0
@@ -623,43 +618,6 @@ fn arbitrary_backend(points: usize) -> EvaluationBackend {
         EvaluationBackend::SubproductTree
     } else {
         EvaluationBackend::Horner
-    }
-}
-
-fn evaluate_arbitrary_into<F: FieldBuffer>(
-    polynomial: &Polynomial<F>,
-    points: &[Elem<F>],
-    scratch: &mut MultipointScratch<F>,
-    values: &mut Vec<Elem<F>>,
-) -> Result<(), AllocationError> {
-    if points.len() < crate::eval::multipoint::MULTIPOINT_EVAL_CROSSOVER {
-        values.clear();
-        values.extend(
-            points
-                .iter()
-                .copied()
-                .map(|point| polynomial.evaluate(point)),
-        );
-        Ok(())
-    } else {
-        crate::eval::multipoint::evaluate_multipoint_into(values, polynomial, points, scratch)
-    }
-}
-
-fn interpolate_arbitrary<F: FieldBuffer>(
-    points: &[Elem<F>],
-    values: &[Elem<F>],
-    output: &mut Polynomial<F>,
-) -> Result<(), AllocationError> {
-    require_len("interpolate_arbitrary: values", points.len(), values.len());
-    if points.len() <= crate::eval::newton::NEWTON_INTERPOLATION_CROSSOVER {
-        crate::eval::newton::interpolate_newton_into(output, points, values)
-            .map_err(ArbitraryDomainError::into_allocation)
-    } else {
-        let interpolant = crate::eval::multipoint::interpolate_lagrange(points, values)
-            .map_err(ArbitraryDomainError::into_allocation)?;
-        output.assign_from(&interpolant);
-        Ok(())
     }
 }
 
@@ -770,22 +728,24 @@ fn check_transform_cap<F: BinaryField + FieldBuffer>(_operation: &'static str, _
 /// [`check_transform_cap`] and `validate_basis`; both callers run those
 /// checks first.
 #[cfg(feature = "fft")]
+#[allow(clippy::unnecessary_wraps)]
 fn structured_kind<F: BinaryField + FieldBuffer>(
     size: usize,
     basis: &[Elem<F>],
     shift: Elem<F>,
     affine: bool,
-) -> DomainKind<F> {
+    _points: &[Elem<F>],
+) -> Result<DomainKind<F>, AllocationError> {
     let plan = if affine {
         TransformPlan::<F>::with_basis_and_shift(size, basis, shift)
     } else {
         TransformPlan::<F>::with_basis(size, basis)
     }
     .expect("validate_basis proved the basis independent");
-    DomainKind::Structured(Structured {
+    Ok(DomainKind::Structured(Structured {
         affine,
         plan: AssertUnwindSafe(Box::new(plan)),
-    })
+    }))
 }
 
 /// Build the transform-free execution state for a structured domain.
@@ -799,8 +759,9 @@ fn structured_kind<F: BinaryField + FieldBuffer>(
     _basis: &[Elem<F>],
     _shift: Elem<F>,
     _affine: bool,
-) -> DomainKind<F> {
-    arbitrary_kind::<F>()
+    points: &[Elem<F>],
+) -> Result<DomainKind<F>, AllocationError> {
+    arbitrary_kind::<F>(points)
 }
 
 /// The default bit basis `β_j = element with presentation index 1 << j`.

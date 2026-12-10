@@ -40,6 +40,7 @@ pub struct MultipointScratch<F: FieldBuffer> {
     remainders: Vec<Polynomial<F>>,
     quotient: Polynomial<F>,
     lane: LaneScratch<F>,
+    scaled: Vec<Elem<F>>,
 }
 
 impl<F: FieldBuffer> MultipointScratch<F> {
@@ -51,7 +52,84 @@ impl<F: FieldBuffer> MultipointScratch<F> {
             remainders: Vec::new(),
             quotient: Polynomial::zero(),
             lane: LaneScratch::new(),
+            scaled: Vec::new(),
         }
+    }
+}
+
+/// Precomputed subproduct tree and barycentric weights for a fixed arbitrary
+/// point set.
+///
+/// Built once inside [`crate::eval::EvaluationDomain::arbitrary`] so repeated
+/// evaluations and interpolations reuse the tree and `1 / M'(α_i)` weights
+/// without rebuilding or re-inverting.
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedArbitrary<F: FieldBuffer> {
+    tree: Vec<ProductNode<F>>,
+    barycentric_weights: Vec<Elem<F>>,
+}
+
+impl<F: FieldBuffer> PreparedArbitrary<F> {
+    /// Build the subproduct tree and batch-inverted barycentric weights
+    /// `1 / M'(α_i)` for validated pairwise-distinct `points`.
+    pub(crate) fn build(points: &[Elem<F>]) -> Result<Self, AllocationError> {
+        let mut scratch = MultipointScratch::new();
+        build_subproduct_tree(points, &mut scratch)?;
+        let root_id = scratch
+            .tree
+            .nodes()
+            .len()
+            .checked_sub(1)
+            .expect("nonempty tree");
+        let master_derivative = scratch.tree.nodes()[root_id]
+            .polynomial
+            .formal_derivative()?;
+        let mut weights: Vec<Elem<F>> = Vec::new();
+        reserve_values(&mut weights, points.len(), "Lagrange barycentric weights")?;
+        let mut eval_scratch = MultipointScratch::new();
+        evaluate_multipoint_into(&mut weights, &master_derivative, points, &mut eval_scratch)?;
+
+        let mut inv_scratch: Vec<Elem<F>> = Vec::new();
+        reserve_values(&mut inv_scratch, points.len(), "Lagrange batch inversion")?;
+        inv_scratch.resize(points.len(), Elem::<F>::ZERO);
+        fgf::ops::batch_invert_assign_scratch::<F>(&mut weights, &mut inv_scratch);
+
+        Ok(Self {
+            tree: scratch.tree.tree,
+            barycentric_weights: weights,
+        })
+    }
+
+    /// Evaluate `polynomial` at the prepared points, reusing `self.tree` when
+    /// the subproduct-tree path is selected.
+    pub(crate) fn evaluate_into(
+        &self,
+        polynomial: &Polynomial<F>,
+        points: &[Elem<F>],
+        scratch: &mut MultipointScratch<F>,
+        values: &mut Vec<Elem<F>>,
+    ) -> Result<(), AllocationError> {
+        evaluate_with_tree_into(values, polynomial, points, Some(&self.tree), scratch)
+    }
+
+    /// Interpolate the minimal-degree polynomial through `values` over this
+    /// prepared support into `output`, reusing `scratch` with zero steady-state
+    /// allocations.
+    pub(crate) fn interpolate_into(
+        &self,
+        values: &[Elem<F>],
+        scratch: &mut MultipointScratch<F>,
+        output: &mut Polynomial<F>,
+    ) -> Result<(), AllocationError> {
+        let count = self.barycentric_weights.len();
+        crate::geometry::require_len("interpolate_arbitrary: values", count, values.len());
+        scratch.scaled.clear();
+        reserve_values(&mut scratch.scaled, count, "Lagrange scaled values")?;
+        for (&value, &weight) in values.iter().zip(&self.barycentric_weights) {
+            scratch.scaled.push(value.mul(weight));
+        }
+        let root_id = self.tree.len().checked_sub(1).expect("nonempty tree");
+        combine_interpolant_into(root_id, 0, count, 0, scratch, &self.tree, output)
     }
 }
 
@@ -104,6 +182,16 @@ pub fn evaluate_multipoint_into<F: FieldBuffer>(
     points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
 ) -> Result<(), AllocationError> {
+    evaluate_with_tree_into(values, polynomial, points, None, scratch)
+}
+
+fn evaluate_with_tree_into<F: FieldBuffer>(
+    values: &mut Vec<Elem<F>>,
+    polynomial: &Polynomial<F>,
+    points: &[Elem<F>],
+    prepared_tree: Option<&[ProductNode<F>]>,
+    scratch: &mut MultipointScratch<F>,
+) -> Result<(), AllocationError> {
     values.clear();
     if points.len() < MULTIPOINT_EVAL_CROSSOVER {
         values.extend(
@@ -127,23 +215,31 @@ pub fn evaluate_multipoint_into<F: FieldBuffer>(
         )?;
         return Ok(());
     }
-    build_subproduct_tree(points, scratch)?;
-    reserve_values(values, points.len(), "multipoint values")?;
-    values.resize(points.len(), Elem::<F>::ZERO);
-    let root_id = scratch
-        .tree
-        .nodes()
-        .len()
-        .checked_sub(1)
-        .expect("nonempty tree");
-    // A fixed root slot, swapped out for the descent so its buffer returns
-    // intact.
-    ensure_remainder_slots(scratch, 1)?;
-    let mut root = core::mem::take(&mut scratch.remainders[0]);
-    root.assign_from(polynomial);
-    descend_evaluate(root_id, 0, points.len(), &root, 0, scratch, values)?;
-    scratch.remainders[0] = root;
-    Ok(())
+    let owned_tree = if prepared_tree.is_none() {
+        build_subproduct_tree(points, scratch)?;
+        Some(core::mem::take(&mut scratch.tree.tree))
+    } else {
+        None
+    };
+    let tree = prepared_tree.unwrap_or_else(|| owned_tree.as_deref().expect("built tree"));
+    let result = (|| {
+        reserve_values(values, points.len(), "multipoint values")?;
+        values.resize(points.len(), Elem::<F>::ZERO);
+        let root_id = tree.len().checked_sub(1).expect("nonempty tree");
+        // A fixed root slot, swapped out for the descent so its buffer returns
+        // intact.
+        ensure_remainder_slots(scratch, 1)?;
+        let mut root = core::mem::take(&mut scratch.remainders[0]);
+        root.assign_from(polynomial);
+        let descent =
+            descend_evaluate_tree(tree, root_id, 0, points.len(), &root, 0, scratch, values);
+        scratch.remainders[0] = root;
+        descent
+    })();
+    if let Some(tree) = owned_tree {
+        scratch.tree.tree = tree;
+    }
+    result
 }
 
 /// Interpolate the minimal-degree polynomial through the point/value pairs
@@ -195,20 +291,31 @@ pub fn interpolate_lagrange<F: FieldBuffer>(
         &mut evaluate_scratch,
     )?;
 
-    // Scaled values c_i = v_i / M'(α_i); `inv(0) == 0` inherits from fgf,
-    // and duplicates were rejected above so every denominator is nonzero.
-    let mut scaled: Vec<Elem<F>> = Vec::with_capacity(values.len());
-    for (value, denominator) in values.iter().zip(&denominators) {
-        scaled.push(value.mul(denominator.inv()));
+    // Scaled values c_i = v_i / M'(α_i) via a single batch inversion;
+    // duplicates were rejected above so every denominator is nonzero.
+    let mut inv_scratch: Vec<Elem<F>> = Vec::new();
+    reserve_values(&mut inv_scratch, points.len(), "Lagrange batch inversion")?;
+    inv_scratch.resize(points.len(), Elem::<F>::ZERO);
+    fgf::ops::batch_invert_assign_scratch::<F>(&mut denominators, &mut inv_scratch);
+
+    scratch.scaled.clear();
+    reserve_values(&mut scratch.scaled, values.len(), "Lagrange scaled values")?;
+    for (&value, &weight) in values.iter().zip(&denominators) {
+        scratch.scaled.push(value.mul(weight));
     }
 
-    let root_id = scratch
-        .tree
-        .nodes()
-        .len()
-        .checked_sub(1)
-        .expect("nonempty tree");
-    let combined = combine_interpolant(root_id, 0, points.len(), &scaled, scratch.tree.nodes())?;
+    let tree = core::mem::take(&mut scratch.tree.tree);
+    let root_id = tree.len().checked_sub(1).expect("nonempty tree");
+    let mut combined = Polynomial::zero();
+    combine_interpolant_into(
+        root_id,
+        0,
+        points.len(),
+        0,
+        &mut scratch,
+        &tree,
+        &mut combined,
+    )?;
     Ok(combined)
 }
 
@@ -226,61 +333,6 @@ fn build_subproduct_tree<F: FieldBuffer>(
         .build(points.len(), &|index| index, &mut |index, destination| {
             destination.assign_coefficients(&[points[index].neg(), Elem::<F>::ONE])
         })
-}
-
-/// Descend the remainder tree, writing leaf evaluations into `values`.
-///
-/// Every recursion depth owns two fixed remainder slots, swapped out for
-/// the recursive calls and returned intact, so a warmed descent over the
-/// same geometry reuses each slot's buffer exactly.
-fn descend_evaluate<F: FieldBuffer>(
-    node: usize,
-    low: usize,
-    high: usize,
-    value: &Polynomial<F>,
-    depth: usize,
-    scratch: &mut MultipointScratch<F>,
-    values: &mut [Elem<F>],
-) -> Result<(), AllocationError> {
-    if high - low == 1 {
-        values[low] = value.coefficient(0);
-        return Ok(());
-    }
-    let middle = low + (high - low) / 2;
-    let (left_child, right_child) = (
-        scratch.tree.nodes()[node].left,
-        scratch.tree.nodes()[node].right,
-    );
-    ensure_remainder_slots(scratch, 2 * depth + 3)?;
-    let mut left = core::mem::take(&mut scratch.remainders[2 * depth + 1]);
-    let mut right = core::mem::take(&mut scratch.remainders[2 * depth + 2]);
-    value
-        .div_rem_into(
-            &scratch.tree.nodes()[left_child].polynomial,
-            &mut scratch.quotient,
-            &mut left,
-        )
-        .map_err(RemainderError::into_allocation)?;
-    value
-        .div_rem_into(
-            &scratch.tree.nodes()[right_child].polynomial,
-            &mut scratch.quotient,
-            &mut right,
-        )
-        .map_err(RemainderError::into_allocation)?;
-    descend_evaluate(left_child, low, middle, &left, depth + 1, scratch, values)?;
-    descend_evaluate(
-        right_child,
-        middle,
-        high,
-        &right,
-        depth + 1,
-        scratch,
-        values,
-    )?;
-    scratch.remainders[2 * depth + 1] = left;
-    scratch.remainders[2 * depth + 2] = right;
-    Ok(())
 }
 
 /// Ensure the fixed remainder-slot vector covers `count` slots.
@@ -304,24 +356,106 @@ fn ensure_remainder_slots<F: FieldBuffer>(
     Ok(())
 }
 
-/// Divide-and-conquer combination of `Σ c_i · M / (X + α_i)`.
-fn combine_interpolant<F: FieldBuffer>(
+/// Descend a precomputed remainder tree, writing leaf evaluations into `values`.
+#[allow(clippy::too_many_arguments)]
+fn descend_evaluate_tree<F: FieldBuffer>(
+    tree: &[ProductNode<F>],
     node: usize,
     low: usize,
     high: usize,
-    scaled: &[Elem<F>],
-    tree: &[ProductNode<F>],
-) -> Result<Polynomial<F>, AllocationError> {
+    value: &Polynomial<F>,
+    depth: usize,
+    scratch: &mut MultipointScratch<F>,
+    values: &mut [Elem<F>],
+) -> Result<(), AllocationError> {
     if high - low == 1 {
-        return Polynomial::constant(scaled[low]);
+        values[low] = value.coefficient(0);
+        return Ok(());
     }
     let middle = low + (high - low) / 2;
     let (left_child, right_child) = (tree[node].left, tree[node].right);
-    let left = combine_interpolant(left_child, low, middle, scaled, tree)?;
-    let right = combine_interpolant(right_child, middle, high, scaled, tree)?;
-    let mut combined = left.multiply(&tree[right_child].polynomial)?;
-    combined.add_assign(&right.multiply(&tree[left_child].polynomial)?)?;
-    Ok(combined)
+    ensure_remainder_slots(scratch, 2 * depth + 3)?;
+    let mut left = core::mem::take(&mut scratch.remainders[2 * depth + 1]);
+    let mut right = core::mem::take(&mut scratch.remainders[2 * depth + 2]);
+    value
+        .div_rem_into(
+            &tree[left_child].polynomial,
+            &mut scratch.quotient,
+            &mut left,
+        )
+        .map_err(RemainderError::into_allocation)?;
+    value
+        .div_rem_into(
+            &tree[right_child].polynomial,
+            &mut scratch.quotient,
+            &mut right,
+        )
+        .map_err(RemainderError::into_allocation)?;
+    descend_evaluate_tree(
+        tree,
+        left_child,
+        low,
+        middle,
+        &left,
+        depth + 1,
+        scratch,
+        values,
+    )?;
+    descend_evaluate_tree(
+        tree,
+        right_child,
+        middle,
+        high,
+        &right,
+        depth + 1,
+        scratch,
+        values,
+    )?;
+    scratch.remainders[2 * depth + 1] = left;
+    scratch.remainders[2 * depth + 2] = right;
+    Ok(())
+}
+
+/// Divide-and-conquer combination of `Σ c_i · M / (X − α_i)` into `out`,
+/// reusing per-depth slots in `scratch`.
+fn combine_interpolant_into<F: FieldBuffer>(
+    node: usize,
+    low: usize,
+    high: usize,
+    depth: usize,
+    scratch: &mut MultipointScratch<F>,
+    tree: &[ProductNode<F>],
+    out: &mut Polynomial<F>,
+) -> Result<(), AllocationError> {
+    if high - low == 1 {
+        out.set_zero();
+        let coeff = scratch.scaled[low];
+        if !coeff.is_zero() {
+            out.set_coefficient(0, coeff)?;
+        }
+        return Ok(());
+    }
+    let middle = low + (high - low) / 2;
+    let (left_child, right_child) = (tree[node].left, tree[node].right);
+    ensure_remainder_slots(scratch, 2 * depth + 3)?;
+    let mut left = core::mem::take(&mut scratch.remainders[2 * depth + 1]);
+    let mut right = core::mem::take(&mut scratch.remainders[2 * depth + 2]);
+    combine_interpolant_into(left_child, low, middle, depth + 1, scratch, tree, &mut left)?;
+    combine_interpolant_into(
+        right_child,
+        middle,
+        high,
+        depth + 1,
+        scratch,
+        tree,
+        &mut right,
+    )?;
+    left.multiply_into(&tree[right_child].polynomial, out)?;
+    right.multiply_into(&tree[left_child].polynomial, &mut scratch.quotient)?;
+    out.add_assign(&scratch.quotient)?;
+    scratch.remainders[2 * depth + 1] = left;
+    scratch.remainders[2 * depth + 2] = right;
+    Ok(())
 }
 
 fn reserve_values<E>(
