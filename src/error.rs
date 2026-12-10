@@ -578,22 +578,6 @@ pub enum ArbitraryDomainError {
     Allocation(AllocationError),
 }
 
-impl ArbitraryDomainError {
-    /// Keep the allocation refusal and treat a data outcome as an internal
-    /// invariant violation.
-    ///
-    /// Callers use this only after the same point set passed these checks;
-    /// a data outcome there is a bug, not a caller condition.
-    pub(crate) fn into_allocation(self) -> AllocationError {
-        match self {
-            Self::Allocation(error) => error,
-            Self::DuplicatePoint(_) => {
-                unreachable!("a validated point set produced a domain outcome")
-            }
-        }
-    }
-}
-
 /// Failure while constructing an additive-subspace or affine-coset domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

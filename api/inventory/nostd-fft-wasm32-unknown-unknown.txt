@@ -115,13 +115,13 @@ impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ri
 pub fn poly_ring::eval::MultipointScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::eval::MultipointScratch<F>
 pub fn poly_ring::eval::MultipointScratch<F>::default() -> Self
-impl<F> core::marker::Freeze for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Freeze, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Freeze, poly_ring::poly::Polynomial<F>: core::marker::Freeze, LaneScratch<F>: core::marker::Freeze
-impl<F> core::marker::Send for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Send, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Send, poly_ring::poly::Polynomial<F>: core::marker::Send, LaneScratch<F>: core::marker::Send
-impl<F> core::marker::Sync for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Sync, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Sync, poly_ring::poly::Polynomial<F>: core::marker::Sync, LaneScratch<F>: core::marker::Sync
-impl<F> core::marker::Unpin for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Unpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Unpin, poly_ring::poly::Polynomial<F>: core::marker::Unpin, LaneScratch<F>: core::marker::Unpin
-impl<F> core::marker::UnsafeUnpin for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin, poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin, LaneScratch<F>: core::marker::UnsafeUnpin
-impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe, LaneScratch<F>: core::panic::unwind_safe::RefUnwindSafe
-impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe, LaneScratch<F>: core::panic::unwind_safe::UnwindSafe
+impl<F> core::marker::Freeze for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Freeze, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Freeze, poly_ring::poly::Polynomial<F>: core::marker::Freeze, LaneScratch<F>: core::marker::Freeze, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Send, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Send, poly_ring::poly::Polynomial<F>: core::marker::Send, LaneScratch<F>: core::marker::Send, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Sync, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Sync, poly_ring::poly::Polynomial<F>: core::marker::Sync, LaneScratch<F>: core::marker::Sync, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::Unpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::Unpin, poly_ring::poly::Polynomial<F>: core::marker::Unpin, LaneScratch<F>: core::marker::Unpin, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin, poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin, LaneScratch<F>: core::marker::UnsafeUnpin, alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe, LaneScratch<F>: core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::MultipointScratch<F> where TreePool<F>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe, LaneScratch<F>: core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::UnwindSafe
 pub struct poly_ring::eval::NewtonBasis<F: fgf::field::FieldBuffer>
 impl<F: fgf::field::FieldBuffer> poly_ring::eval::NewtonBasis<F>
 pub fn poly_ring::eval::NewtonBasis<F>::interpolate_into(&self, &[fgf::field::Elem<F>], &mut poly_ring::poly::Polynomial<F>) -> core::result::Result<(), poly_ring::AllocationError>
@@ -362,6 +362,20 @@ impl<F> core::marker::Unpin for poly_ring::poly::DistinctDegreeFactor<F> where p
 impl<F> core::marker::UnsafeUnpin for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin
 impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe
 impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::DistinctDegreeFactor<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::poly::EeaScratch<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::EeaScratch<F>
+pub const fn poly_ring::poly::EeaScratch<F>::new() -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::EeaScratch<F>
+pub fn poly_ring::poly::EeaScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::poly::EeaScratch<F>
+pub fn poly_ring::poly::EeaScratch<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::poly::EeaScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze + core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::poly::EeaScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send + core::marker::Send
+impl<F> core::marker::Sync for poly_ring::poly::EeaScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync + core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::poly::EeaScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin + core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::poly::EeaScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::poly::EeaScratch<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::EeaScratch<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
 pub struct poly_ring::poly::IrreducibleFactor<F: fgf::field::FieldBuffer>
 pub poly_ring::poly::IrreducibleFactor::factor: poly_ring::poly::Polynomial<F>
 pub poly_ring::poly::IrreducibleFactor::multiplicity: usize
@@ -523,6 +537,7 @@ pub fn poly_ring::poly::Polynomial<F>::div_rem_into(&self, &Self, &mut Self, &mu
 pub fn poly_ring::poly::Polynomial<F>::divide_by_x_power(&self, usize) -> core::result::Result<Self, poly_ring::XPowerDivisionError>
 pub fn poly_ring::poly::Polynomial<F>::divide_by_x_power_into(&self, usize, &mut Self) -> core::result::Result<(), poly_ring::XPowerDivisionError>
 pub fn poly_ring::poly::Polynomial<F>::divide_exact(&self, &Self) -> core::result::Result<Self, poly_ring::DivisionError>
+pub fn poly_ring::poly::Polynomial<F>::divide_exact_into(&self, &Self, &mut Self, &mut Self) -> core::result::Result<(), poly_ring::DivisionError>
 pub fn poly_ring::poly::Polynomial<F>::monic(&self) -> Self
 pub fn poly_ring::poly::Polynomial<F>::multiply_mod(&self, &Self, &Self) -> core::result::Result<Self, poly_ring::RemainderError>
 pub fn poly_ring::poly::Polynomial<F>::pow_mod(&self, u128, &Self) -> core::result::Result<Self, poly_ring::RemainderError>
@@ -652,6 +667,8 @@ pub struct poly_ring::poly::TruncatedEea<F: fgf::field::FieldBuffer>
 pub poly_ring::poly::TruncatedEea::a_cofactor: poly_ring::poly::Polynomial<F>
 pub poly_ring::poly::TruncatedEea::b_cofactor: poly_ring::poly::Polynomial<F>
 pub poly_ring::poly::TruncatedEea::remainder: poly_ring::poly::Polynomial<F>
+impl<F: fgf::field::FieldBuffer> poly_ring::poly::TruncatedEea<F>
+pub const fn poly_ring::poly::TruncatedEea<F>::zero() -> Self
 impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::poly::TruncatedEea<F>
 pub fn poly_ring::poly::TruncatedEea<F>::clone(&self) -> Self
 impl<F: core::cmp::Eq + fgf::field::FieldBuffer> core::cmp::Eq for poly_ring::poly::TruncatedEea<F>
@@ -661,6 +678,8 @@ pub fn poly_ring::poly::TruncatedEea<F>::eq(&self, &Self) -> bool
 impl<F: core::cmp::PartialEq + fgf::field::FieldBuffer> core::marker::StructuralPartialEq for poly_ring::poly::TruncatedEea<F>
 impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::poly::TruncatedEea<F>
 pub fn poly_ring::poly::TruncatedEea<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::poly::TruncatedEea<F>
+pub fn poly_ring::poly::TruncatedEea<F>::default() -> Self
 impl<F> core::marker::Freeze for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze
 impl<F> core::marker::Send for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::marker::Send + core::marker::Send + core::marker::Send
 impl<F> core::marker::Sync for poly_ring::poly::TruncatedEea<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync + core::marker::Sync + core::marker::Sync
@@ -697,6 +716,7 @@ pub fn poly_ring::poly::multiply_batch_truncated_into<F: fgf::field::binary::Bin
 pub fn poly_ring::poly::multiply_rows_into<F: poly_ring::poly::PolynomialField>(&mut [u8], &[u8], usize, &[u8], usize, usize, usize, &mut poly_ring::poly::ConvolutionScratch<F>) -> core::result::Result<(), poly_ring::AllocationError>
 pub fn poly_ring::poly::series_divide<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, usize) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::SeriesError>
 pub fn poly_ring::poly::truncated_eea<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, usize) -> core::result::Result<poly_ring::poly::TruncatedEea<F>, poly_ring::AllocationError>
+pub fn poly_ring::poly::truncated_eea_into<F: fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, &poly_ring::poly::Polynomial<F>, usize, &mut poly_ring::poly::EeaScratch<F>, &mut poly_ring::poly::TruncatedEea<F>) -> core::result::Result<(), poly_ring::AllocationError>
 pub mod poly_ring::roots
 pub enum poly_ring::roots::BaseFieldRoots<E>
 pub poly_ring::roots::BaseFieldRoots::All

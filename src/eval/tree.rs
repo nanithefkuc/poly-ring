@@ -28,7 +28,7 @@ pub(super) const LEAF: usize = usize::MAX;
 /// node and every subtree occupies a contiguous id range. `low`/`high` are
 /// the covered leaf range in caller order — traversal reads them from the
 /// node, so output order always follows input order.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct ProductNode<F: FieldBuffer> {
     /// The product of every leaf coefficient range below this node.
     pub(super) polynomial: Polynomial<F>,

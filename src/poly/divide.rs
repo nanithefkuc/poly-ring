@@ -72,9 +72,31 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Returns [`DivisionError`] for a zero divisor, a nonzero remainder, or
     /// a failed reservation.
     pub fn divide_exact(&self, divisor: &Self) -> Result<Self, DivisionError> {
-        let (quotient, remainder) = self.div_rem(divisor)?;
+        let mut quotient = Self::zero();
+        let mut remainder = Self::zero();
+        self.divide_exact_into(divisor, &mut quotient, &mut remainder)?;
+        Ok(quotient)
+    }
+
+    /// Divide exactly into caller-owned `quotient` and `remainder` buffers,
+    /// returning an error when the remainder is nonzero.
+    ///
+    /// Reuses existing buffer capacities in `quotient` and `remainder` so
+    /// repeated calls perform no steady-state heap allocations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DivisionError`] for a zero divisor, a nonzero remainder, or
+    /// a failed reservation.
+    pub fn divide_exact_into(
+        &self,
+        divisor: &Self,
+        quotient: &mut Self,
+        remainder: &mut Self,
+    ) -> Result<(), DivisionError> {
+        self.div_rem_into(divisor, quotient, remainder)?;
         if remainder.is_zero() {
-            Ok(quotient)
+            Ok(())
         } else {
             Err(DivisionError::NonExactDivision(NonExactDivisionError))
         }

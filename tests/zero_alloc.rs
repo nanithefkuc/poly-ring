@@ -10,9 +10,10 @@ use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf12, Gf16, Goldilocks, Mersenne31};
 use poly_ring::{
     eval::DomainScratch, eval::EvaluationDomain, eval::MultiplicityPlan, eval::MultipointScratch,
-    eval::RemainderTree, poly::ConvolutionScratch, poly::Polynomial, poly::multiply_rows_into,
-    poly::truncated_eea, roots::BinaryRootScratch, roots::ChienScratch,
-    roots::RothRuckensteinLimits, roots::RothRuckensteinScratch,
+    eval::RemainderTree, poly::ConvolutionScratch, poly::EeaScratch, poly::Polynomial,
+    poly::TruncatedEea, poly::multiply_rows_into, poly::truncated_eea, poly::truncated_eea_into,
+    roots::BinaryRootScratch, roots::ChienScratch, roots::RothRuckensteinLimits,
+    roots::RothRuckensteinScratch,
 };
 
 struct CountingAllocator;
@@ -775,4 +776,100 @@ fn newly_admitted_field_prepared_karatsuba_first_call_is_zero_alloc() {
         0,
         "the first prepared Karatsuba product on a fresh scratch must not allocate"
     );
+}
+
+#[test]
+fn arbitrary_domain_interpolate_into_is_zero_alloc_steady_state() {
+    let points_gf8: Vec<Elem<Gf8B>> = (1..=255_u8).map(Elem::<Gf8B>::from_raw).collect();
+    let domain_gf8 = EvaluationDomain::<Gf8B>::arbitrary(points_gf8).expect("gf8 arbitrary domain");
+    let poly_gf8 = noise::<Gf8B>(64, 0x71);
+    let mut scratch_gf8 = DomainScratch::<Gf8B>::new();
+    let values_gf8 = domain_gf8
+        .evaluate(&poly_gf8, &mut scratch_gf8)
+        .expect("eval gf8");
+    let mut out_gf8 = Polynomial::<Gf8B>::zero();
+    domain_gf8
+        .interpolate_into(&values_gf8, &mut scratch_gf8, &mut out_gf8)
+        .expect("warm interpolate gf8");
+    assert_eq!(out_gf8, poly_gf8);
+    assert_eq!(
+        count_allocations(|| {
+            domain_gf8
+                .interpolate_into(&values_gf8, &mut scratch_gf8, &mut out_gf8)
+                .expect("steady interpolate gf8");
+        }),
+        0,
+        "steady-state arbitrary domain interpolate_into (GF8) must not allocate"
+    );
+    assert_eq!(out_gf8, poly_gf8);
+
+    let points_m31: Vec<Elem<Mersenne31>> =
+        (1..=65_u32).map(Elem::<Mersenne31>::from_raw).collect();
+    let domain_m31 =
+        EvaluationDomain::<Mersenne31>::arbitrary(points_m31).expect("m31 arbitrary domain");
+    let poly_m31 = noise::<Mersenne31>(40, 0x72);
+    let mut scratch_m31 = DomainScratch::<Mersenne31>::new();
+    let values_m31 = domain_m31
+        .evaluate(&poly_m31, &mut scratch_m31)
+        .expect("eval m31");
+    let mut out_m31 = Polynomial::<Mersenne31>::zero();
+    domain_m31
+        .interpolate_into(&values_m31, &mut scratch_m31, &mut out_m31)
+        .expect("warm interpolate m31");
+    assert_eq!(out_m31, poly_m31);
+    assert_eq!(
+        count_allocations(|| {
+            domain_m31
+                .interpolate_into(&values_m31, &mut scratch_m31, &mut out_m31)
+                .expect("steady interpolate m31");
+        }),
+        0,
+        "steady-state arbitrary domain interpolate_into (M31) must not allocate"
+    );
+    assert_eq!(out_m31, poly_m31);
+}
+
+#[test]
+fn truncated_eea_into_and_divide_exact_into_are_zero_alloc_steady_state() {
+    let dividend = noise::<Gf16>(65, 0x81);
+    let divisor = noise::<Gf16>(48, 0x82);
+    let expected = truncated_eea(&dividend, &divisor, 16).expect("reference eea");
+
+    let mut scratch = EeaScratch::<Gf16>::new();
+    let mut out = TruncatedEea::<Gf16>::zero();
+    truncated_eea_into(&dividend, &divisor, 16, &mut scratch, &mut out).expect("warm eea");
+    assert_eq!(out, expected);
+
+    assert_eq!(
+        count_allocations(|| {
+            truncated_eea_into(&dividend, &divisor, 16, &mut scratch, &mut out)
+                .expect("steady eea");
+        }),
+        0,
+        "steady-state truncated_eea_into must not allocate"
+    );
+    assert_eq!(out, expected);
+
+    let factor_a = noise::<Mersenne31>(30, 0x83);
+    let factor_b = noise::<Mersenne31>(25, 0x84);
+    let product = factor_a.multiply(&factor_b).expect("product");
+    let mut quotient = Polynomial::<Mersenne31>::zero();
+    let mut remainder = Polynomial::<Mersenne31>::zero();
+    product
+        .divide_exact_into(&factor_b, &mut quotient, &mut remainder)
+        .expect("warm divide_exact_into");
+    assert_eq!(quotient, factor_a);
+    assert!(remainder.is_zero());
+
+    assert_eq!(
+        count_allocations(|| {
+            product
+                .divide_exact_into(&factor_b, &mut quotient, &mut remainder)
+                .expect("steady divide_exact_into");
+        }),
+        0,
+        "steady-state divide_exact_into must not allocate"
+    );
+    assert_eq!(quotient, factor_a);
+    assert!(remainder.is_zero());
 }

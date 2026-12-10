@@ -57,7 +57,7 @@ impl<F: FieldBuffer> LaneScratch<F> {
     ///
     /// Panics when the byte geometry overflows `usize`.
     pub(crate) fn ensure(&mut self, count: usize) -> Result<(), AllocationError> {
-        let bytes = lane_bytes::<F>(count);
+        let bytes = padded_lane_bytes::<F>(count);
         ensure_buffer(&mut self.accumulator, bytes)?;
         ensure_buffer(&mut self.points, bytes)?;
         Ok(())
@@ -83,21 +83,30 @@ impl<F: FieldBuffer> LaneScratch<F> {
             coefficients.len(),
         );
         let lane_bytes = lane_bytes::<F>(points.len());
+        let padded_bytes = padded_lane_bytes::<F>(points.len());
         self.ensure(points.len())?;
+        if coefficient_count == 0 {
+            self.accumulator[..lane_bytes].fill(0);
+            return Ok(());
+        }
         for (slot, &point) in self.points[..lane_bytes]
             .chunks_exact_mut(F::BYTES)
             .zip(points)
         {
             F::encode(slot, point);
         }
+        self.points[lane_bytes..padded_bytes].fill(0);
 
-        // The accumulator starts at zero, so the first step deposits the
-        // leading coefficient; each later step multiplies by every point and
-        // adds the next-lower coefficient.
-        self.accumulator[..lane_bytes].fill(0);
-        let accumulator = &mut self.accumulator[..lane_bytes];
-        let packed_points = &self.points[..lane_bytes];
-        for index in (0..coefficient_count).rev() {
+        // Seed the leading coefficient directly into every lane (avoiding a
+        // redundant multiply-by-zero pass on the first step), then fold each
+        // lower coefficient across the padded vector-width buffer.
+        let lead = F::decode(&coefficients[(coefficient_count - 1) * F::BYTES..][..F::BYTES]);
+        for slot in self.accumulator[..padded_bytes].chunks_exact_mut(F::BYTES) {
+            F::encode(slot, lead);
+        }
+        let accumulator = &mut self.accumulator[..padded_bytes];
+        let packed_points = &self.points[..padded_bytes];
+        for index in (0..coefficient_count - 1).rev() {
             let value = F::decode(&coefficients[index * F::BYTES..][..F::BYTES]);
             ops::mul_elementwise_assign::<F>(accumulator, packed_points);
             ops::add_assign_scalar::<F>(accumulator, value);
@@ -182,6 +191,22 @@ fn lane_bytes<F: FieldBuffer>(count: usize) -> usize {
         .unwrap_or_else(|| panic!("lane evaluation points exceeds the address space"));
     crate::geometry::checked_buffer_len("lane evaluation points", bytes);
     bytes
+}
+
+/// The packed byte length rounded up to a 64-byte SIMD-vector multiple when
+/// `F::BYTES` divides 64, eliminating scalar remainder tails on sizes like
+/// 255 or 1023 without changing the caller-visible prefix.
+fn padded_lane_bytes<F: FieldBuffer>(count: usize) -> usize {
+    let bytes = lane_bytes::<F>(count);
+    if bytes == 0 || !64_usize.is_multiple_of(F::BYTES) {
+        return bytes;
+    }
+    let padded = bytes.checked_add(63).map_or_else(
+        || panic!("lane evaluation points exceeds the address space"),
+        |n| n & !63,
+    );
+    crate::geometry::checked_buffer_len("lane evaluation points", padded);
+    padded
 }
 
 /// Reserve a byte buffer up to `required` without shrinking it.

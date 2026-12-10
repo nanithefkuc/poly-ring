@@ -44,6 +44,67 @@ pub struct TruncatedEea<F: FieldBuffer> {
     pub b_cofactor: Polynomial<F>,
 }
 
+impl<F: FieldBuffer> TruncatedEea<F> {
+    /// Construct an empty triple of zero polynomials for reuse with
+    /// [`truncated_eea_into`].
+    #[must_use]
+    pub const fn zero() -> Self {
+        Self {
+            remainder: Polynomial::zero(),
+            a_cofactor: Polynomial::zero(),
+            b_cofactor: Polynomial::zero(),
+        }
+    }
+}
+
+impl<F: FieldBuffer> Default for TruncatedEea<F> {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+/// Caller-owned reusable storage for [`truncated_eea_into`].
+///
+/// Holds the rolling Euclidean remainders, Bézout cofactors, and division /
+/// product temporaries so repeated calls over similar degrees perform no heap
+/// allocations.
+#[derive(Debug)]
+pub struct EeaScratch<F: FieldBuffer> {
+    r_old: Polynomial<F>,
+    r: Polynomial<F>,
+    u_old: Polynomial<F>,
+    u: Polynomial<F>,
+    v_old: Polynomial<F>,
+    v: Polynomial<F>,
+    quotient: Polynomial<F>,
+    remainder: Polynomial<F>,
+    product: Polynomial<F>,
+}
+
+impl<F: FieldBuffer> EeaScratch<F> {
+    /// Construct empty reusable EEA scratch.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            r_old: Polynomial::zero(),
+            r: Polynomial::zero(),
+            u_old: Polynomial::zero(),
+            u: Polynomial::zero(),
+            v_old: Polynomial::zero(),
+            v: Polynomial::zero(),
+            quotient: Polynomial::zero(),
+            remainder: Polynomial::zero(),
+            product: Polynomial::zero(),
+        }
+    }
+}
+
+impl<F: FieldBuffer> Default for EeaScratch<F> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<F: FieldBuffer> Polynomial<F> {
     /// Return the monic greatest common divisor.
     ///
@@ -54,12 +115,13 @@ impl<F: FieldBuffer> Polynomial<F> {
     pub fn gcd(&self, other: &Self) -> Result<Self, AllocationError> {
         let mut left = self.clone();
         let mut right = other.clone();
+        let mut quotient = Self::zero();
+        let mut remainder = Self::zero();
         while !right.is_zero() {
-            let (_, remainder) = left
-                .div_rem(&right)
+            left.div_rem_into(&right, &mut quotient, &mut remainder)
                 .map_err(RemainderError::into_allocation)?;
-            left = right;
-            right = remainder;
+            core::mem::swap(&mut left, &mut right);
+            core::mem::swap(&mut right, &mut remainder);
         }
         Ok(left.monic())
     }
@@ -83,23 +145,27 @@ impl<F: FieldBuffer> Polynomial<F> {
         let mut s = Self::zero();
         let mut t_old = Self::zero();
         let mut t = Self::one()?;
+        let mut quotient = Self::zero();
+        let mut remainder = Self::zero();
+        let mut product = Self::zero();
+        let negative_one = Elem::<F>::ONE.neg();
 
         while !r.is_zero() {
-            let (quotient, remainder) =
-                r_old.div_rem(&r).map_err(RemainderError::into_allocation)?;
-            r_old = r;
-            r = remainder;
+            r_old
+                .div_rem_into(&r, &mut quotient, &mut remainder)
+                .map_err(RemainderError::into_allocation)?;
+            core::mem::swap(&mut r_old, &mut r);
+            core::mem::swap(&mut r, &mut remainder);
             // The Euclidean recurrence subtracts: s_next = s_old − q·s and
             // t_next = t_old − q·t. Scaling by the negated unit subtracts;
             // in characteristic two that unit is ONE, so binary results are
             // unchanged.
-            let negative_one = Elem::<F>::ONE.neg();
-            let s_next = s_old.add_scaled(negative_one, &quotient.multiply(&s)?)?;
-            let t_next = t_old.add_scaled(negative_one, &quotient.multiply(&t)?)?;
-            s_old = s;
-            s = s_next;
-            t_old = t;
-            t = t_next;
+            quotient.multiply_into(&s, &mut product)?;
+            s_old.add_scaled_assign(negative_one, &product)?;
+            core::mem::swap(&mut s_old, &mut s);
+            quotient.multiply_into(&t, &mut product)?;
+            t_old.add_scaled_assign(negative_one, &product)?;
+            core::mem::swap(&mut t_old, &mut t);
         }
 
         if r_old.is_zero() {
@@ -142,29 +208,97 @@ pub fn truncated_eea<F: FieldBuffer>(
     divisor: &Polynomial<F>,
     stop_degree: usize,
 ) -> Result<TruncatedEea<F>, AllocationError> {
-    let mut r_old = dividend.clone();
-    let mut r = divisor.clone();
-    let mut u_old = Polynomial::<F>::one()?;
-    let mut u = Polynomial::<F>::zero();
-    let mut v_old = Polynomial::<F>::zero();
-    let mut v = Polynomial::<F>::one()?;
+    let mut scratch = EeaScratch::new();
+    let mut out = TruncatedEea::zero();
+    truncated_eea_into(dividend, divisor, stop_degree, &mut scratch, &mut out)?;
+    Ok(out)
+}
 
-    while r.degree().is_some_and(|degree| degree >= stop_degree) {
-        let (quotient, remainder) = r_old.div_rem(&r).map_err(RemainderError::into_allocation)?;
-        r_old = r;
-        r = remainder;
-        let negative_one = Elem::<F>::ONE.neg();
-        let u_next = u_old.add_scaled(negative_one, &quotient.multiply(&u)?)?;
-        let v_next = v_old.add_scaled(negative_one, &quotient.multiply(&v)?)?;
-        u_old = u;
-        u = u_next;
-        v_old = v;
-        v = v_next;
+/// Write the stopped extended Euclidean triple into `out`, reusing `scratch`.
+///
+/// Same contract as [`truncated_eea`], recycling every remainder, cofactor,
+/// quotient, and product buffer so repeated calls perform no steady-state heap
+/// allocations.
+///
+/// # Errors
+///
+/// Returns [`AllocationError`] when an intermediate division or product
+/// buffer cannot be reserved.
+pub fn truncated_eea_into<F: FieldBuffer>(
+    dividend: &Polynomial<F>,
+    divisor: &Polynomial<F>,
+    stop_degree: usize,
+    scratch: &mut EeaScratch<F>,
+    out: &mut TruncatedEea<F>,
+) -> Result<(), AllocationError> {
+    // Give all three rotating remainder buffers the same input high-water
+    // capacity on the first call so subsequent calls never grow after a
+    // 3-way swap regardless of iteration count.
+    let max_in = dividend
+        .coefficient_count()
+        .max(divisor.coefficient_count());
+    ensure_poly_capacity(&mut scratch.r_old, max_in)?;
+    ensure_poly_capacity(&mut scratch.r, max_in)?;
+    ensure_poly_capacity(&mut scratch.remainder, max_in)?;
+
+    scratch.r_old.try_assign_from(dividend)?;
+    scratch.r.try_assign_from(divisor)?;
+    scratch.u_old.set_zero();
+    scratch.u_old.set_coefficient(0, Elem::<F>::ONE)?;
+    scratch.u.set_zero();
+    scratch.v_old.set_zero();
+    scratch.v.set_zero();
+    scratch.v.set_coefficient(0, Elem::<F>::ONE)?;
+
+    let negative_one = Elem::<F>::ONE.neg();
+    while scratch
+        .r
+        .degree()
+        .is_some_and(|degree| degree >= stop_degree)
+    {
+        scratch
+            .r_old
+            .div_rem_into(&scratch.r, &mut scratch.quotient, &mut scratch.remainder)
+            .map_err(RemainderError::into_allocation)?;
+        core::mem::swap(&mut scratch.r_old, &mut scratch.r);
+        core::mem::swap(&mut scratch.r, &mut scratch.remainder);
+
+        scratch
+            .quotient
+            .multiply_into(&scratch.u, &mut scratch.product)?;
+        scratch
+            .u_old
+            .add_scaled_assign(negative_one, &scratch.product)?;
+        core::mem::swap(&mut scratch.u_old, &mut scratch.u);
+
+        scratch
+            .quotient
+            .multiply_into(&scratch.v, &mut scratch.product)?;
+        scratch
+            .v_old
+            .add_scaled_assign(negative_one, &scratch.product)?;
+        core::mem::swap(&mut scratch.v_old, &mut scratch.v);
     }
 
-    Ok(TruncatedEea {
-        remainder: r,
-        a_cofactor: u,
-        b_cofactor: v,
-    })
+    // Equalize ping-pong cofactor capacities after warming so an odd
+    // iteration parity cannot trigger a one-time growth on the next call.
+    ensure_poly_capacity(&mut scratch.u_old, scratch.u.coefficient_count())?;
+    ensure_poly_capacity(&mut scratch.v_old, scratch.v.coefficient_count())?;
+
+    out.remainder.try_assign_from(&scratch.r)?;
+    out.a_cofactor.try_assign_from(&scratch.u)?;
+    out.b_cofactor.try_assign_from(&scratch.v)?;
+    Ok(())
+}
+
+fn ensure_poly_capacity<F: FieldBuffer>(
+    poly: &mut Polynomial<F>,
+    coefficient_count: usize,
+) -> Result<(), AllocationError> {
+    let needed_bytes = coefficient_count.saturating_mul(F::BYTES);
+    if poly.retained_capacity_bytes() < needed_bytes {
+        poly.resize_coefficients(coefficient_count)?;
+        poly.set_zero();
+    }
+    Ok(())
 }
