@@ -286,16 +286,16 @@ fn multipoint_evaluation_reports_value_reservation_failure() {
 fn lagrange_interpolation_reports_evaluation_reservation_failure() {
     let points: Vec<_> = (1_u8..=17).map(b).collect();
     let values: Vec<_> = (0_u8..17).map(|raw| b(raw % 17 + 1)).collect();
-    // The master tree's two seventeen-byte reservations and the denominator
-    // table are the three seventeen-byte reservations ahead of the inner
-    // evaluation; the fourth is its first lane buffer.
-    let error = refuse_after(17, 3, || interpolate_lagrange::<Gf8B>(&points, &values))
+    // The lane evaluation buffer rounds 17 bytes up to a 64-byte SIMD
+    // multiple, so refusing the first 64-byte reservation fails the inner
+    // evaluation pass directly.
+    let error = refuse_after(64, 0, || interpolate_lagrange::<Gf8B>(&points, &values))
         .expect_err("inner evaluation");
     assert!(matches!(
         error,
         ArbitraryDomainError::Allocation(AllocationError {
             context: "lane evaluation buffers",
-            elements: 17,
+            elements: 64,
             element_size: 1,
         })
     ));
