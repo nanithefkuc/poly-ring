@@ -62,7 +62,7 @@ ark-poly = "0.6"
 # Default features pull in plotters + rayon, which this harness does not use.
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 lambdaworks-math = "0.13"
-proptest = { version = "1", default-features = true }
+proptest = { version = "1", default-features = false, features = ["std"] }
 # Hasse competitor panel only (BENCHMARKS.md); never a runtime dependency.
 winter-math = "=0.13.1"
 
@@ -91,6 +91,11 @@ name = "weighted_eval"
 [profile.bench]
 lto = "thin"
 codegen-units = 1
+
+[profile.test]
+opt-level = 1
+lto = "off"
+debug = "line-tables-only"
 
 [package.metadata.docs.rs]
 all-features = true
