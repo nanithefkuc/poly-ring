@@ -18,7 +18,10 @@ pub use multiplicity::{MultiplicityPlan, MultiplicityScratch};
 pub use multipoint::{
     MultipointScratch, evaluate_multipoint, evaluate_multipoint_into, interpolate_lagrange,
 };
-pub use newton::{NewtonBasis, interpolate_newton, interpolate_newton_into};
+pub use newton::{
+    NewtonBasis, NewtonScratch, interpolate_newton, interpolate_newton_into,
+    interpolate_newton_scratch,
+};
 pub use remainder::{RemainderScratch, RemainderTree};
 #[cfg(feature = "fft")]
 pub use transform::{

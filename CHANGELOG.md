@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## [2.3.0] - 2026-12-15
+
+### Added
+
+- `EvaluationDomain::vanishing_polynomial` exposes the monic vanishing
+  polynomial across arbitrary, additive-subspace, and affine-coset domains
+  ([#33](https://github.com/nanithefkuc/poly-ring/issues/33)).
+- `NewtonScratch` and `interpolate_newton_scratch` provide incremental
+  Newton interpolation with reusable two-buffer storage and zero steady-state
+  heap allocations ([#33](https://github.com/nanithefkuc/poly-ring/issues/33)).
+- `simd512` feature propagating 512-bit vector support across `fgf`, `gfm`, and
+  `butterfly-fft` ([#33](https://github.com/nanithefkuc/poly-ring/issues/33)).
+
+### Changed
+
+- Relaxed `roth_ruckenstein_roots` and `roth_ruckenstein_roots_into` from
+  `BinaryField + FieldBuffer` to `FieldBuffer`, supporting both binary and
+  odd-characteristic fields with characteristic-exact binomial substitution and
+  `gcd(f, X^|F| - X)` base-field root extraction
+  ([#33](https://github.com/nanithefkuc/poly-ring/issues/33)).
+- Pin `fgf = "=4.5.0"`, `gfm = "=2.2.3"`, and `butterfly-fft = "=2.0.7"`.
+  Consumers with a direct `fgf` dependency must match that pin
+  ([#33](https://github.com/nanithefkuc/poly-ring/issues/33)).
+
 ## [2.2.0] - 2026-12-10
 
 ### Added

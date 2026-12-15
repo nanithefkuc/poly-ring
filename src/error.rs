@@ -493,21 +493,6 @@ pub enum FactorizationError {
     Allocation(AllocationError),
 }
 
-impl FactorizationError {
-    /// Keep the allocation refusal and treat a data outcome as an internal
-    /// invariant violation.
-    ///
-    /// Callers use this only where the input is known nonzero.
-    pub(crate) fn into_allocation(self) -> AllocationError {
-        match self {
-            Self::Allocation(error) => error,
-            Self::ZeroPolynomial(_) => {
-                unreachable!("a nonzero input reached complete factorization")
-            }
-        }
-    }
-}
-
 /// Failure while solving an affine 2-linearized polynomial.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

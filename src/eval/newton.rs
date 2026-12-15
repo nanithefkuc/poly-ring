@@ -182,6 +182,55 @@ pub fn interpolate_newton<F: FieldBuffer>(
     Ok(output)
 }
 
+/// Caller-owned reusable storage for incremental Newton interpolation.
+///
+/// Two alternating basis polynomials maintain `∏_{j<i}(X − α_j)` without
+/// storing `O(n²)` partial polynomials; after warm-up (or [`Self::new`] for up
+/// to `max_points` points) repeated [`interpolate_newton_scratch`] calls perform
+/// zero steady-state heap allocations.
+#[derive(Clone, Debug)]
+pub struct NewtonScratch<F: FieldBuffer> {
+    basis: Polynomial<F>,
+    next_basis: Polynomial<F>,
+}
+
+impl<F: FieldBuffer> NewtonScratch<F> {
+    /// Construct reusable Newton scratch pre-reserved for up to
+    /// `max_points` interpolation nodes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AllocationError`] when the backing polynomial buffers cannot
+    /// be reserved.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `max_points + 1` or its byte size overflows `usize`.
+    pub fn new(max_points: usize) -> Result<Self, AllocationError> {
+        let mut basis = Polynomial::zero();
+        let mut next_basis = Polynomial::zero();
+        if max_points != 0 {
+            let capacity = max_points.checked_add(1).unwrap_or_else(|| {
+                panic!("NewtonScratch::new: point count exceeds the address space")
+            });
+            basis.resize_coefficients(capacity)?;
+            basis.set_zero();
+            next_basis.resize_coefficients(capacity)?;
+            next_basis.set_zero();
+        }
+        Ok(Self { basis, next_basis })
+    }
+}
+
+impl<F: FieldBuffer> Default for NewtonScratch<F> {
+    fn default() -> Self {
+        Self {
+            basis: Polynomial::zero(),
+            next_basis: Polynomial::zero(),
+        }
+    }
+}
+
 /// Write the Newton interpolant through the pairs into `output`.
 ///
 /// # Errors
@@ -199,5 +248,70 @@ pub fn interpolate_newton_into<F: FieldBuffer>(
 ) -> Result<(), ArbitraryDomainError> {
     let basis = NewtonBasis::new(points)?;
     basis.interpolate_into(values, output)?;
+    Ok(())
+}
+
+/// Write the Newton interpolant through `(points, values)` into `output`,
+/// reusing `scratch` with zero steady-state heap allocations.
+///
+/// # Errors
+///
+/// Returns [`ArbitraryDomainError::DuplicatePoint`] when `points` contains a
+/// repeated point, leaving `output` untouched, or
+/// [`ArbitraryDomainError::Allocation`] when a supporting buffer cannot be
+/// reserved.
+///
+/// # Panics
+///
+/// Panics when `points` is empty, `points.len()` exceeds the field capacity,
+/// or `values.len() != points.len()`.
+pub fn interpolate_newton_scratch<F: FieldBuffer>(
+    output: &mut Polynomial<F>,
+    points: &[Elem<F>],
+    values: &[Elem<F>],
+    scratch: &mut NewtonScratch<F>,
+) -> Result<(), ArbitraryDomainError> {
+    assert!(
+        !points.is_empty(),
+        "interpolate_newton_scratch: interpolation support must be nonzero"
+    );
+    assert!(
+        points.len() as u128 <= F::ORDER,
+        "interpolate_newton_scratch: {} points exceed the field capacity of {} elements",
+        points.len(),
+        F::ORDER
+    );
+    crate::geometry::require_len(
+        "interpolate_newton_scratch: values",
+        points.len(),
+        values.len(),
+    );
+    if let Some((first, second)) = super::duplicate::find_duplicate::<F>(points) {
+        return Err(ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
+            first,
+            second,
+        }));
+    }
+
+    output.set_zero();
+    scratch.basis.set_zero();
+    scratch.basis.set_coefficient(0, Elem::<F>::ONE)?;
+    for (index, (&point, &value)) in points.iter().zip(values).enumerate() {
+        let denominator = scratch.basis.evaluate(point);
+        debug_assert!(!denominator.is_zero());
+        let discrepancy = value.sub(output.evaluate(point));
+        let coefficient = discrepancy.mul(denominator.inv());
+        output.add_scaled_assign(coefficient, &scratch.basis)?;
+        if index + 1 < points.len() {
+            scratch.next_basis.set_zero();
+            scratch
+                .next_basis
+                .add_scaled_shifted_assign(Elem::<F>::ONE, &scratch.basis, 1)?;
+            scratch
+                .next_basis
+                .add_scaled_assign(point.neg(), &scratch.basis)?;
+            core::mem::swap(&mut scratch.basis, &mut scratch.next_basis);
+        }
+    }
     Ok(())
 }

@@ -5,13 +5,15 @@
 //! sign-carrying paths — Newton denominators, root signs, and Hasse
 //! factors — that characteristic two cannot distinguish.
 
-use crate::fields::{Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31, characteristic};
+use crate::fields::{Gf49, Goldilocks, Mersenne31, QuadGoldilocks, QuadMersenne31, characteristic};
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 use poly_ring::{
     DuplicatePointError, derivative::DerivativePlan, eval::DomainScratch, eval::EvaluationDomain,
     eval::NewtonBasis, eval::interpolate_lagrange, eval::interpolate_newton, poly::Polynomial,
-    poly::PolynomialField, poly::binomial, roots::BaseFieldRoots, roots::base_field_roots,
+    poly::PolynomialField, poly::binomial, roots::BaseFieldRoots, roots::RothRuckensteinLimits,
+    roots::RothRuckensteinScratch, roots::base_field_roots, roots::roth_ruckenstein_roots,
+    roots::roth_ruckenstein_roots_into,
 };
 
 use crate::oracles;
@@ -248,4 +250,109 @@ fn arbitrary_domain_agrees_with_horner_over_goldilocks() {
         gld(3),
     ];
     assert_prime_domain_round_trip::<Goldilocks>(&points, 0x0DD_0004);
+}
+
+fn eval_bivariate_rows<F: FieldBuffer>(
+    rows: &[Polynomial<F>],
+    fx: &Polynomial<F>,
+) -> Polynomial<F> {
+    let mut acc = Polynomial::<F>::zero();
+    for row in rows.iter().rev() {
+        acc = acc.multiply(fx).expect("mul").add(row).expect("add");
+    }
+    acc
+}
+
+fn mul_y_linear<F: FieldBuffer>(
+    rows: Vec<Polynomial<F>>,
+    fx: &Polynomial<F>,
+) -> Vec<Polynomial<F>> {
+    // Multiply Q(X, Y) by (Y - fx(X)).
+    let neg_fx = fx.negated();
+    let mut out = vec![Polynomial::<F>::zero(); rows.len() + 1];
+    for (j, row) in rows.iter().enumerate() {
+        out[j + 1] = out[j + 1].add(row).expect("add high");
+        let term = row.multiply(&neg_fx).expect("mul");
+        out[j] = out[j].add(&term).expect("add low");
+    }
+    while out.last().is_some_and(Polynomial::is_zero) {
+        out.pop();
+    }
+    out
+}
+
+fn assert_field_rr<F: FieldBuffer>(roots: &[Polynomial<F>], max_degree: usize) {
+    // Cofactor `1 + X * Y` has `Q_cofactor(0, Y) = 1` (no constant root) and no
+    // polynomial root `f(X)` over any field.
+    let one = Polynomial::<F>::one().expect("one");
+    let x_poly = Polynomial::<F>::from_coefficients(&[Elem::<F>::ZERO, Elem::<F>::ONE]).expect("x");
+    let mut rows = vec![one, x_poly];
+    for f in roots {
+        rows = mul_y_linear(rows, f);
+    }
+    let limits = RothRuckensteinLimits::new(4096, 16);
+    let found = roth_ruckenstein_roots(&rows, max_degree, limits).expect("rr");
+    let mut unique = roots.to_vec();
+    unique.dedup();
+    assert_eq!(found.len(), unique.len());
+    for f in &unique {
+        assert!(found.contains(f), "missing expected root");
+        assert!(eval_bivariate_rows(&rows, f).is_zero());
+    }
+    let mut scratch = RothRuckensteinScratch::new();
+    let mut reused = Vec::new();
+    roth_ruckenstein_roots_into(&mut reused, &rows, max_degree, limits, &mut scratch)
+        .expect("rr into");
+    assert_eq!(reused, found);
+}
+
+#[test]
+fn roth_ruckenstein_extracts_odd_characteristic_and_extension_roots() {
+    // Single linear root + zero root + cubic root over Mersenne31.
+    let f0 = Polynomial::<Mersenne31>::zero();
+    let f1 = Polynomial::<Mersenne31>::from_coefficients(&[m31(7), m31(3).neg()]).expect("f1");
+    let f2 = Polynomial::<Mersenne31>::from_coefficients(&[m31(11), m31(0), m31(19).neg(), m31(5)])
+        .expect("f2");
+    assert_field_rr::<Mersenne31>(core::slice::from_ref(&f1), 1);
+    assert_field_rr::<Mersenne31>(&[f0, f1, f2], 3);
+
+    // QuadMersenne31 (odd-char extension field) and Goldilocks (64-bit prime).
+    let q0 = Polynomial::<QuadMersenne31>::from_coefficients(&[
+        Elem::<QuadMersenne31>::from_index(5).expect("q0c"),
+        Elem::<QuadMersenne31>::from_index(12).expect("q0x"),
+    ])
+    .expect("q0");
+    let q1 = Polynomial::<QuadMersenne31>::from_coefficients(&[
+        Elem::<QuadMersenne31>::from_index(99).expect("q1c"),
+        Elem::<QuadMersenne31>::from_index(3).expect("q1x"),
+        Elem::<QuadMersenne31>::from_index(2).expect("q1xx"),
+    ])
+    .expect("q1");
+    assert_field_rr::<QuadMersenne31>(&[q0, q1], 2);
+
+    let g0 = Polynomial::<Goldilocks>::from_coefficients(&[gld(9).neg(), gld(13)]).expect("g0");
+    let g1 = Polynomial::<Goldilocks>::from_coefficients(&[gld(101), gld(42).neg(), gld(7)])
+        .expect("g1");
+    assert_field_rr::<Goldilocks>(&[g0, g1], 2);
+
+    // Gf49 (char 7): Y-degree 7 exercises characteristic-7 binomial cancellation C(7, k) == 0.
+    let p7_one = Polynomial::<Gf49>::one().expect("one");
+    let mut char7_rows = vec![Polynomial::<Gf49>::zero(); 8];
+    let shift = Elem::<Gf49>::from_index(10).expect("t + 3");
+    let target = Polynomial::<Gf49>::from_coefficients(&[
+        shift,
+        Elem::<Gf49>::from_index(5).expect("5"),
+        Elem::<Gf49>::ONE,
+    ])
+    .expect("target");
+    // (Y - target)^7 = Y^7 - target^7 in characteristic 7.
+    let mut pow7 = p7_one.clone();
+    for _ in 0..7 {
+        pow7 = pow7.multiply(&target).expect("pow7");
+    }
+    char7_rows[0] = pow7.negated();
+    char7_rows[7] = p7_one;
+    let found_p7 =
+        roth_ruckenstein_roots(&char7_rows, 2, RothRuckensteinLimits::new(1024, 8)).expect("char7");
+    assert_eq!(found_p7, vec![target]);
 }

@@ -10,8 +10,9 @@ use fgf::binary::BinaryField;
 use fgf::{Elem, FieldElem};
 use oracles::{naive_evaluate, noise, noise_poly};
 use poly_ring::{
-    DuplicatePointError, eval::DomainScratch, eval::EvaluationDomain, eval::MultipointScratch,
-    eval::NewtonBasis, eval::interpolate_lagrange, eval::interpolate_newton,
+    ArbitraryDomainError, DuplicatePointError, eval::DomainScratch, eval::EvaluationDomain,
+    eval::MultipointScratch, eval::NewtonBasis, eval::NewtonScratch, eval::interpolate_lagrange,
+    eval::interpolate_newton, eval::interpolate_newton_scratch,
     internals::MULTIPOINT_LANE_STEP_CROSSOVER, poly::Polynomial,
 };
 
@@ -365,4 +366,94 @@ fn evaluation_domain_keeps_auto_traits() {
     }
     assert_auto_traits::<EvaluationDomain<Gf16>>();
     assert_auto_traits::<EvaluationDomain<Goldilocks>>();
+}
+
+#[test]
+fn evaluation_domain_vanishing_polynomial_matches_product() {
+    fn assert_vanishing<F: FieldBuffer>(domain: &EvaluationDomain<F>, outside: Elem<F>) {
+        let vanishing = domain.vanishing_polynomial().expect("vanishing polynomial");
+        let expected = NewtonBasis::new(domain.points())
+            .expect("distinct domain points")
+            .vanishing()
+            .clone();
+        assert_eq!(vanishing, expected);
+        assert_eq!(vanishing.degree(), Some(domain.len()));
+        assert_eq!(vanishing.leading_coefficient(), Some(Elem::<F>::ONE));
+        for &point in domain.points() {
+            assert!(vanishing.evaluate(point).is_zero());
+        }
+        assert!(!vanishing.evaluate(outside).is_zero());
+    }
+
+    let gf8_points = distinct_points::<Gf8B>(11, 0x3E10);
+    let gf8_domain = EvaluationDomain::<Gf8B>::arbitrary(gf8_points).expect("gf8 arbitrary");
+    assert_vanishing(&gf8_domain, Elem::<Gf8B>::from_raw(0xF0));
+
+    let m31_points = distinct_points::<Mersenne31>(15, 0x3E20);
+    let m31_domain = EvaluationDomain::<Mersenne31>::arbitrary(m31_points).expect("m31 arbitrary");
+    assert_vanishing(&m31_domain, Elem::<Mersenne31>::from_raw(1_000_003));
+
+    #[cfg(feature = "fft")]
+    {
+        let subspace = EvaluationDomain::<Gf8B>::additive_subspace(16).expect("subspace");
+        assert_vanishing(&subspace, Elem::<Gf8B>::from_raw(0x25));
+
+        let coset = EvaluationDomain::<Gf8B>::affine_coset(16, Elem::<Gf8B>::from_raw(0x41))
+            .expect("coset");
+        assert_vanishing(&coset, Elem::<Gf8B>::ZERO);
+
+        let custom_basis = [
+            Elem::<Gf16>::from_raw(0x0013),
+            Elem::<Gf16>::from_raw(0x0107),
+            Elem::<Gf16>::from_raw(0x1021),
+        ];
+        let custom = EvaluationDomain::<Gf16>::additive_subspace_with_basis(8, &custom_basis)
+            .expect("custom basis");
+        assert_vanishing(&custom, Elem::<Gf16>::from_raw(0x0002));
+    }
+}
+
+#[test]
+fn newton_scratch_matches_newton_basis_and_rejects_duplicates() {
+    fn assert_field<F: FieldBuffer>(seed: u64) {
+        let mut scratch = NewtonScratch::<F>::new(0).expect("empty scratch");
+        let mut output = Polynomial::<F>::zero();
+        for len in [1, 2, 5, 8, 12] {
+            let points = distinct_points::<F>(len, seed + len as u64);
+            let values = noise::<F>(len, seed + 100 + len as u64);
+            interpolate_newton_scratch(&mut output, &points, &values, &mut scratch)
+                .expect("newton scratch");
+            let expected = interpolate_newton::<F>(&points, &values).expect("newton");
+            assert_eq!(output, expected);
+            for (&point, &value) in points.iter().zip(&values) {
+                assert_eq!(output.evaluate(point), value);
+            }
+        }
+
+        let sized = NewtonScratch::<F>::new(8).expect("sized scratch");
+        let _ = sized.clone();
+        let mut default_scratch = NewtonScratch::<F>::default();
+        let points = distinct_points::<F>(4, seed + 500);
+        let values = noise::<F>(4, seed + 600);
+        interpolate_newton_scratch(&mut output, &points, &values, &mut default_scratch)
+            .expect("default scratch");
+        let saved = output.clone();
+
+        let duplicate = [points[0], points[1], points[2], points[1]];
+        let err =
+            interpolate_newton_scratch(&mut output, &duplicate, &values, &mut default_scratch)
+                .unwrap_err();
+        assert_eq!(
+            err,
+            ArbitraryDomainError::DuplicatePoint(DuplicatePointError {
+                first: 1,
+                second: 3,
+            })
+        );
+        assert_eq!(output, saved, "duplicate rejection leaves output untouched");
+    }
+
+    assert_field::<Gf8B>(0x3F00);
+    assert_field::<Mersenne31>(0x4F00);
+    assert_field::<Goldilocks>(0x5F00);
 }

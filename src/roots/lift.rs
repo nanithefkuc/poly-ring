@@ -14,11 +14,13 @@
 //! ([`DEFAULT_ROTH_RUCKENSTEIN_CROSSOVER`]) and composes the AFFT batched
 //! product through `butterfly-fft` (hence its `fft` feature gate).
 
-//! Both backends run over binary extension fields only.
+//! Roth–Ruckenstein runs over any [`fgf::FieldBuffer`] finite field (binary
+//! or odd characteristic); Alekhnovich requires binary extension fields (`fft`).
 
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+#[cfg(feature = "fft")]
 use fgf::binary::BinaryField;
 use fgf::{Elem, FieldBuffer, FieldElem};
 
@@ -30,11 +32,13 @@ use crate::error::{
 use crate::poly::Polynomial;
 #[cfg(feature = "fft")]
 use crate::poly::PolynomialProductScratch;
-use crate::poly::binomial_odd;
+use crate::poly::binomial;
 #[cfg(feature = "fft")]
 use crate::poly::substitute_y_affine_rows_truncated_into;
 
-use super::equal_degree::{BinaryRootScratch, binary_field_roots_into};
+#[cfg(feature = "fft")]
+use super::equal_degree::binary_field_roots_into;
+use super::equal_degree::{BinaryRootScratch, base_field_roots_dispatch_into};
 
 /// Caller-provided limits for Roth–Ruckenstein prefix lifting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +179,7 @@ impl<F: FieldBuffer> Frame<F> {
 ///
 /// Panics when the coefficient-prefix or frame-stack layout for
 /// `max_degree + 1` coefficients is not representable.
-pub fn roth_ruckenstein_roots<F: BinaryField + FieldBuffer>(
+pub fn roth_ruckenstein_roots<F: FieldBuffer>(
     rows: &[Polynomial<F>],
     max_degree: usize,
     limits: RothRuckensteinLimits,
@@ -205,7 +209,7 @@ pub fn roth_ruckenstein_roots<F: BinaryField + FieldBuffer>(
 // A faithful lift of gs-engine's iterative prefix lifting; the explicit
 // frame loop reads as one traversal.
 #[allow(clippy::too_many_lines)]
-pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
+pub fn roth_ruckenstein_roots_into<F: FieldBuffer>(
     output: &mut Vec<Polynomial<F>>,
     rows: &[Polynomial<F>],
     max_degree: usize,
@@ -388,12 +392,12 @@ pub fn roth_ruckenstein_roots_into<F: BinaryField + FieldBuffer>(
         }
     }
 
-    output.sort_by(|left, right| compare_polynomials::<F>(left, right));
+    output.sort_unstable_by(|left, right| compare_polynomials::<F>(left, right));
     output.dedup();
     Ok(())
 }
 
-fn fill_frame_roots<F: BinaryField + FieldBuffer>(
+fn fill_frame_roots<F: FieldBuffer>(
     transformed: &[Polynomial<F>],
     coeffs: &mut Vec<Elem<F>>,
     constant_y: &mut Polynomial<F>,
@@ -401,7 +405,7 @@ fn fill_frame_roots<F: BinaryField + FieldBuffer>(
     roots: &mut Vec<Elem<F>>,
 ) -> Result<(), AllocationError> {
     constant_y_polynomial_into(transformed, coeffs, constant_y)?;
-    let all_roots = binary_field_roots_into(roots, constant_y, field_roots)?;
+    let all_roots = base_field_roots_dispatch_into(roots, constant_y, field_roots)?;
     debug_assert!(!all_roots);
     Ok(())
 }
@@ -594,10 +598,11 @@ fn rows_substitute_y_linear_into<F: FieldBuffer>(
             continue;
         }
         for target_y in 0..=source_y {
-            if !binomial_odd(source_y, target_y) {
+            let factor = binomial::<F>(source_y, target_y);
+            if factor.is_zero() {
                 continue;
             }
-            let scale = powers[source_y - target_y];
+            let scale = powers[source_y - target_y].mul(factor);
             if scale.is_zero() {
                 continue;
             }

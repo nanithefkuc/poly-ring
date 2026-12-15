@@ -1122,6 +1122,13 @@ fn hermite_retained_weights_and_crt_reservations_are_fallible() {
 #[test]
 fn linearized_root_output_reservation_is_fallible() {
     let polynomial = Polynomial::<Gf8B>::from_coefficients(&[b(0), b(1), b(1)]).unwrap();
+    // Warm the process-wide `simdispatch` backend cache outside the 2-byte
+    // allocation trap (`std::env::var("SIMD_BACKEND")` may allocate 2 bytes
+    // once for `"v2"`/`"v3"` on its first read).
+    assert_eq!(
+        poly_ring::roots::linearized_roots(&polynomial, b(0)).unwrap(),
+        vec![b(0), b(1)]
+    );
     let result = reject_matching(2 * size_of::<Elem<Gf8B>>(), 0, || {
         poly_ring::roots::linearized_roots(&polynomial, b(0))
     });
