@@ -54,7 +54,7 @@
 //!   root lifting.
 //! - [`derivative`] and [`jet`] — prepared Hasse derivatives of one fixed
 //!   order, and the truncated Taylor translation `f(a + T) mod T^s`.
-//! - [`internals`] — feature-gated re-export-only facade for the unstable
+//! - `internals` — feature-gated re-export-only facade for the unstable
 //!   benchmarking surface: measured crossovers, backend classes, and pure
 //!   strategy selectors.
 //!
@@ -69,6 +69,7 @@
 //! | default (`std`, `simd`, `fft`) | full ring, transforms, Hasse plans, roots |
 //! | `std` | `fgf`, `gfm`, and `butterfly-fft` runtime support |
 //! | `simd` | `fgf`, `gfm`, and `butterfly-fft` architecture kernels; implies `std` |
+//! | `simd512` | propagates `simd512` across `fgf`, `gfm`, and `butterfly-fft`; implies `simd` |
 //! | `--no-default-features` | `no_std` plus `alloc` core ring with `gfm`: gcd/EEA, division, Chien, Horner, Hasse plans, sparse multivariate arithmetic, power series; no `butterfly-fft` |
 //! | `fft` | structured evaluation, additive and multiplicative product transforms, and transform-backed lifting; works without `std` |
 //! | `internals` | this crate's own unstable benchmarking surface, never `fgf`'s; no compatibility promise |

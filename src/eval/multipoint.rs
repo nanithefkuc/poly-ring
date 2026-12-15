@@ -112,6 +112,14 @@ impl<F: FieldBuffer> PreparedArbitrary<F> {
         evaluate_with_tree_into(values, polynomial, points, Some(&self.tree), scratch)
     }
 
+    /// Monic vanishing polynomial `∏(X − α_i)` over the prepared support.
+    pub(crate) fn vanishing_polynomial(&self) -> Result<Polynomial<F>, AllocationError> {
+        let mut out = Polynomial::zero();
+        let root = self.tree.last().expect("nonempty tree");
+        out.try_assign_from(&root.polynomial)?;
+        Ok(out)
+    }
+
     /// Interpolate the minimal-degree polynomial through `values` over this
     /// prepared support into `output`, reusing `scratch` with zero steady-state
     /// allocations.

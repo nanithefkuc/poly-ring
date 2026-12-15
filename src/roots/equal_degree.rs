@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use fgf::{Elem, Field, FieldBuffer, FieldElem};
 
-use crate::error::{AllocationError, RemainderError};
+use crate::error::{AllocationError, EqualDegreeFactorizationError, RemainderError};
 use crate::poly::Polynomial;
 
 use super::BaseFieldRoots;
@@ -106,35 +106,89 @@ impl<F: FieldBuffer> Default for BinaryRootScratch<F> {
 pub fn base_field_roots<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
 ) -> Result<BaseFieldRoots<Elem<F>>, AllocationError> {
-    if F::ORDER.is_power_of_two() {
-        let mut scratch = BinaryRootScratch::new();
-        let mut roots = Vec::new();
-        return if binary_field_roots_assuming_binary(&mut roots, polynomial, &mut scratch)? {
-            Ok(BaseFieldRoots::All)
-        } else {
-            Ok(BaseFieldRoots::Finite(roots))
-        };
-    }
-    if polynomial.is_zero() {
-        return Ok(BaseFieldRoots::All);
-    }
+    let mut scratch = BinaryRootScratch::new();
     let mut roots = Vec::new();
-    for entry in polynomial
-        .factor()
-        .map_err(crate::error::FactorizationError::into_allocation)?
-    {
-        if entry.factor.degree() == Some(1) {
-            roots.push(entry.factor.coefficient(0).neg());
-        }
+    if base_field_roots_dispatch_into(&mut roots, polynomial, &mut scratch)? {
+        Ok(BaseFieldRoots::All)
+    } else {
+        Ok(BaseFieldRoots::Finite(roots))
     }
-    roots.sort_by_key(|root| root.to_index());
+}
+
+/// Dispatch base-field root extraction across binary and odd-characteristic
+/// `FieldBuffer` implementations, reusing caller scratch.
+pub(super) fn base_field_roots_dispatch_into<F: FieldBuffer>(
+    roots: &mut Vec<Elem<F>>,
+    polynomial: &Polynomial<F>,
+    scratch: &mut BinaryRootScratch<F>,
+) -> Result<bool, AllocationError> {
+    if F::ORDER.is_power_of_two() {
+        return binary_field_roots_assuming_binary(roots, polynomial, scratch);
+    }
+    odd_field_roots_assuming_odd(roots, polynomial, scratch)
+}
+
+/// Base-field root extraction for odd-characteristic fields via
+/// `gcd(p, X^|F| - X)` and degree-1 Cantor–Zassenhaus splitting.
+fn odd_field_roots_assuming_odd<F: FieldBuffer>(
+    roots: &mut Vec<Elem<F>>,
+    polynomial: &Polynomial<F>,
+    scratch: &mut BinaryRootScratch<F>,
+) -> Result<bool, AllocationError> {
+    scratch.recycle_factors();
+    roots.clear();
+    let Some(degree) = polynomial.degree() else {
+        return Ok(true);
+    };
+    if degree == 0 {
+        return Ok(false);
+    }
+
+    scratch
+        .x
+        .assign_coefficients(&[Elem::<F>::ZERO, Elem::<F>::ONE])?;
+    pow_x_field_order_mod(scratch, polynomial)?;
+    scratch.vanishing.try_assign_from(&scratch.pow_result)?;
+    scratch.vanishing.sub_assign(&scratch.x)?;
+    gcd_into(
+        polynomial,
+        &scratch.vanishing,
+        &mut scratch.base_factor,
+        &mut scratch.gcd_left,
+        &mut scratch.gcd_right,
+        &mut scratch.gcd_rem,
+        &mut scratch.quot,
+    )?;
+    let base_degree = scratch.base_factor.degree().unwrap_or(0);
+    if base_degree == 0 {
+        return Ok(false);
+    }
+    if base_degree == 1 {
+        reserve_elements(roots, 1, "base-field roots")?;
+        let linear = scratch.base_factor.coefficient(1);
+        debug_assert!(!linear.is_zero());
+        let root = scratch.base_factor.coefficient(0).neg().mul(linear.inv());
+        roots.push(root);
+        debug_assert!(polynomial.evaluate(root).is_zero());
+        return Ok(false);
+    }
+
+    let factors = scratch
+        .base_factor
+        .equal_degree_factorization(1)
+        .map_err(EqualDegreeFactorizationError::into_allocation)?;
+    reserve_elements(roots, factors.len(), "base-field roots")?;
+    for entry in factors {
+        roots.push(entry.coefficient(0).neg());
+    }
+    roots.sort_unstable_by_key(|root| root.to_index());
     roots.dedup();
     debug_assert!(
         roots
             .iter()
             .all(|root| polynomial.evaluate(*root).is_zero())
     );
-    Ok(BaseFieldRoots::Finite(roots))
+    Ok(false)
 }
 
 /// Write every distinct base-field root of a characteristic-two polynomial
@@ -220,7 +274,7 @@ fn binary_field_roots_assuming_binary<F: FieldBuffer>(
         outcome?;
     }
 
-    roots.sort_by_key(|root| root.to_index());
+    roots.sort_unstable_by_key(|root| root.to_index());
     roots.dedup();
     debug_assert!(
         roots

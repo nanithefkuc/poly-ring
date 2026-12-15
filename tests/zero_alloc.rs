@@ -10,7 +10,8 @@ use fgf::{Elem, FieldElem};
 use fields::{Gf8B, Gf12, Gf16, Goldilocks, Mersenne31};
 use poly_ring::{
     eval::DomainScratch, eval::EvaluationDomain, eval::MultiplicityPlan, eval::MultipointScratch,
-    eval::RemainderTree, poly::ConvolutionScratch, poly::EeaScratch, poly::Polynomial,
+    eval::NewtonScratch, eval::RemainderTree, eval::interpolate_newton,
+    eval::interpolate_newton_scratch, poly::ConvolutionScratch, poly::EeaScratch, poly::Polynomial,
     poly::TruncatedEea, poly::multiply_rows_into, poly::truncated_eea, poly::truncated_eea_into,
     roots::BinaryRootScratch, roots::ChienScratch, roots::RothRuckensteinLimits,
     roots::RothRuckensteinScratch,
@@ -872,4 +873,64 @@ fn truncated_eea_into_and_divide_exact_into_are_zero_alloc_steady_state() {
     );
     assert_eq!(quotient, factor_a);
     assert!(remainder.is_zero());
+}
+
+#[test]
+fn newton_scratch_is_zero_alloc_steady_state() {
+    fn check<F: FieldBuffer>(seed: u64) {
+        let len = 8;
+        let points: Vec<Elem<F>> = (0..len)
+            .map(|idx| {
+                noise::<F>(1, seed + idx as u64 + 1)
+                    .evaluate(Elem::<F>::ZERO)
+                    .add(Elem::<F>::from_index(idx as u128 + 1).expect("point"))
+            })
+            .collect();
+        let values_a: Vec<Elem<F>> = (0..len)
+            .map(|idx| noise::<F>(1, seed + 100 + idx as u64).coefficient(0))
+            .collect();
+        let values_b: Vec<Elem<F>> = (0..len)
+            .map(|idx| noise::<F>(1, seed + 200 + idx as u64).coefficient(0))
+            .collect();
+
+        // Resolve the process-wide field backend cache outside the counted region
+        // (`fgf`'s LazyLock may read `SIMD_BACKEND` once per process).
+        let _ = std::hint::black_box(fgf::backend_for::<F>());
+
+        let mut scratch = NewtonScratch::<F>::new(len).expect("newton scratch");
+        let mut output = Polynomial::<F>::zero();
+        output.resize_coefficients(len).expect("output reserve");
+        output.set_zero();
+
+        assert_eq!(
+            count_allocations(|| {
+                interpolate_newton_scratch(&mut output, &points, &values_a, &mut scratch)
+                    .expect("first scratch newton");
+            }),
+            0,
+            "pre-reserved NewtonScratch must not allocate ({})",
+            core::any::type_name::<F>(),
+        );
+        assert_eq!(
+            output,
+            interpolate_newton(&points, &values_a).expect("ref a")
+        );
+
+        assert_eq!(
+            count_allocations(|| {
+                interpolate_newton_scratch(&mut output, &points, &values_b, &mut scratch)
+                    .expect("second scratch newton");
+            }),
+            0,
+            "reused NewtonScratch must not allocate ({})",
+            core::any::type_name::<F>(),
+        );
+        assert_eq!(
+            output,
+            interpolate_newton(&points, &values_b).expect("ref b")
+        );
+    }
+
+    check::<Gf16>(0x91);
+    check::<Mersenne31>(0x92);
 }

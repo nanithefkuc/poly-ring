@@ -86,6 +86,9 @@ trait StructuredPlan<F: FieldBuffer>: core::fmt::Debug + Send + Sync {
 
     /// Downcast target for `EvaluationDomain::transform_plan`.
     fn as_any(&self) -> &dyn Any;
+
+    /// Monic vanishing polynomial `∏(X − α_i)` over the structured domain.
+    fn vanishing_polynomial(&self) -> Result<Polynomial<F>, AllocationError>;
 }
 
 #[cfg(feature = "fft")]
@@ -119,6 +122,10 @@ impl<F: BinaryField + FieldBuffer> StructuredPlan<F> for TransformPlan<F> {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    fn vanishing_polynomial(&self) -> Result<Polynomial<F>, AllocationError> {
+        Polynomial::<F>::from_coefficients(&self.vanishing_polynomial())
     }
 }
 
@@ -164,6 +171,10 @@ impl<F: FieldBuffer> Structured<F> {
         self.plan
             .0
             .interpolate_into(output, values, &mut scratch.transform)
+    }
+
+    fn vanishing_polynomial(&self) -> Result<Polynomial<F>, AllocationError> {
+        self.plan.0.vanishing_polynomial()
     }
 }
 
@@ -245,6 +256,13 @@ impl<F: FieldBuffer> DomainKind<F> {
             Self::Structured(structured) => structured.interpolate_into(values, scratch, output),
         }
     }
+
+    fn vanishing_polynomial(&self) -> Result<Polynomial<F>, AllocationError> {
+        match self {
+            Self::Arbitrary(prepared) => prepared.vanishing_polynomial(),
+            Self::Structured(structured) => structured.vanishing_polynomial(),
+        }
+    }
 }
 
 #[cfg(not(feature = "fft"))]
@@ -281,6 +299,12 @@ impl<F: FieldBuffer> DomainKind<F> {
             Self::Arbitrary(prepared) => {
                 prepared.interpolate_into(values, &mut scratch.multipoint, output)
             }
+        }
+    }
+
+    fn vanishing_polynomial(&self) -> Result<Polynomial<F>, AllocationError> {
+        match self {
+            Self::Arbitrary(prepared) => prepared.vanishing_polynomial(),
         }
     }
 }
@@ -408,6 +432,16 @@ impl<F: FieldBuffer> EvaluationDomain<F> {
     ) -> Result<(), AllocationError> {
         self.kind
             .interpolate_into(values, &self.points, scratch, output)
+    }
+
+    /// Monic vanishing polynomial `∏(X − α_i)` over this domain's points.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AllocationError`] when the polynomial buffer cannot be
+    /// reserved.
+    pub fn vanishing_polynomial(&self) -> Result<Polynomial<F>, AllocationError> {
+        self.kind.vanishing_polynomial()
     }
 }
 

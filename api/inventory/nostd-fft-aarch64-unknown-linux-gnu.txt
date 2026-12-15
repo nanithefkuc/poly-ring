@@ -42,6 +42,7 @@ pub fn poly_ring::eval::EvaluationDomain<F>::interpolate_into(&self, &[fgf::fiel
 pub fn poly_ring::eval::EvaluationDomain<F>::is_empty(&self) -> bool
 pub fn poly_ring::eval::EvaluationDomain<F>::len(&self) -> usize
 pub fn poly_ring::eval::EvaluationDomain<F>::points(&self) -> &[fgf::field::Elem<F>]
+pub fn poly_ring::eval::EvaluationDomain<F>::vanishing_polynomial(&self) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::AllocationError>
 impl<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer> poly_ring::eval::EvaluationDomain<F>
 pub fn poly_ring::eval::EvaluationDomain<F>::additive_subspace(usize) -> core::result::Result<Self, poly_ring::AllocationError>
 pub fn poly_ring::eval::EvaluationDomain<F>::additive_subspace_with_basis(usize, &[fgf::field::Elem<F>]) -> core::result::Result<Self, poly_ring::SubspaceDomainError>
@@ -142,6 +143,22 @@ impl<F> core::marker::Unpin for poly_ring::eval::NewtonBasis<F> where alloc::vec
 impl<F> core::marker::UnsafeUnpin for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::marker::UnsafeUnpin, poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin
 impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::RefUnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe
 impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::NewtonBasis<F> where alloc::vec::Vec<fgf::field::Elem<F>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, alloc::vec::Vec<poly_ring::poly::Polynomial<F>>: core::panic::unwind_safe::UnwindSafe, poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe
+pub struct poly_ring::eval::NewtonScratch<F: fgf::field::FieldBuffer>
+impl<F: fgf::field::FieldBuffer> poly_ring::eval::NewtonScratch<F>
+pub fn poly_ring::eval::NewtonScratch<F>::new(usize) -> core::result::Result<Self, poly_ring::AllocationError>
+impl<F: core::clone::Clone + fgf::field::FieldBuffer> core::clone::Clone for poly_ring::eval::NewtonScratch<F>
+pub fn poly_ring::eval::NewtonScratch<F>::clone(&self) -> Self
+impl<F: core::fmt::Debug + fgf::field::FieldBuffer> core::fmt::Debug for poly_ring::eval::NewtonScratch<F>
+pub fn poly_ring::eval::NewtonScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<F: fgf::field::FieldBuffer> core::default::Default for poly_ring::eval::NewtonScratch<F>
+pub fn poly_ring::eval::NewtonScratch<F>::default() -> Self
+impl<F> core::marker::Freeze for poly_ring::eval::NewtonScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Freeze + core::marker::Freeze
+impl<F> core::marker::Send for poly_ring::eval::NewtonScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Send + core::marker::Send
+impl<F> core::marker::Sync for poly_ring::eval::NewtonScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Sync + core::marker::Sync
+impl<F> core::marker::Unpin for poly_ring::eval::NewtonScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::Unpin + core::marker::Unpin
+impl<F> core::marker::UnsafeUnpin for poly_ring::eval::NewtonScratch<F> where poly_ring::poly::Polynomial<F>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
+impl<F> core::panic::unwind_safe::RefUnwindSafe for poly_ring::eval::NewtonScratch<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
+impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::eval::NewtonScratch<F> where poly_ring::poly::Polynomial<F>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
 pub struct poly_ring::eval::RemainderScratch<F: poly_ring::poly::PolynomialField>
 impl<F: poly_ring::poly::PolynomialField> core::fmt::Debug for poly_ring::eval::RemainderScratch<F>
 pub fn poly_ring::eval::RemainderScratch<F>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -189,6 +206,7 @@ pub fn poly_ring::eval::evaluate_subspace_into<F: fgf::field::binary::BinaryFiel
 pub fn poly_ring::eval::interpolate_lagrange<F: fgf::field::FieldBuffer>(&[fgf::field::Elem<F>], &[fgf::field::Elem<F>]) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::ArbitraryDomainError>
 pub fn poly_ring::eval::interpolate_newton<F: fgf::field::FieldBuffer>(&[fgf::field::Elem<F>], &[fgf::field::Elem<F>]) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::ArbitraryDomainError>
 pub fn poly_ring::eval::interpolate_newton_into<F: fgf::field::FieldBuffer>(&mut poly_ring::poly::Polynomial<F>, &[fgf::field::Elem<F>], &[fgf::field::Elem<F>]) -> core::result::Result<(), poly_ring::ArbitraryDomainError>
+pub fn poly_ring::eval::interpolate_newton_scratch<F: fgf::field::FieldBuffer>(&mut poly_ring::poly::Polynomial<F>, &[fgf::field::Elem<F>], &[fgf::field::Elem<F>], &mut poly_ring::eval::NewtonScratch<F>) -> core::result::Result<(), poly_ring::ArbitraryDomainError>
 pub fn poly_ring::eval::interpolate_subspace<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&butterfly_fft::transform::plan::TransformPlan<F>, &[fgf::field::Elem<F>], &mut poly_ring::eval::TransformScratch) -> core::result::Result<poly_ring::poly::Polynomial<F>, poly_ring::AllocationError>
 pub fn poly_ring::eval::interpolate_subspace_into<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&mut poly_ring::poly::Polynomial<F>, &butterfly_fft::transform::plan::TransformPlan<F>, &[fgf::field::Elem<F>], &mut poly_ring::eval::TransformScratch) -> core::result::Result<(), poly_ring::AllocationError>
 pub mod poly_ring::jet
@@ -878,8 +896,8 @@ pub fn poly_ring::roots::binary_field_roots_into<F: fgf::field::FieldBuffer + fg
 pub fn poly_ring::roots::chien_roots<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer + fgf::field::HasGenerator>(&poly_ring::poly::Polynomial<F>) -> core::result::Result<poly_ring::roots::BaseFieldRoots<fgf::field::Elem<F>>, poly_ring::AllocationError>
 pub fn poly_ring::roots::chien_roots_into<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer + fgf::field::HasGenerator>(&mut alloc::vec::Vec<fgf::field::Elem<F>>, &poly_ring::poly::Polynomial<F>, &mut poly_ring::roots::ChienScratch<F>) -> core::result::Result<bool, poly_ring::AllocationError>
 pub fn poly_ring::roots::linearized_roots<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&poly_ring::poly::Polynomial<F>, fgf::field::Elem<F>) -> core::result::Result<alloc::vec::Vec<fgf::field::Elem<F>>, poly_ring::LinearizedRootError>
-pub fn poly_ring::roots::roth_ruckenstein_roots<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&[poly_ring::poly::Polynomial<F>], usize, poly_ring::roots::RothRuckensteinLimits) -> core::result::Result<alloc::vec::Vec<poly_ring::poly::Polynomial<F>>, poly_ring::RothRuckensteinError>
-pub fn poly_ring::roots::roth_ruckenstein_roots_into<F: fgf::field::binary::BinaryField + fgf::field::FieldBuffer>(&mut alloc::vec::Vec<poly_ring::poly::Polynomial<F>>, &[poly_ring::poly::Polynomial<F>], usize, poly_ring::roots::RothRuckensteinLimits, &mut poly_ring::roots::RothRuckensteinScratch<F>) -> core::result::Result<(), poly_ring::RothRuckensteinError>
+pub fn poly_ring::roots::roth_ruckenstein_roots<F: fgf::field::FieldBuffer>(&[poly_ring::poly::Polynomial<F>], usize, poly_ring::roots::RothRuckensteinLimits) -> core::result::Result<alloc::vec::Vec<poly_ring::poly::Polynomial<F>>, poly_ring::RothRuckensteinError>
+pub fn poly_ring::roots::roth_ruckenstein_roots_into<F: fgf::field::FieldBuffer>(&mut alloc::vec::Vec<poly_ring::poly::Polynomial<F>>, &[poly_ring::poly::Polynomial<F>], usize, poly_ring::roots::RothRuckensteinLimits, &mut poly_ring::roots::RothRuckensteinScratch<F>) -> core::result::Result<(), poly_ring::RothRuckensteinError>
 #[non_exhaustive] pub enum poly_ring::AlekhnovichError
 pub poly_ring::AlekhnovichError::Allocation(poly_ring::AllocationError)
 pub poly_ring::AlekhnovichError::ResourceLimit(poly_ring::ResourceLimitError)

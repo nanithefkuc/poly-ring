@@ -53,8 +53,8 @@ The minimum supported Rust version is 1.93, edition 2024.
 
 ```toml
 [dependencies]
-poly-ring = "=2.2.0"
-fgf = "=4.4.0"
+poly-ring = "=2.3.0"
+fgf = "=4.5.0"
 ```
 
 The exact `fgf` pin keeps one field-type copy across the graph; it tracks
@@ -64,8 +64,8 @@ For the portable `no_std` core ring without the transform feature:
 
 ```toml
 [dependencies]
-poly-ring = { version = "=2.2.0", default-features = false }
-fgf = { version = "=4.4.0", default-features = false }
+poly-ring = { version = "=2.3.0", default-features = false }
+fgf = { version = "=4.5.0", default-features = false }
 ```
 
 ## Quick start
@@ -160,6 +160,7 @@ prepared products use schoolbook and Karatsuba.
 | default (`std`, `simd`, `fft`) | full ring, transforms, Hasse plans, roots |
 | `std` | `fgf`, `gfm`, and `butterfly-fft` runtime support |
 | `simd` | `fgf`, `gfm`, and `butterfly-fft` architecture kernels; implies `std` |
+| `simd512` | propagates `simd512` across `fgf`, `gfm`, and `butterfly-fft`; implies `simd` |
 | `fft` | structured evaluation, additive and multiplicative product transforms, and transform-backed lifting; works without `std` |
 | `internals` | this crate's own unstable benchmarking surface, never `fgf`'s; no compatibility promise |
 
