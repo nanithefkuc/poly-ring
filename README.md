@@ -49,23 +49,21 @@ composition ring of linearized polynomials is out of scope.
 
 ## Installation
 
-The minimum supported Rust version is 1.93, edition 2024.
+The minimum supported Rust version is 1.93, edition 2024. Use compatible
+ecosystem releases so Cargo shares one `fgf` field type across crates:
 
 ```toml
 [dependencies]
-poly-ring = "=2.3.0"
-fgf = "=4.5.0"
+poly-ring = "2.3.0"
+fgf = "4.5.0"
 ```
-
-The exact `fgf` pin keeps one field-type copy across the graph; it tracks
-the release in `Cargo.toml`.
 
 For the portable `no_std` core ring without the transform feature:
 
 ```toml
 [dependencies]
-poly-ring = { version = "=2.3.0", default-features = false }
-fgf = { version = "=4.5.0", default-features = false }
+poly-ring = { version = "2.3.0", default-features = false }
+fgf = { version = "4.5.0", default-features = false }
 ```
 
 ## Quick start
