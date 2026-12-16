@@ -40,18 +40,16 @@ fft = ["dep:butterfly-fft"]
 internals = []
 
 [dependencies]
-# Field arithmetic and packed-buffer vector kernels, taken from the registry
-# at an exact release: a floating dependency is a format-break risk when the
-# dependency feeds wire bytes. Every consumer resolves this same release so
-# one `fgf` compiles.
-fgf = { version = "=4.5.0", default-features = false }
+# Field arithmetic and packed-buffer vector kernels, declared with a SemVer
+# caret floor so Cargo unifies one `fgf` release across consumers.
+fgf = { version = "4.5.0", default-features = false }
 # GF(2) elimination for subspace-basis independence and the linearized/affine
 # root solver, composed (never re-implemented) through `gfm::bits`. Types from
 # this crate never appear in the public API.
-gfm = { version = "=2.2.3", default-features = false }
+gfm = { version = "2.2.3", default-features = false }
 # Additive-FFT transforms for subspace/coset domains, composed (never
 # re-implemented) under the default-on `fft` feature.
-butterfly-fft = { version = "=2.0.7", optional = true, default-features = false }
+butterfly-fft = { version = "2.0.7", optional = true, default-features = false }
 
 [dev-dependencies]
 # Tests and benches exercise the unstable internals facade directly; a
@@ -65,7 +63,7 @@ criterion = { version = "0.8", default-features = false, features = ["cargo_benc
 lambdaworks-math = "0.13"
 proptest = { version = "1", default-features = false, features = ["std"] }
 # Hasse competitor panel only (BENCHMARKS.md); never a runtime dependency.
-winter-math = "=0.13.1"
+winter-math = "0.13.1"
 
 [[bench]]
 name = "poly"

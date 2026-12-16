@@ -2,7 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## [Unreleased]
+
+### Added
+
+- `MultiIndex::checked_sub` performs checked componentwise exponent subtraction,
+  returning `None` on underflow.
+- `MonomialOrder::compare` ranks two `MultiIndex` exponents directly across
+  `Lex`, `GradedLex`, and `Weighted` orders (using exact `(carries, low)`
+  weighted dot-product comparison and reverse lexicographic tie-breaking).
+
+### Changed
+
+- Relaxed `Cargo.toml` dependencies from exact (`=`) pins to three-component
+  SemVer caret floors (`fgf = "4.5.0"`, `gfm = "2.2.3"`,
+  `butterfly-fft = "2.0.7"`, and dev-only `winter-math = "0.13.1"`).
 
 ## [2.3.0] - 2026-12-15
 

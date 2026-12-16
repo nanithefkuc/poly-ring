@@ -29,8 +29,8 @@ run `just --list` for the exact recipe surface:
 - `just validate` / `just validate <check>` — full PR gate or a single check
   (`lint`, `doc`, `deps`, `features`, `miri`, `coverage`, `api`, `msrv`,
   `cross`, `package`, `publish-dry`).
-- `just api-update` — regenerate the committed `api/` inventory (only inside
-  an authorized API change).
+- `just api-update` — regenerate `api/` inventory (authorized API change only).
+- `just release-preflight <X.Y.Z> [BASE]` — advisory `release:*` Issue/PR audit (`U9`).
 - `just bench <mode> [ARGS]` — crate benchmarks (pin to `ETALE_CORE` under
   `etale-bench` per `B2`); modes in `scripts/bench.sh`.
 

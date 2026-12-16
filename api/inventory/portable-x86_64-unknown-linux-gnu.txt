@@ -222,6 +222,8 @@ pub enum poly_ring::poly::MonomialOrder<const N: usize>
 pub poly_ring::poly::MonomialOrder::GradedLex
 pub poly_ring::poly::MonomialOrder::Lex
 pub poly_ring::poly::MonomialOrder::Weighted([usize; N])
+impl<const N: usize> poly_ring::poly::MonomialOrder<N>
+pub fn poly_ring::poly::MonomialOrder<N>::compare(&self, &poly_ring::poly::MultiIndex<N>, &poly_ring::poly::MultiIndex<N>) -> core::cmp::Ordering
 impl<const N: usize> core::clone::Clone for poly_ring::poly::MonomialOrder<N>
 pub fn poly_ring::poly::MonomialOrder<N>::clone(&self) -> Self
 impl<const N: usize> core::clone::TrivialClone for poly_ring::poly::MonomialOrder<N>
@@ -420,6 +422,7 @@ impl<F> core::panic::unwind_safe::UnwindSafe for poly_ring::poly::ModulusScratch
 pub struct poly_ring::poly::MultiIndex<const N: usize>(_)
 impl<const N: usize> poly_ring::poly::MultiIndex<N>
 pub fn poly_ring::poly::MultiIndex<N>::checked_add(&self, &Self) -> core::option::Option<Self>
+pub fn poly_ring::poly::MultiIndex<N>::checked_sub(&self, &Self) -> core::option::Option<Self>
 pub const fn poly_ring::poly::MultiIndex<N>::exponents(&self) -> &[usize; N]
 pub const fn poly_ring::poly::MultiIndex<N>::new([usize; N]) -> Self
 pub fn poly_ring::poly::MultiIndex<N>::total_degree(&self) -> u128

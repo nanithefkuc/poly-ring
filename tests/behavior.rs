@@ -63,6 +63,8 @@ mod lift_divide_conquer;
 mod lifting_reuse;
 #[path = "behavior/linearized_edges.rs"]
 mod linearized_edges;
+#[path = "behavior/monomial.rs"]
+mod monomial;
 #[path = "behavior/multiplicity.rs"]
 mod multiplicity;
 #[path = "behavior/multiplicity_edges.rs"]

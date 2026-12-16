@@ -41,7 +41,7 @@ generate() {
         local entry flags
         for entry in "${configs[@]}"; do flags="${entry#*|}"; printf 'config %s%s\n' "${entry%%|*}" "${flags:+ ${flags}}"; done
     } >"${out}/metadata.txt"
-    local failed=0 target config flags doc report versions dep metadata
+    local failed=0 target config flags doc report versions dep metadata compat_track
     for target in ${API_TARGETS}; do
         for entry in "${configs[@]}"; do
             config="${entry%%|*}"
@@ -99,7 +99,8 @@ generate() {
                 "${dep}" "${versions:-none}" >&2
             exit 1
         }
-        printf 'dependency %s %s\n' "${dep}" "${versions}"
+        compat_track=$(awk -F. '{ if ($1+0 > 0) print $1; else if ($2+0 > 0) print $1 "." $2; else print $0 }' <<<"${versions}")
+        printf 'dependency %s %s\n' "${dep}" "${compat_track}"
     done < <(grep -h '^reexport ' "${out}"/inventory/*.txt | sed 's/^reexport [^=]*= //' | cut -d: -f1 | sort -u) >>"${out}/metadata.txt"
     if [[ "${API_PATHS_MODE}" == report ]]; then cat "${out}/paths.txt"; else tail -n 1 "${out}/paths.txt"; fi
     for entry in "${configs[@]}"; do

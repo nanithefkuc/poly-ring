@@ -42,6 +42,17 @@ impl<const N: usize> MultiIndex<N> {
         Some(Self(summed))
     }
 
+    /// The componentwise difference, or `None` when any component of `rhs`
+    /// exceeds the corresponding component of `self`.
+    #[must_use]
+    pub fn checked_sub(&self, rhs: &Self) -> Option<Self> {
+        let mut difference = [0_usize; N];
+        for (index, (left, right)) in self.0.iter().zip(rhs.0.iter()).enumerate() {
+            difference[index] = left.checked_sub(*right)?;
+        }
+        Some(Self(difference))
+    }
+
     /// The sum of all exponents: the total degree of the monomial.
     ///
     /// The sum is computed in `u128`, so it is exact for every representable
@@ -65,7 +76,8 @@ pub struct Term<F: FieldBuffer, const N: usize> {
 /// A monomial ranking.
 ///
 /// Storage order inside [`crate::poly::SparsePolynomial`] never depends on
-/// this choice; orders matter only where a caller asks for a leading term.
+/// this choice; orders govern [`Self::compare`] and
+/// [`crate::poly::SparsePolynomial::leading_term`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonomialOrder<const N: usize> {
     /// Pure lexicographic from variable 0: `X0` dominates everything.
@@ -83,10 +95,18 @@ impl<const N: usize> MonomialOrder<N> {
     /// Rank `a` against `b`: [`Ordering::Greater`] means `a` is the larger
     /// monomial under this order.
     ///
-    /// Total degrees are computed exactly in `u128`. A weighted dot product
-    /// that exceeds `u128` is compared as an exact `(carry, low)` pair, so
-    /// two overflowing totals never tie by saturation.
-    pub(crate) fn compare(&self, a: &MultiIndex<N>, b: &MultiIndex<N>) -> Ordering {
+    /// - [`Self::Lex`]: compares exponent slices lexicographically from
+    ///   variable `0` upward (`X0` dominates).
+    /// - [`Self::GradedLex`]: compares exact `u128` total degrees first, then
+    ///   compares exponent slices lexicographically from variable `0`.
+    /// - [`Self::Weighted`]: compares the weighted dot product
+    ///   `weights · exponents` as an exact `(carries, low)` `(usize, u128)`
+    ///   pair so overflowing totals never tie by saturation, then breaks ties
+    ///   by comparing exponents in reverse from variable `N − 1` down to `0`
+    ///   (matching [`crate::poly::WeightedTerm`] for `[1, y_weight]`, where
+    ///   the larger `Y` degree wins). Zero weights are allowed.
+    #[must_use]
+    pub fn compare(&self, a: &MultiIndex<N>, b: &MultiIndex<N>) -> Ordering {
         match self {
             Self::Lex => a.exponents().cmp(b.exponents()),
             Self::GradedLex => {
