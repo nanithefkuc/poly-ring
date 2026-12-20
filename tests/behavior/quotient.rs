@@ -135,3 +135,85 @@ fn general_composition_agrees_after_evaluation() {
         outer.evaluate(inner.evaluate(point))
     );
 }
+
+#[test]
+fn barrett_modulus_plan_matches_direct_division_across_fields() {
+    fn check<F: fgf::FieldBuffer>(seed: u64) {
+        for degree in [32_usize, 47, 70] {
+            let mut modulus = crate::oracles::noise_poly::<F>(degree + 1, seed + degree as u64);
+            modulus
+                .set_coefficient(degree, fgf::FieldElem::ONE)
+                .expect("monic");
+            let plan = ModulusPlan::new(&modulus).expect("plan");
+            let mut scratch = ModulusScratch::new();
+            let left = crate::oracles::noise_poly::<F>(degree + 5, seed + 100);
+            let right = crate::oracles::noise_poly::<F>(degree - 1, seed + 200);
+            let huge = crate::oracles::noise_poly::<F>(2 * degree + 11, seed + 300);
+
+            assert_eq!(
+                plan.reduce(&left).expect("reduce"),
+                left.remainder(&modulus).expect("direct")
+            );
+            assert_eq!(
+                plan.reduce(&huge).expect("reduce huge"),
+                huge.remainder(&modulus).expect("direct huge")
+            );
+            let mut out = Polynomial::zero();
+            plan.multiply_into(&left, &right, &mut scratch, &mut out)
+                .expect("mul");
+            assert_eq!(
+                out,
+                left.multiply(&right)
+                    .expect("prod")
+                    .remainder(&modulus)
+                    .expect("rem")
+            );
+            plan.square_into(&left, &mut scratch, &mut out)
+                .expect("square");
+            assert_eq!(
+                out,
+                left.multiply(&left)
+                    .expect("sq")
+                    .remainder(&modulus)
+                    .expect("rem")
+            );
+            let mut pow_out = Polynomial::zero();
+            plan.pow_into(&left, 13, &mut scratch, &mut pow_out)
+                .expect("pow");
+            assert_eq!(pow_out, left.pow_mod(13, &modulus).expect("pow_mod"));
+            let outer = crate::oracles::noise_poly::<F>(5, seed + 400);
+            let mut comp_out = Polynomial::zero();
+            plan.compose_into(&outer, &right, &mut scratch, &mut comp_out)
+                .expect("compose");
+            assert_eq!(
+                comp_out,
+                outer
+                    .compose(&right)
+                    .expect("comp")
+                    .remainder(&modulus)
+                    .expect("rem")
+            );
+        }
+    }
+    check::<Mersenne31>(0x7000);
+    check::<crate::fields::Goldilocks>(0x7100);
+    check::<crate::fields::Gf8B>(0x7200);
+    check::<crate::fields::Gf16>(0x7300);
+}
+
+#[test]
+fn char2_square_into_matches_multiply_across_packed_thresholds() {
+    fn check<F: fgf::FieldBuffer>(seed: u64) {
+        for count in [1_usize, 2, 7, 8, 15, 16, 17, 33, 64] {
+            let p = crate::oracles::noise_poly::<F>(count, seed + count as u64);
+            let mut squared = Polynomial::zero();
+            let mut expected = Polynomial::zero();
+            p.square_into(&mut squared).expect("square_into");
+            p.multiply_into(&p, &mut expected).expect("multiply_into");
+            assert_eq!(squared, expected, "count={count} over {}", F::NAME);
+        }
+    }
+    check::<crate::fields::Gf8B>(0x8100);
+    check::<crate::fields::Gf16>(0x8200);
+    check::<crate::fields::Gf64>(0x8300);
+}

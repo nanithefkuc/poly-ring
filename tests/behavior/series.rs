@@ -10,7 +10,7 @@ use crate::oracles;
 use oracles::{naive_series_inverse, noise, noise_unit, reference_berlekamp_massey};
 
 fn assert_series_identities<F: FieldBuffer>() {
-    for (len, t) in [(8, 8), (17, 16), (33, 40), (64, 63)] {
+    for (len, t) in [(8, 8), (17, 16), (33, 40), (64, 63), (129, 130)] {
         let unit = noise_unit::<F>(len, 0x5EED_1000 + len as u64);
         let inverse = unit.inverse_mod_x_power(t).expect("series inverse");
         // Defining identity by an independent truncated multiply: the
@@ -206,7 +206,7 @@ fn prime_series_inverse_matches_the_geometric_series() {
 #[test]
 fn prime_series_identities_hold() {
     fn check<F: FieldBuffer>() {
-        for (len, t) in [(8, 8), (17, 16), (33, 40), (64, 63)] {
+        for (len, t) in [(8, 8), (17, 16), (33, 40), (64, 63), (129, 130)] {
             let unit = noise_unit::<F>(len, 0x5EED_3000 + len as u64);
             let inverse = unit.inverse_mod_x_power(t).expect("series inverse");
             assert_eq!(
@@ -236,4 +236,89 @@ fn prime_series_identities_hold() {
     check::<Mersenne31>();
     check::<Goldilocks>();
     check::<QuadMersenne31>();
+}
+
+#[test]
+fn gf32_dense_series_inverse_uses_convolution_scratch() {
+    let unit = noise_unit::<Gf32>(520, 0x5EED_5000);
+    let inverse = unit.inverse_mod_x_power(520).expect("gf32 inverse");
+    let identity = unit
+        .multiply_truncated(&inverse, 520)
+        .expect("identity product");
+    assert_eq!(identity, Polynomial::<Gf32>::one().expect("one"));
+}
+
+#[test]
+fn truncated_eea_right_matches_full_truncated_eea_across_fields() {
+    fn check<F: FieldBuffer>() {
+        for t in [4, 8, 12] {
+            let syndrome = oracles::noise_poly::<F>(2 * t, 0x5EED_4000 + t as u64);
+            let x_to_t = monomial::<F>(2 * t);
+            let full = truncated_eea(&x_to_t, &syndrome, t).expect("full eea");
+            let right =
+                poly_ring::poly::truncated_eea_right(&x_to_t, &syndrome, t).expect("right eea");
+            assert_eq!(right.remainder, full.remainder);
+            assert_eq!(right.b_cofactor, full.b_cofactor);
+        }
+        let a = oracles::noise_poly::<F>(19, 0x5EED_4100);
+        let b = oracles::noise_poly::<F>(13, 0x5EED_4101);
+        let full = truncated_eea(&a, &b, 3).expect("full eea");
+        let right = poly_ring::poly::truncated_eea_right(&a, &b, 3).expect("right eea");
+        assert_eq!(right.remainder, full.remainder);
+        assert_eq!(right.b_cofactor, full.b_cofactor);
+
+        let small = oracles::noise_poly::<F>(2, 0x5EED_4102);
+        let right_small =
+            poly_ring::poly::truncated_eea_right(&a, &small, 4).expect("right eea small");
+        assert_eq!(right_small.remainder, small);
+        assert_eq!(right_small.b_cofactor, Polynomial::one().expect("one"));
+    }
+    check::<Gf8B>();
+    check::<Gf16>();
+    check::<Gf32>();
+    check::<Mersenne31>();
+    check::<Goldilocks>();
+}
+
+#[test]
+fn series_inverse_matches_naive_across_conv_crossovers() {
+    fn check<F: FieldBuffer>() {
+        for t in [1, 2, 17, 63, 64, 65, 130, 300] {
+            let unit = noise_unit::<F>(t.min(200), 0x5EED_5000 + t as u64);
+            let inverse = unit.inverse_mod_x_power(t).expect("series inverse");
+            assert_eq!(
+                unit.multiply_truncated(&inverse, t).expect("identity"),
+                Polynomial::<F>::one().expect("one"),
+                "t = {t} over {}",
+                F::NAME
+            );
+            assert_eq!(
+                inverse,
+                naive_series_inverse(&unit, t),
+                "t = {t} over {}",
+                F::NAME
+            );
+        }
+    }
+    check::<Gf8B>();
+    check::<crate::fields::Gf64>();
+    check::<Mersenne31>();
+    check::<Goldilocks>();
+}
+
+#[test]
+fn eea_defaults_match_zero_and_new() {
+    let full_default = poly_ring::poly::TruncatedEea::<Gf8B>::default();
+    assert_eq!(full_default, poly_ring::poly::TruncatedEea::zero());
+
+    let mut right_out = poly_ring::poly::TruncatedEeaRight::<Gf8B>::default();
+    assert_eq!(right_out, poly_ring::poly::TruncatedEeaRight::zero());
+
+    let mut scratch = poly_ring::poly::EeaScratch::<Gf8B>::default();
+    let x_to_t = monomial::<Gf8B>(12);
+    let syndrome = oracles::noise_poly::<Gf8B>(12, 0x5EED_6000);
+    poly_ring::poly::truncated_eea_right_into(&x_to_t, &syndrome, 6, &mut scratch, &mut right_out)
+        .expect("right eea into");
+    let expected = poly_ring::poly::truncated_eea_right(&x_to_t, &syndrome, 6).expect("right eea");
+    assert_eq!(right_out, expected);
 }

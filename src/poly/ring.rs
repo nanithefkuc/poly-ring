@@ -11,7 +11,7 @@ use crate::fields::characteristic;
 use crate::geometry::checked_product;
 
 use super::dense::Polynomial;
-use super::karatsuba::{KARATSUBA_CROSSOVER, karatsuba_multiply};
+use super::karatsuba::{karatsuba_crossover, karatsuba_multiply};
 use super::monomial::embed_integer;
 
 impl<F: FieldBuffer> Polynomial<F> {
@@ -22,7 +22,25 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
     pub fn add_assign(&mut self, other: &Self) -> Result<(), AllocationError> {
-        self.add_scaled_assign(Elem::<F>::ONE, other)
+        let source = other.as_packed();
+        if source.is_empty() {
+            return Ok(());
+        }
+        self.resize_coefficients(other.coefficient_count())?;
+        let destination = &mut self.coefficients[..source.len()];
+        if use_packed_kernel::<F>(source.len()) {
+            ops::add_assign::<F>(destination, source);
+        } else {
+            for offset in (0..source.len()).step_by(F::BYTES) {
+                let (output, input) = (
+                    &mut destination[offset..offset + F::BYTES],
+                    &source[offset..offset + F::BYTES],
+                );
+                F::encode(output, F::decode(output).add(F::decode(input)));
+            }
+        }
+        self.normalize();
+        Ok(())
     }
 
     /// Return `self + other`.
@@ -44,7 +62,25 @@ impl<F: FieldBuffer> Polynomial<F> {
     /// Returns [`AllocationError`] when the widened buffer cannot be
     /// reserved.
     pub fn sub_assign(&mut self, other: &Self) -> Result<(), AllocationError> {
-        self.add_scaled_assign(Elem::<F>::ONE.neg(), other)
+        let source = other.as_packed();
+        if source.is_empty() {
+            return Ok(());
+        }
+        self.resize_coefficients(other.coefficient_count())?;
+        let destination = &mut self.coefficients[..source.len()];
+        if use_packed_kernel::<F>(source.len()) {
+            ops::sub_assign::<F>(destination, source);
+        } else {
+            for offset in (0..source.len()).step_by(F::BYTES) {
+                let (output, input) = (
+                    &mut destination[offset..offset + F::BYTES],
+                    &source[offset..offset + F::BYTES],
+                );
+                F::encode(output, F::decode(output).sub(F::decode(input)));
+            }
+        }
+        self.normalize();
+        Ok(())
     }
 
     /// Return `self - other`.
@@ -217,11 +253,10 @@ impl<F: FieldBuffer> Polynomial<F> {
             self.coefficient_count(),
             &other.coefficients,
             other.coefficient_count(),
-        ) && let Some(product) = Polynomial::from_packed(coefficients)
-        {
-            return Ok(product);
+        ) {
+            return Ok(Polynomial::from_packed_canonical(coefficients));
         }
-        if self.coefficient_count().min(other.coefficient_count()) >= KARATSUBA_CROSSOVER {
+        if self.coefficient_count().min(other.coefficient_count()) >= karatsuba_crossover::<F>() {
             karatsuba_multiply(self, other)
         } else {
             self.multiply_truncated(other, output_count)
@@ -518,14 +553,30 @@ impl<F: FieldBuffer> Polynomial<F> {
         }
         let output_count = 2 * count - 1;
         out.resize_coefficients(output_count)?;
-        for degree in 0..count {
-            let coefficient = self.coefficient(degree);
-            if coefficient.is_zero() {
-                continue;
+        let input_bytes = self.coefficients.len();
+        if use_packed_kernel::<F>(input_bytes) {
+            ops::mul_elementwise_into::<F>(
+                &mut out.coefficients[..input_bytes],
+                &self.coefficients,
+                &self.coefficients,
+            );
+            for degree in (1..count).rev() {
+                let source = degree * F::BYTES;
+                let dest = 2 * source;
+                out.coefficients
+                    .copy_within(source..source + F::BYTES, dest);
+                out.coefficients[source..source + F::BYTES].fill(0);
             }
-            let squared = coefficient.mul(coefficient);
-            let start = 2 * degree * F::BYTES;
-            F::encode(&mut out.coefficients[start..start + F::BYTES], squared);
+        } else {
+            for degree in 0..count {
+                let coefficient = self.coefficient(degree);
+                if coefficient.is_zero() {
+                    continue;
+                }
+                let squared = coefficient.mul(coefficient);
+                let start = 2 * degree * F::BYTES;
+                F::encode(&mut out.coefficients[start..start + F::BYTES], squared);
+            }
         }
         out.normalize();
         Ok(())
@@ -743,4 +794,43 @@ pub(crate) fn use_packed_kernel<F: FieldBuffer>(byte_len: usize) -> bool {
         PRIME_PACKED_MIN_BYTES
     };
     byte_len >= backend_for::<F>().lane_bytes().min(family)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fields::{Gf8B, Mersenne31};
+    #[cfg(feature = "fft")]
+    use crate::fields::{Gf64, Goldilocks};
+
+    fn check_evaluate<F: FieldBuffer>(seed: u64) {
+        let mut state = seed;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            F::decode(&state.to_le_bytes()[..F::BYTES])
+        };
+        let point = next();
+        for len in 0..=40 {
+            let coeffs: Vec<Elem<F>> = (0..len).map(|_| next()).collect();
+            let poly = Polynomial::<F>::from_coefficients(&coeffs).unwrap();
+            let expected = coeffs
+                .iter()
+                .rev()
+                .fold(Elem::<F>::ZERO, |acc, &c| acc.mul(point).add(c));
+            assert_eq!(poly.evaluate(point), expected, "len={len}");
+        }
+    }
+
+    #[test]
+    fn unrolled_evaluate_matches_horner_across_fields() {
+        check_evaluate::<Gf8B>(0x1234);
+        check_evaluate::<Mersenne31>(0x3456);
+        #[cfg(feature = "fft")]
+        {
+            check_evaluate::<Gf64>(0x2345);
+            check_evaluate::<Goldilocks>(0x4567);
+        }
+    }
 }

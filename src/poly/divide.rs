@@ -7,6 +7,7 @@ use crate::error::{
     AllocationError, DivisionByZeroError, DivisionError, NonExactDivisionError, RemainderError,
     XPowerDivisionError,
 };
+use crate::fields::characteristic;
 
 use super::dense::Polynomial;
 
@@ -81,7 +82,9 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// Returns [`RemainderError`] for a zero modulus or a failed reservation.
     pub fn remainder(&self, modulus: &Self) -> Result<Self, RemainderError> {
-        self.div_rem(modulus).map(|(_, remainder)| remainder)
+        let mut remainder = Self::zero();
+        self.remainder_into(modulus, &mut remainder)?;
+        Ok(remainder)
     }
 
     /// Multiply and reduce modulo `modulus`.
@@ -99,7 +102,11 @@ impl<F: FieldBuffer> Polynomial<F> {
     ///
     /// Returns [`RemainderError`] for a zero modulus or a failed reservation.
     pub fn square_mod(&self, modulus: &Self) -> Result<Self, RemainderError> {
-        self.multiply_mod(self, modulus)
+        if characteristic::<F>() == 2 {
+            self.square()?.remainder(modulus)
+        } else {
+            self.multiply_mod(self, modulus)
+        }
     }
 
     /// Raise to `exponent` modulo `modulus` by square-and-multiply.
@@ -196,10 +203,14 @@ impl<F: FieldBuffer> Polynomial<F> {
             return Ok(());
         }
         quotient.resize_coefficients(dividend_degree - divisor_degree + 1)?;
-        let divisor_leading_inverse = divisor
+        let divisor_leading = divisor
             .leading_coefficient()
-            .expect("nonzero divisor has a leading coefficient")
-            .inv();
+            .expect("nonzero divisor has a leading coefficient");
+        let divisor_leading_inverse = if divisor_leading.is_one() {
+            Elem::<F>::ONE
+        } else {
+            divisor_leading.inv()
+        };
         while let Some(remainder_degree) = remainder.degree() {
             if remainder_degree < divisor_degree {
                 break;
@@ -210,11 +221,60 @@ impl<F: FieldBuffer> Polynomial<F> {
                 .expect("nonzero remainder has a leading coefficient")
                 .mul(divisor_leading_inverse);
             let start = shift * F::BYTES;
-            let updated = F::decode(&quotient.coefficients[start..start + F::BYTES]).add(scale);
-            F::encode(&mut quotient.coefficients[start..start + F::BYTES], updated);
+            F::encode(&mut quotient.coefficients[start..start + F::BYTES], scale);
             remainder.add_scaled_shifted_assign(scale.neg(), divisor, shift)?;
         }
         quotient.normalize();
+        Ok(())
+    }
+
+    /// Write the remainder `self mod divisor` into reusable output storage
+    /// without computing or storing the quotient.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RemainderError`] for a zero divisor or a failed
+    /// reservation.
+    ///
+    /// # Panics
+    ///
+    /// The internal leading-coefficient expectations hold for every nonzero
+    /// divisor; the zero divisor is rejected with an error first.
+    pub(crate) fn remainder_into(
+        &self,
+        divisor: &Self,
+        remainder: &mut Self,
+    ) -> Result<(), RemainderError> {
+        let Some(divisor_degree) = divisor.degree() else {
+            return Err(RemainderError::DivisionByZero(DivisionByZeroError));
+        };
+        let Some(dividend_degree) = self.degree() else {
+            remainder.set_zero();
+            return Ok(());
+        };
+        remainder.try_assign_from(self)?;
+        if dividend_degree < divisor_degree {
+            return Ok(());
+        }
+        let divisor_leading = divisor
+            .leading_coefficient()
+            .expect("nonzero divisor has a leading coefficient");
+        let divisor_leading_inverse = if divisor_leading.is_one() {
+            Elem::<F>::ONE
+        } else {
+            divisor_leading.inv()
+        };
+        while let Some(remainder_degree) = remainder.degree() {
+            if remainder_degree < divisor_degree {
+                break;
+            }
+            let shift = remainder_degree - divisor_degree;
+            let scale = remainder
+                .leading_coefficient()
+                .expect("nonzero remainder has a leading coefficient")
+                .mul(divisor_leading_inverse);
+            remainder.add_scaled_shifted_assign(scale.neg(), divisor, shift)?;
+        }
         Ok(())
     }
 

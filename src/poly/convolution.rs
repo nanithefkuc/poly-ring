@@ -45,7 +45,7 @@ use crate::fields::{
 use crate::geometry::MAX_VEC_BYTES;
 use crate::geometry::{checked_buffer_len, checked_product, require_bytes};
 
-use super::karatsuba::{KARATSUBA_CROSSOVER, KaratsubaScratch, karatsuba_into, schoolbook_into};
+use super::karatsuba::{KaratsubaScratch, karatsuba_crossover, karatsuba_into, schoolbook_into};
 
 #[cfg(feature = "fft")]
 use {
@@ -517,14 +517,7 @@ fn ntt_rows_convolve<F: FieldBuffer>(
     route
         .plan
         .forward_bytes_scratch(right_block, row_bytes, scratch);
-    for (left_row, right_row, product_row) in left_block
-        .chunks_exact(row_bytes)
-        .zip(right_block.chunks_exact(row_bytes))
-        .zip(products.chunks_exact_mut(row_bytes))
-        .map(|((left_row, right_row), product_row)| (left_row, right_row, product_row))
-    {
-        ops::mul_elementwise_into::<F>(product_row, left_row, right_row);
-    }
+    ops::mul_elementwise_into::<F>(&mut products[..block], left_block, right_block);
     route
         .plan
         .inverse_bytes_scratch(products, row_bytes, scratch);
@@ -572,14 +565,7 @@ fn embedded_transform_rows(
     route
         .plan
         .forward_bytes_scratch(right_block, wide_row, scratch);
-    for (left_row, right_row, product_row) in left_block
-        .chunks_exact(wide_row)
-        .zip(right_block.chunks_exact(wide_row))
-        .zip(products.chunks_exact_mut(wide_row))
-        .map(|((left_row, right_row), product_row)| (left_row, right_row, product_row))
-    {
-        ops::mul_elementwise_into::<QuadMersenne31>(product_row, left_row, right_row);
-    }
+    ops::mul_elementwise_into::<QuadMersenne31>(&mut products[..block], left_block, right_block);
     route
         .plan
         .inverse_bytes_scratch(products, wide_row, scratch);
@@ -766,6 +752,37 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
         max_right: usize,
         batch_capacity: usize,
     ) -> Result<Self, AllocationError> {
+        Self::build(max_left, max_right, batch_capacity, false)
+    }
+
+    /// Internal constructor that skips caching transform plans below the
+    /// field's automatic crossover (for callers that only execute `Auto`).
+    pub(crate) fn new_for_auto(
+        max_left: usize,
+        max_right: usize,
+        batch_capacity: usize,
+    ) -> Result<Self, AllocationError> {
+        Self::build(max_left, max_right, batch_capacity, true)
+    }
+
+    pub(crate) fn max_left(&self) -> usize {
+        self.max_left
+    }
+
+    pub(crate) fn max_right(&self) -> usize {
+        self.max_right
+    }
+
+    pub(crate) fn max_batch(&self) -> usize {
+        self.max_batch
+    }
+
+    fn build(
+        max_left: usize,
+        max_right: usize,
+        batch_capacity: usize,
+        auto_only: bool,
+    ) -> Result<Self, AllocationError> {
         let max_operand = max_left.max(max_right);
         let max_full = max_left
             .checked_add(max_right)
@@ -819,32 +836,46 @@ impl<F: PolynomialField> ConvolutionScratch<F> {
             plans: Vec::new(),
             _field: PhantomData,
         };
-        // Pre-warm the Karatsuba slot vectors at the maximum geometry: the
-        // depth-indexed slots grow lazily otherwise, which would make the
-        // first fallback-route execution allocate. One zeroed warm-up
-        // product touches every slot this capacity can reach.
-        if max_full > 0 && max_operand >= super::karatsuba::KARATSUBA_BASE {
-            prepared.lane_left[..max_operand * F::BYTES].fill(0);
-            prepared.lane_right[..max_operand * F::BYTES].fill(0);
-            prepared.lane_product[..max_full * F::BYTES].fill(0);
-            super::karatsuba::karatsuba_into::<F>(
-                &mut prepared.lane_product[..max_full * F::BYTES],
-                &prepared.lane_left[..max_operand * F::BYTES],
-                &prepared.lane_right[..max_operand * F::BYTES],
-                0,
-                &mut prepared.karatsuba,
-            );
+        // Pre-warm the Karatsuba slot vectors geometrically without running
+        // a zeroed product, so every reachable slot (including `z2` and
+        // `middle`) is ready before the first execution, and trigger `fgf`'s
+        // shared dispatch cache now (flat fields return `Backend::Scalar`
+        // from `backend_for` without initializing it).
+        if max_full > 0 {
+            let warm_bytes = (operand_bytes.min(product_bytes).min(64) / F::BYTES) * F::BYTES;
+            if warm_bytes > 0 {
+                ops::add_assign::<F>(
+                    &mut prepared.lane_product[..warm_bytes],
+                    &prepared.lane_left[..warm_bytes],
+                );
+                prepared.lane_product[..warm_bytes].fill(0);
+            }
+        }
+        if max_full > 0 && max_operand >= super::karatsuba::karatsuba_base::<F>() {
+            prepared.karatsuba.warm::<F>(max_left, max_right);
         }
         // Cache a transform plan for every transform size the prepared
         // maximum can request: any full product within the caps maps to one
         // of these sizes, so no execution — first or later — allocates.
-        // Sizes beyond this field's route cache nothing and stay on the
-        // fallback path.
+        // Auto-only callers skip sizes strictly below the field's automatic
+        // crossover, since `Auto` never enters those plans.
         if max_full > 0 {
             let top = transform_size_of(max_full);
+            let min_full = if auto_only {
+                auto_min_transform_full_size::<F>(batch_capacity)
+            } else {
+                0
+            };
+            let min_size = if min_full == usize::MAX {
+                usize::MAX
+            } else {
+                transform_size_of(min_full)
+            };
             let mut size = 1_usize;
             while size <= top {
-                prepared.prepare_transform_size(size, batch_capacity)?;
+                if size >= min_size {
+                    prepared.prepare_transform_size(size, batch_capacity)?;
+                }
                 // `top` never exceeds the largest representable power of
                 // two, so a saturated step exits the ladder instead of
                 // overflowing.
@@ -1206,10 +1237,11 @@ fn multiply_rows_route<F: PolynomialField>(
         // Auto with no feasible plan for this size: fall back below.
     }
 
-    // Fallback: schoolbook below the measured crossover, Karatsuba above,
+    // Fallback: schoolbook below the field's crossover, Karatsuba above,
     // lane by lane through the corrected packed kernels.
     let schoolbook = selection == RouteSelection::Schoolbook
-        || left_count.min(right_count) < KARATSUBA_CROSSOVER;
+        || (selection != RouteSelection::Karatsuba
+            && left_count.min(right_count) < karatsuba_crossover::<F>());
     debug_assert!(left_count * F::BYTES <= scratch.lane_left.len());
     debug_assert!(right_count * F::BYTES <= scratch.lane_right.len());
     debug_assert!(full * F::BYTES <= scratch.lane_product.len());
@@ -1217,8 +1249,8 @@ fn multiply_rows_route<F: PolynomialField>(
     for lane in 0..batch {
         gather_lane::<F>(left, left_count, batch, lane, &mut scratch.lane_left);
         gather_lane::<F>(right, right_count, batch, lane, &mut scratch.lane_right);
-        scratch.lane_product[..full_bytes].fill(0);
         if schoolbook {
+            scratch.lane_product[..full_bytes].fill(0);
             schoolbook_into::<F>(
                 &mut scratch.lane_product[..full_bytes],
                 &scratch.lane_left[..left_count * F::BYTES],
@@ -1238,12 +1270,43 @@ fn multiply_rows_route<F: PolynomialField>(
     Ok(())
 }
 
+/// Smallest full-product coefficient count at which `Auto` may enter a
+/// transform plan for `F` at `batch` lanes, or `usize::MAX` if never.
+#[cfg(feature = "fft")]
+pub(crate) fn auto_min_transform_full_size<F: PolynomialField>(batch: usize) -> usize {
+    match route_of::<F>() {
+        Route::Afft => {
+            if F::ORDER <= 256 {
+                usize::MAX
+            } else {
+                crate::cost::product_crossover(
+                    crate::cost::BackendClass::detect::<F>().is_scalar(),
+                    batch,
+                )
+            }
+        }
+        Route::Ntt => crate::cost::ntt_prepared_product_crossover(batch)
+            .saturating_mul(2)
+            .saturating_sub(1),
+        Route::Embedded => crate::cost::ntt_prepared_product_crossover_embedded(batch)
+            .saturating_mul(2)
+            .saturating_sub(1),
+        Route::None => usize::MAX,
+    }
+}
+
+#[cfg(not(feature = "fft"))]
+#[allow(clippy::extra_unused_type_parameters)]
+pub(crate) fn auto_min_transform_full_size<F: PolynomialField>(_batch: usize) -> usize {
+    usize::MAX
+}
+
 /// The measured Auto rule: binary fields keep their AFFT crossovers;
 /// Goldilocks and `QuadMersenne31` select the NTT by shorter operand and batch
 /// width, Mersenne31 selects its embedded route by the embedded crossovers.
 /// Fields without a transform route stay on Karatsuba.
 #[cfg(feature = "fft")]
-fn auto_uses_transform<F: PolynomialField>(
+pub(crate) fn auto_uses_transform<F: PolynomialField>(
     left_count: usize,
     right_count: usize,
     batch: usize,
@@ -1419,7 +1482,7 @@ fn mersenne31_oneshot_convolve(
 // The type parameter is unused here but keeps the call sites uniform with
 // the `fft` twin above.
 #[allow(clippy::extra_unused_type_parameters)]
-fn auto_uses_transform<F: PolynomialField>(
+pub(crate) fn auto_uses_transform<F: PolynomialField>(
     _left_count: usize,
     _right_count: usize,
     _batch: usize,

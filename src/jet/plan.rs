@@ -2,7 +2,9 @@
 
 use alloc::vec::Vec;
 
-use crate::poly::{ConvolutionScratch, PolynomialField, multiply_rows_into};
+use crate::poly::convolution::auto_min_transform_full_size;
+use crate::poly::karatsuba::karatsuba_crossover;
+use crate::poly::{ConvolutionScratch, Polynomial, PolynomialField, multiply_rows_into};
 use fgf::ops::{self, Coeff};
 use fgf::{Elem, FieldElem};
 
@@ -83,10 +85,21 @@ impl<F: PolynomialField> JetPlan<F> {
         multiplicity: usize,
         max_coefficients: usize,
     ) -> Result<Self, AllocationError> {
+        Self::new_with_scratch(point, multiplicity, max_coefficients, None)
+    }
+
+    /// Prepare a translation reusing an optional shared [`ConvolutionScratch`]
+    /// for its power-table squarings.
+    pub(crate) fn new_with_scratch(
+        point: Elem<F>,
+        multiplicity: usize,
+        max_coefficients: usize,
+        scratch: Option<&mut ConvolutionScratch<F>>,
+    ) -> Result<Self, AllocationError> {
         let prepared_point = Coeff::<F>::new(point);
         let mut powers = Vec::new();
         if multiplicity > 0 && max_coefficients > 1 {
-            powers = Self::compute_powers(point, multiplicity, max_coefficients)?;
+            powers = Self::compute_powers(point, multiplicity, max_coefficients, scratch)?;
         }
         Ok(Self {
             point,
@@ -143,13 +156,11 @@ impl<F: PolynomialField> JetPlan<F> {
             Ok(buffer)
         };
         let s = self.multiplicity;
-        // Every product this plan runs is `s × s` rows truncated to `s`.
-        let mut convolution =
-            ConvolutionScratch::<F>::new(s.max(1), s.max(1), batch_capacity.max(1))?;
-        let full = s.saturating_add(s).saturating_sub(1);
-        if s > 1 {
-            convolution.prepare_transform(full, batch_capacity.max(1))?;
-        }
+        // Every product this plan runs is `s × s` rows truncated to `s`;
+        // `new_for_auto` caches every transform size `Auto` can request
+        // without constructing unused small-size plans.
+        let convolution =
+            ConvolutionScratch::<F>::new_for_auto(s.max(1), s.max(1), batch_capacity.max(1))?;
         let levels = recursion_depth(self.max_coefficients);
         let slot_bytes = rows_bytes(
             "JetPlan::scratch: recursion slot bytes",
@@ -552,9 +563,41 @@ impl<F: PolynomialField> JetPlan<F> {
     ) {
         let row_bytes = batch * F::BYTES;
         target[..orders * row_bytes].fill(0);
-        for coefficient in (0..count).rev() {
+        if count == 0 || orders == 0 {
+            target[orders * row_bytes..].fill(0);
+            return;
+        }
+        if batch == 1 {
+            let point = self.point;
+            let lead = F::decode(&coefficients[(count - 1) * F::BYTES..][..F::BYTES]);
+            F::encode(&mut target[..F::BYTES], lead);
+            for step in 1..count {
+                let coefficient = count - 1 - step;
+                let max_order = step.min(orders - 1);
+                for order in (1..=max_order).rev() {
+                    let prev_start = (order - 1) * F::BYTES;
+                    let curr_start = order * F::BYTES;
+                    let lower = F::decode(&target[prev_start..prev_start + F::BYTES]);
+                    let current = F::decode(&target[curr_start..curr_start + F::BYTES]);
+                    F::encode(
+                        &mut target[curr_start..curr_start + F::BYTES],
+                        point.mul(current).add(lower),
+                    );
+                }
+                let head = F::decode(&target[..F::BYTES]);
+                let value = F::decode(&coefficients[coefficient * F::BYTES..][..F::BYTES]);
+                F::encode(&mut target[..F::BYTES], point.mul(head).add(value));
+            }
+            target[orders * F::BYTES..].fill(0);
+            return;
+        }
+        let lead_start = (count - 1) * row_bytes;
+        target[..row_bytes].copy_from_slice(&coefficients[lead_start..lead_start + row_bytes]);
+        for step in 1..count {
+            let coefficient = count - 1 - step;
             let source = coefficient * row_bytes;
-            for order in (1..orders).rev() {
+            let max_order = step.min(orders - 1);
+            for order in (1..=max_order).rev() {
                 let (lower, current) = {
                     let (head, tail) = target.split_at_mut(order * row_bytes);
                     (&head[(order - 1) * row_bytes..], &mut tail[..row_bytes])
@@ -579,15 +622,35 @@ impl<F: PolynomialField> JetPlan<F> {
         point: Elem<F>,
         multiplicity: usize,
         max_coefficients: usize,
+        external_scratch: Option<&mut ConvolutionScratch<F>>,
     ) -> Result<Vec<Vec<u8>>, AllocationError> {
         let depth = recursion_depth(max_coefficients);
         let s_bytes = rows_bytes("jet translation power rows", multiplicity, 1, F::BYTES);
-        let full = multiplicity.saturating_add(multiplicity).saturating_sub(1);
-        let mut convolution = ConvolutionScratch::<F>::new(multiplicity, multiplicity, 1)?;
-        if multiplicity > 1 {
-            convolution.prepare_transform(full, 1)?;
-        }
+        let mut owned_scratch = None;
+        let use_conv = if let Some(s) = &external_scratch {
+            s.max_left() >= multiplicity && s.max_right() >= multiplicity && s.max_batch() >= 1
+        } else {
+            let min_full = auto_min_transform_full_size::<F>(1);
+            let threshold = karatsuba_crossover::<F>().min(min_full.div_ceil(2));
+            if multiplicity >= threshold {
+                owned_scratch = Some(ConvolutionScratch::<F>::new_for_auto(
+                    multiplicity,
+                    multiplicity,
+                    1,
+                )?);
+                true
+            } else {
+                false
+            }
+        };
+        let mut convolution = if use_conv {
+            external_scratch.or(owned_scratch.as_mut())
+        } else {
+            None
+        };
         let mut scratch_product = zeroed(s_bytes, "jet translation power product")?;
+        let mut current_poly = Polynomial::<F>::zero();
+        let mut squared_poly = Polynomial::<F>::zero();
         let mut powers = Vec::new();
         powers
             .try_reserve_exact(depth)
@@ -604,17 +667,34 @@ impl<F: PolynomialField> JetPlan<F> {
         }
         for level in 0..depth {
             if level > 0 {
-                multiply_rows_into::<F>(
-                    &mut scratch_product,
-                    &current,
-                    multiplicity,
-                    &current,
-                    multiplicity,
-                    1,
-                    multiplicity,
-                    &mut convolution,
-                )?;
-                current.copy_from_slice(&scratch_product);
+                if let Some(scratch) = convolution.as_deref_mut() {
+                    multiply_rows_into::<F>(
+                        &mut scratch_product,
+                        &current,
+                        multiplicity,
+                        &current,
+                        multiplicity,
+                        1,
+                        multiplicity,
+                        scratch,
+                    )?;
+                    current.copy_from_slice(&scratch_product);
+                } else {
+                    current_poly.assign_packed(&current)?;
+                    if characteristic::<F>() == 2 {
+                        current_poly.square_into(&mut squared_poly)?;
+                        squared_poly.truncate(multiplicity);
+                    } else {
+                        current_poly.multiply_truncated_into(
+                            &current_poly,
+                            multiplicity,
+                            &mut squared_poly,
+                        )?;
+                    }
+                    let packed = squared_poly.as_packed();
+                    current[..packed.len()].copy_from_slice(packed);
+                    current[packed.len()..].fill(0);
+                }
             }
             // The level takes its own copy (one fallible allocation per
             // level); `current` keeps the live value for the next squaring.
@@ -645,7 +725,7 @@ fn zeroed(bytes: usize, context: &'static str) -> Result<Vec<u8>, AllocationErro
 /// byte copy: a binary row whose storage width is exactly its degree carries
 /// no padding bits and every bit pattern is a field element. Prime and padded
 /// binary rows alias other values and must be canonicalized first.
-fn canonical_raw_lanes<F: PolynomialField>() -> bool {
+pub(crate) fn canonical_raw_lanes<F: PolynomialField>() -> bool {
     characteristic::<F>() == 2 && F::STORAGE_BITS == <F as fgf::Field>::DEGREE
 }
 

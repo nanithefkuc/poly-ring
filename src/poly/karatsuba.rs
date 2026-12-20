@@ -23,19 +23,39 @@ use fgf::FieldElem as _;
 use fgf::ops;
 
 use crate::error::AllocationError;
+use crate::fields::characteristic;
 
 use super::dense::Polynomial;
 
 /// Operand coefficient count at or above which [`Polynomial::multiply`]
-/// dispatches to Karatsuba instead of schoolbook. Measured on GF(2^8)
-/// (`BENCHMARKS.md`): schoolbook wins through 1024 coefficients (1.2-2x),
-/// Karatsuba wins from 2048 (0.64x at 2048, 0.34x at 4096, 0.56x at 6144,
-/// with a marginal 1.09x anomaly at 3072).
+/// dispatches to Karatsuba instead of schoolbook on 1-byte binary fields
+/// (see `BENCHMARKS.md`).
 pub const KARATSUBA_CROSSOVER: usize = 2048;
 
 /// Recursion base: below this shorter-operand size the recursion falls to
 /// the packed schoolbook convolution. Measured; see `BENCHMARKS.md`.
 pub(crate) const KARATSUBA_BASE: usize = 48;
+
+/// Field-width, characteristic, and backend-width aware Karatsuba crossover
+/// in coefficients of the shorter operand.
+///
+/// One-byte binary fields keep [`KARATSUBA_CROSSOVER`]; wider binary, prime,
+/// and extension fields adapt to element width and SIMD lane width.
+#[must_use]
+pub(crate) fn karatsuba_crossover<F: FieldBuffer>() -> usize {
+    crate::cost::karatsuba_crossover_for(
+        characteristic::<F>(),
+        F::BYTES,
+        crate::cost::BackendClass::detect::<F>(),
+    )
+}
+
+/// Backend-width aware Karatsuba recursion base in coefficients of the
+/// shorter operand.
+#[must_use]
+pub(crate) fn karatsuba_base<F: FieldBuffer>() -> usize {
+    crate::cost::karatsuba_base_for(crate::cost::BackendClass::detect::<F>())
+}
 
 /// One depth level of Karatsuba scratch: two split-sum operands and three
 /// product slots, all byte buffers.
@@ -53,8 +73,8 @@ impl KaratsubaScratch {
         }
     }
 
-    /// Take the `index`-th sum slot, sized to at least `bytes` and zeroed
-    /// over the active region.
+    /// Take the `index`-th sum slot, sized to `bytes` without zeroing bytes
+    /// the caller is about to overwrite.
     pub(crate) fn take_sum(&mut self, index: usize, bytes: usize) -> Vec<u8> {
         while self.sums.len() <= index {
             self.sums.push(Vec::new());
@@ -65,11 +85,11 @@ impl KaratsubaScratch {
         } else {
             slot.truncate(bytes);
         }
-        slot.fill(0);
         slot
     }
 
-    /// Take the `index`-th product slot, sized to exactly `bytes` and zeroed.
+    /// Take the `index`-th product slot, sized to `bytes` without zeroing
+    /// bytes the recursive call will overwrite.
     pub(crate) fn take_product(&mut self, index: usize, bytes: usize) -> Vec<u8> {
         while self.products.len() <= index {
             self.products.push(Vec::new());
@@ -80,8 +100,34 @@ impl KaratsubaScratch {
         } else {
             slot.truncate(bytes);
         }
-        slot.fill(0);
         slot
+    }
+
+    /// Pre-size every slot reachable for operands of at most `max_left` and
+    /// `max_right` coefficients without running any field arithmetic.
+    pub(crate) fn warm<F: FieldBuffer>(&mut self, max_left: usize, max_right: usize) {
+        let bound = max_left.max(max_right);
+        self.warm_depth::<F>(bound, 0);
+    }
+
+    fn warm_depth<F: FieldBuffer>(&mut self, count: usize, depth: usize) {
+        if count < karatsuba_base::<F>() {
+            return;
+        }
+        let split = count.div_ceil(2);
+        let split_bytes = split * F::BYTES;
+        let product_bytes = (2 * split - 1) * F::BYTES;
+        let sum_a = self.take_sum(2 * depth, split_bytes);
+        let sum_b = self.take_sum(2 * depth + 1, split_bytes);
+        let z0 = self.take_product(3 * depth, product_bytes);
+        let z2 = self.take_product(3 * depth + 1, product_bytes);
+        let middle = self.take_product(3 * depth + 2, product_bytes);
+        self.sums[2 * depth] = sum_a;
+        self.sums[2 * depth + 1] = sum_b;
+        self.products[3 * depth] = z0;
+        self.products[3 * depth + 1] = z2;
+        self.products[3 * depth + 2] = middle;
+        self.warm_depth::<F>(split, depth + 1);
     }
 }
 
@@ -133,7 +179,7 @@ pub fn karatsuba_multiply<F: FieldBuffer>(
         0,
         &mut scratch,
     );
-    Ok(Polynomial::from_packed(destination).expect("coefficient-aligned product"))
+    Ok(Polynomial::from_packed_canonical(destination))
 }
 
 /// Accumulate the packed schoolbook convolution `a · b` into zeroed `dst`.
@@ -176,7 +222,8 @@ fn sub_into<F: FieldBuffer>(destination: &mut [u8], offset: usize, source: &[u8]
     }
 }
 
-/// Write the Karatsuba product of packed `a` and `b` into zeroed `dst`.
+/// Write the Karatsuba product of packed `a` and `b` into `dst`, overwriting
+/// every byte of `dst`.
 pub(crate) fn karatsuba_into<F: FieldBuffer>(
     dst: &mut [u8],
     a: &[u8],
@@ -187,10 +234,11 @@ pub(crate) fn karatsuba_into<F: FieldBuffer>(
     let a_count = a.len() / F::BYTES;
     let b_count = b.len() / F::BYTES;
     if a_count == 0 || b_count == 0 {
-        // The empty product: `dst` is already zeroed by its slot owner.
+        dst.fill(0);
         return;
     }
-    if a_count.min(b_count) < KARATSUBA_BASE {
+    if a_count.min(b_count) < karatsuba_base::<F>() {
+        dst.fill(0);
         schoolbook_into::<F>(dst, a, b);
         return;
     }
@@ -202,44 +250,68 @@ pub(crate) fn karatsuba_into<F: FieldBuffer>(
     let (a_low, a_high) = a.split_at(a_split);
     let (b_low, b_high) = b.split_at(b_split);
 
-    // z0 and z2 recurse on the external operand slices. The empty product
-    // of a vanishing high part is the zero-length buffer.
-    let low_len = (a_low.len() + b_low.len()).saturating_sub(F::BYTES);
-    let high_len = (a_high.len() + b_high.len()).saturating_sub(F::BYTES);
+    // z0 always exists because both operands exceed the base size.
+    let low_len = a_low.len() + b_low.len() - F::BYTES;
     let mut z0 = scratch.take_product(3 * depth, low_len);
     karatsuba_into::<F>(&mut z0, a_low, b_low, depth + 1, scratch);
-    let mut z2 = scratch.take_product(3 * depth + 1, high_len);
-    karatsuba_into::<F>(&mut z2, a_high, b_high, depth + 1, scratch);
 
-    // Split sums, zero-padded to `split` coefficients each.
+    let has_high = !a_high.is_empty() && !b_high.is_empty();
+    let z2 = if has_high {
+        let high_len = a_high.len() + b_high.len() - F::BYTES;
+        let mut z2 = scratch.take_product(3 * depth + 1, high_len);
+        karatsuba_into::<F>(&mut z2, a_high, b_high, depth + 1, scratch);
+        Some(z2)
+    } else {
+        None
+    };
+
+    // Split sums, copying `low` directly and zeroing only any unwritten tail.
     let mut sum_a = scratch.take_sum(2 * depth, split_bytes);
     sum_a[..a_low.len()].copy_from_slice(a_low);
+    if a_low.len() < split_bytes {
+        sum_a[a_low.len()..].fill(0);
+    }
     add_elementwise::<F>(&mut sum_a, a_high);
     let mut sum_b = scratch.take_sum(2 * depth + 1, split_bytes);
     sum_b[..b_low.len()].copy_from_slice(b_low);
+    if b_low.len() < split_bytes {
+        sum_b[b_low.len()..].fill(0);
+    }
     add_elementwise::<F>(&mut sum_b, b_high);
 
-    // middle = (a_low + a_high)(b_low + b_high), or empty when either sum
-    // vanished (a pure power-of-two split with an empty high part).
-    let middle_len = (sum_a.len() + sum_b.len()).saturating_sub(F::BYTES);
-    let mut middle = scratch.take_product(3 * depth + 2, middle_len);
-    let sums_empty = sum_a.iter().all(|byte| *byte == 0) || sum_b.iter().all(|byte| *byte == 0);
-    if !sums_empty {
+    let sums_empty = ops::is_zero::<F>(&sum_a) || ops::is_zero::<F>(&sum_b);
+    let middle = if sums_empty {
+        None
+    } else {
+        let middle_len = sum_a.len() + sum_b.len() - F::BYTES;
+        let mut middle = scratch.take_product(3 * depth + 2, middle_len);
         karatsuba_into::<F>(&mut middle, &sum_a, &sum_b, depth + 1, scratch);
+        Some(middle)
+    };
+
+    // result = z0 + X^s·(middle − z0 − z2) + X^{2s}·z2, overwriting `dst`
+    // directly via copy_from_slice for z0 and zeroing only the remaining tail.
+    let z0_copy = dst.len().min(z0.len());
+    dst[..z0_copy].copy_from_slice(&z0[..z0_copy]);
+    if z0_copy < dst.len() {
+        dst[z0_copy..].fill(0);
+    }
+    if let Some(ref middle) = middle {
+        add_into::<F>(dst, split_bytes, middle);
+    }
+    sub_into::<F>(dst, split_bytes, &z0);
+    if let Some(ref z2) = z2 {
+        sub_into::<F>(dst, split_bytes, z2);
+        add_into::<F>(dst, 2 * split_bytes, z2);
     }
 
-    // result = z0 + X^s·(middle − z0 − z2) + X^{2s}·z2, every term read from
-    // an owned local so no pass aliases `dst`. Out-of-range tails are
-    // truncated per element, which never affects in-range results.
-    add_into::<F>(dst, 0, &z0);
-    add_into::<F>(dst, split_bytes, &middle);
-    sub_into::<F>(dst, split_bytes, &z0);
-    sub_into::<F>(dst, split_bytes, &z2);
-    add_into::<F>(dst, 2 * split_bytes, &z2);
-
     scratch.products[3 * depth] = z0;
-    scratch.products[3 * depth + 1] = z2;
-    scratch.products[3 * depth + 2] = middle;
+    if let Some(z2) = z2 {
+        scratch.products[3 * depth + 1] = z2;
+    }
+    if let Some(middle) = middle {
+        scratch.products[3 * depth + 2] = middle;
+    }
     scratch.sums[2 * depth] = sum_a;
     scratch.sums[2 * depth + 1] = sum_b;
 }
@@ -257,6 +329,9 @@ fn add_elementwise<F: FieldBuffer>(destination: &mut [u8], source: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "fft")]
+    use crate::fields::Goldilocks;
+    use crate::fields::{Gf8B, Mersenne31};
 
     #[test]
     fn out_of_range_recombination_is_ignored() {
@@ -264,5 +339,73 @@ mod tests {
         add_into::<crate::fields::Gf8B>(&mut destination, 2, &[1]);
         sub_into::<crate::fields::Gf8B>(&mut destination, 2, &[1]);
         assert_eq!(destination, [0]);
+    }
+
+    fn noise_packed<F: FieldBuffer>(count: usize, seed: u64) -> Vec<u8> {
+        let mut state = seed;
+        let mut out = Vec::with_capacity(count * F::BYTES);
+        for _ in 0..count {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let elem = F::decode(&state.to_le_bytes()[..F::BYTES]);
+            let start = out.len();
+            out.resize(start + F::BYTES, 0);
+            F::encode(&mut out[start..], elem);
+        }
+        out
+    }
+
+    fn check_karatsuba<F: FieldBuffer>(left_len: usize, right_len: usize, seed: u64) {
+        let left = noise_packed::<F>(left_len, seed);
+        let right = noise_packed::<F>(right_len, seed ^ 0xABCD);
+        let full = (left_len + right_len - 1) * F::BYTES;
+        let mut expected = alloc::vec![0_u8; full];
+        schoolbook_into::<F>(&mut expected, &left, &right);
+        let mut got = alloc::vec![0xFF_u8; full];
+        let mut scratch = KaratsubaScratch::new();
+        scratch.warm::<F>(left_len, right_len);
+        karatsuba_into::<F>(&mut got, &left, &right, 0, &mut scratch);
+        assert_eq!(got, expected, "({left_len}, {right_len})");
+    }
+
+    #[test]
+    fn karatsuba_matches_schoolbook_on_asymmetric_and_canceling_splits() {
+        for &(a, b) in &[(48, 48), (64, 64), (60, 120), (120, 60), (49, 130)] {
+            check_karatsuba::<Gf8B>(a, b, 0x1111);
+            check_karatsuba::<Mersenne31>(a, b, 0x2222);
+            #[cfg(feature = "fft")]
+            check_karatsuba::<Goldilocks>(a, b, 0x3333);
+        }
+        // Canceling sums: a_low == -a_high exercises the `sums_empty` branch.
+        let mut a = noise_packed::<Gf8B>(64, 0x4444);
+        a.copy_within(0..32, 32);
+        let b = noise_packed::<Gf8B>(64, 0x5555);
+        let mut expected = alloc::vec![0_u8; 127];
+        schoolbook_into::<Gf8B>(&mut expected, &a, &b);
+        let mut got = alloc::vec![0xAA_u8; 127];
+        let mut scratch = KaratsubaScratch::new();
+        karatsuba_into::<Gf8B>(&mut got, &a, &b, 0, &mut scratch);
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn karatsuba_thresholds_scale_with_backend_width() {
+        use crate::cost::{BackendClass, karatsuba_base_for, karatsuba_crossover_for};
+
+        let narrow = BackendClass::new(32, false);
+        let wide = BackendClass::new(64, false);
+
+        assert_eq!(karatsuba_crossover_for(2, 1, narrow), KARATSUBA_CROSSOVER);
+        assert_eq!(karatsuba_crossover_for(2, 2, wide), KARATSUBA_CROSSOVER);
+        assert_eq!(karatsuba_crossover_for(2, 8, narrow), 512);
+        assert_eq!(karatsuba_crossover_for(2, 8, wide), 512);
+        assert_eq!(karatsuba_crossover_for(0x7FFF_FFFF, 4, narrow), 128);
+        assert_eq!(karatsuba_crossover_for(0x7FFF_FFFF, 4, wide), 1024);
+        assert_eq!(karatsuba_crossover_for(0x7FFF_FFFF, 8, narrow), 64);
+        assert_eq!(karatsuba_crossover_for(0x7FFF_FFFF, 8, wide), 64);
+
+        assert_eq!(karatsuba_base_for(narrow), KARATSUBA_BASE);
+        assert_eq!(karatsuba_base_for(wide), 64);
     }
 }

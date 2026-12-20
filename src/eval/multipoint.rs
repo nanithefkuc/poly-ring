@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use fgf::FieldBuffer;
 use fgf::{Elem, FieldElem};
 
-use super::lane::{LaneScratch, evaluate_lane_into};
+use super::lane::{LaneScratch, evaluate_lane_prepacked_into, pack_points_padded};
 use super::tree::{ProductNode, TreePool};
 use crate::error::{AllocationError, ArbitraryDomainError, DuplicatePointError, RemainderError};
 use crate::poly::Polynomial;
@@ -67,11 +67,13 @@ impl<F: FieldBuffer> MultipointScratch<F> {
 pub(crate) struct PreparedArbitrary<F: FieldBuffer> {
     tree: Vec<ProductNode<F>>,
     barycentric_weights: Vec<Elem<F>>,
+    packed_points: Vec<u8>,
 }
 
 impl<F: FieldBuffer> PreparedArbitrary<F> {
-    /// Build the subproduct tree and batch-inverted barycentric weights
-    /// `1 / M'(α_i)` for validated pairwise-distinct `points`.
+    /// Build the subproduct tree, pre-packed points, and batch-inverted
+    /// barycentric weights `1 / M'(α_i)` for validated pairwise-distinct
+    /// `points`.
     pub(crate) fn build(points: &[Elem<F>]) -> Result<Self, AllocationError> {
         let mut scratch = MultipointScratch::new();
         build_subproduct_tree(points, &mut scratch)?;
@@ -84,10 +86,18 @@ impl<F: FieldBuffer> PreparedArbitrary<F> {
         let master_derivative = scratch.tree.nodes()[root_id]
             .polynomial
             .formal_derivative()?;
+        let packed_points = pack_points_padded::<F>(points)?;
         let mut weights: Vec<Elem<F>> = Vec::new();
         reserve_values(&mut weights, points.len(), "Lagrange barycentric weights")?;
         let mut eval_scratch = MultipointScratch::new();
-        evaluate_multipoint_into(&mut weights, &master_derivative, points, &mut eval_scratch)?;
+        evaluate_with_tree_into(
+            &mut weights,
+            &master_derivative,
+            points,
+            Some(scratch.tree.nodes()),
+            Some(&packed_points),
+            &mut eval_scratch,
+        )?;
 
         let mut inv_scratch: Vec<Elem<F>> = Vec::new();
         reserve_values(&mut inv_scratch, points.len(), "Lagrange batch inversion")?;
@@ -97,11 +107,12 @@ impl<F: FieldBuffer> PreparedArbitrary<F> {
         Ok(Self {
             tree: scratch.tree.tree,
             barycentric_weights: weights,
+            packed_points,
         })
     }
 
-    /// Evaluate `polynomial` at the prepared points, reusing `self.tree` when
-    /// the subproduct-tree path is selected.
+    /// Evaluate `polynomial` at the prepared points, reusing `self.tree` and
+    /// `self.packed_points`.
     pub(crate) fn evaluate_into(
         &self,
         polynomial: &Polynomial<F>,
@@ -109,7 +120,14 @@ impl<F: FieldBuffer> PreparedArbitrary<F> {
         scratch: &mut MultipointScratch<F>,
         values: &mut Vec<Elem<F>>,
     ) -> Result<(), AllocationError> {
-        evaluate_with_tree_into(values, polynomial, points, Some(&self.tree), scratch)
+        evaluate_with_tree_into(
+            values,
+            polynomial,
+            points,
+            Some(&self.tree),
+            Some(&self.packed_points),
+            scratch,
+        )
     }
 
     /// Monic vanishing polynomial `∏(X − α_i)` over the prepared support.
@@ -190,7 +208,7 @@ pub fn evaluate_multipoint_into<F: FieldBuffer>(
     points: &[Elem<F>],
     scratch: &mut MultipointScratch<F>,
 ) -> Result<(), AllocationError> {
-    evaluate_with_tree_into(values, polynomial, points, None, scratch)
+    evaluate_with_tree_into(values, polynomial, points, None, None, scratch)
 }
 
 fn evaluate_with_tree_into<F: FieldBuffer>(
@@ -198,6 +216,7 @@ fn evaluate_with_tree_into<F: FieldBuffer>(
     polynomial: &Polynomial<F>,
     points: &[Elem<F>],
     prepared_tree: Option<&[ProductNode<F>]>,
+    prepacked_points: Option<&[u8]>,
     scratch: &mut MultipointScratch<F>,
 ) -> Result<(), AllocationError> {
     values.clear();
@@ -214,11 +233,12 @@ fn evaluate_with_tree_into<F: FieldBuffer>(
     if steps <= MULTIPOINT_LANE_STEP_CROSSOVER {
         reserve_values(values, points.len(), "multipoint values")?;
         values.resize(points.len(), Elem::<F>::ZERO);
-        evaluate_lane_into(
+        evaluate_lane_prepacked_into(
             values,
             polynomial.as_packed(),
             polynomial.coefficient_count(),
             points,
+            prepacked_points,
             &mut scratch.lane,
         )?;
         return Ok(());
@@ -292,10 +312,12 @@ pub fn interpolate_lagrange<F: FieldBuffer>(
     let mut denominators: Vec<Elem<F>> = Vec::new();
     reserve_values(&mut denominators, points.len(), "Lagrange denominators")?;
     let mut evaluate_scratch = MultipointScratch::new();
-    evaluate_multipoint_into(
+    evaluate_with_tree_into(
         &mut denominators,
         &master_derivative,
         points,
+        Some(scratch.tree.nodes()),
+        None,
         &mut evaluate_scratch,
     )?;
 

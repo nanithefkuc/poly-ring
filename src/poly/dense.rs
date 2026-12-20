@@ -113,6 +113,18 @@ impl<F: FieldBuffer> Polynomial<F> {
         })
     }
 
+    /// Construct from already-canonical packed field elements, trimming
+    /// trailing zeros without re-canonicalizing.
+    #[must_use]
+    pub(crate) fn from_packed_canonical(mut coefficients: Vec<u8>) -> Self {
+        debug_assert!(coefficients.len().is_multiple_of(F::BYTES));
+        normalize_bytes::<F>(&mut coefficients);
+        Self {
+            coefficients,
+            field: PhantomData,
+        }
+    }
+
     /// Overwrite the stored coefficients with `coefficients` (packed,
     /// coefficient-aligned), restoring the canonical representation.
     ///

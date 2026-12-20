@@ -510,11 +510,12 @@ fn irreducible_output_reservation_reports_failure() {
         .expect("linear product");
     assert_eq!(input.factor().expect("unthrottled factors").len(), 2);
 
-    // The square-free push, the distinct-degree push, and the validation
-    // distinct-degree pass inside the equal-degree stage come first; the
-    // fourth amortized entry reservation belongs to the irreducible output.
+    // The square-free push and the distinct-degree push come first; `factor`
+    // skips the redundant distinct-degree validation pass inside the
+    // equal-degree stage, so the third amortized entry reservation belongs to
+    // the irreducible output.
     let entry = 4 * core::mem::size_of::<IrreducibleFactor<Gf8B>>();
-    reject_matching(entry, 3, || {
+    reject_matching(entry, 2, || {
         assert_eq!(
             input.factor(),
             Err(FactorizationError::Allocation(AllocationError {

@@ -80,12 +80,22 @@ impl<F: FieldBuffer> NewtonBasis<F> {
                     second,
                 }));
             }
-            denominators.push(denominator.inv());
+            denominators.push(denominator);
             let mut partial = Polynomial::zero();
             partial.assign_packed(current.as_packed())?;
             partials.push(partial);
             current = current.multiply_x_plus(point.neg())?;
         }
+        let mut inv_scratch = Vec::new();
+        inv_scratch.try_reserve_exact(points.len()).map_err(|_| {
+            ArbitraryDomainError::Allocation(AllocationError {
+                context: "Newton batch inversion",
+                elements: points.len(),
+                element_size: core::mem::size_of::<Elem<F>>(),
+            })
+        })?;
+        inv_scratch.resize(points.len(), Elem::<F>::ZERO);
+        fgf::ops::batch_invert_assign_scratch::<F>(&mut denominators, &mut inv_scratch);
         Ok(Self {
             points: points.to_vec(),
             partials,
@@ -192,6 +202,8 @@ pub fn interpolate_newton<F: FieldBuffer>(
 pub struct NewtonScratch<F: FieldBuffer> {
     basis: Polynomial<F>,
     next_basis: Polynomial<F>,
+    denominators: Vec<Elem<F>>,
+    inv_scratch: Vec<Elem<F>>,
 }
 
 impl<F: FieldBuffer> NewtonScratch<F> {
@@ -209,6 +221,8 @@ impl<F: FieldBuffer> NewtonScratch<F> {
     pub fn new(max_points: usize) -> Result<Self, AllocationError> {
         let mut basis = Polynomial::zero();
         let mut next_basis = Polynomial::zero();
+        let mut denominators = Vec::new();
+        let mut inv_scratch = Vec::new();
         if max_points != 0 {
             let capacity = max_points.checked_add(1).unwrap_or_else(|| {
                 panic!("NewtonScratch::new: point count exceeds the address space")
@@ -217,8 +231,21 @@ impl<F: FieldBuffer> NewtonScratch<F> {
             basis.set_zero();
             next_basis.resize_coefficients(capacity)?;
             next_basis.set_zero();
+            denominators
+                .try_reserve_exact(max_points)
+                .and_then(|()| inv_scratch.try_reserve_exact(max_points))
+                .map_err(|_| AllocationError {
+                    context: "Newton batch inversion",
+                    elements: max_points,
+                    element_size: core::mem::size_of::<Elem<F>>(),
+                })?;
         }
-        Ok(Self { basis, next_basis })
+        Ok(Self {
+            basis,
+            next_basis,
+            denominators,
+            inv_scratch,
+        })
     }
 }
 
@@ -227,6 +254,8 @@ impl<F: FieldBuffer> Default for NewtonScratch<F> {
         Self {
             basis: Polynomial::zero(),
             next_basis: Polynomial::zero(),
+            denominators: Vec::new(),
+            inv_scratch: Vec::new(),
         }
     }
 }
@@ -293,16 +322,51 @@ pub fn interpolate_newton_scratch<F: FieldBuffer>(
         }));
     }
 
+    let count = points.len();
+    if scratch.denominators.capacity() < count {
+        scratch
+            .denominators
+            .try_reserve_exact(count - scratch.denominators.len())
+            .map_err(|_| AllocationError {
+                context: "Newton batch inversion",
+                elements: count,
+                element_size: core::mem::size_of::<Elem<F>>(),
+            })?;
+    }
+    if scratch.inv_scratch.capacity() < count {
+        scratch
+            .inv_scratch
+            .try_reserve_exact(count - scratch.inv_scratch.len())
+            .map_err(|_| AllocationError {
+                context: "Newton batch inversion",
+                elements: count,
+                element_size: core::mem::size_of::<Elem<F>>(),
+            })?;
+    }
+    scratch.denominators.clear();
+    for (index, &point) in points.iter().enumerate() {
+        let mut denominator = Elem::<F>::ONE;
+        for &earlier in &points[..index] {
+            denominator = denominator.mul(point.sub(earlier));
+        }
+        scratch.denominators.push(denominator);
+    }
+    scratch.inv_scratch.resize(count, Elem::<F>::ZERO);
+    fgf::ops::batch_invert_assign_scratch::<F>(
+        &mut scratch.denominators[..count],
+        &mut scratch.inv_scratch[..count],
+    );
+
     output.set_zero();
     scratch.basis.set_zero();
     scratch.basis.set_coefficient(0, Elem::<F>::ONE)?;
     for (index, (&point, &value)) in points.iter().zip(values).enumerate() {
-        let denominator = scratch.basis.evaluate(point);
-        debug_assert!(!denominator.is_zero());
+        let denominator_inv = scratch.denominators[index];
+        debug_assert!(!denominator_inv.is_zero());
         let discrepancy = value.sub(output.evaluate(point));
-        let coefficient = discrepancy.mul(denominator.inv());
+        let coefficient = discrepancy.mul(denominator_inv);
         output.add_scaled_assign(coefficient, &scratch.basis)?;
-        if index + 1 < points.len() {
+        if index + 1 < count {
             scratch.next_basis.set_zero();
             scratch
                 .next_basis

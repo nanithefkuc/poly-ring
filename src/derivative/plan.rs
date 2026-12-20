@@ -222,23 +222,44 @@ impl<F: PolynomialField> DerivativePlan<F> {
         // C(r, r) = 1; C(j + r, r) = C(j − 1 + r, r) · (j + r) / j, with the
         // prime powers stripped from the fraction and their valuation
         // tracked: a positive total valuation is a zero factor, a zero
-        // valuation leaves the accumulated unit parts to divide exactly.
+        // valuation leaves the accumulated unit parts to invert in one batch.
+        let reserve_elems = |context: &'static str| -> Result<Vec<Elem<F>>, AllocationError> {
+            let mut buffer = Vec::new();
+            buffer
+                .try_reserve_exact(count)
+                .map_err(|_| AllocationError {
+                    context,
+                    elements: count,
+                    element_size: core::mem::size_of::<Elem<F>>(),
+                })?;
+            Ok(buffer)
+        };
+        let mut numerators = reserve_elems("derivative factor numerators")?;
+        let mut denominators = reserve_elems("derivative factor denominators")?;
+        let mut inv_scratch = reserve_elems("derivative factor batch inversion")?;
         let mut numerator_unit = Elem::<F>::ONE;
         let mut denominator_unit = Elem::<F>::ONE;
         let mut valuation: i64 = 0;
-        factors.push(Coeff::<F>::new(Elem::<F>::ONE));
+        numerators.push(Elem::<F>::ONE);
+        denominators.push(Elem::<F>::ONE);
         for j in 1..count {
             let (num_val, num_unit) = split_prime_power((j + order) as u64, prime);
             let (den_val, den_unit) = split_prime_power(j as u64, prime);
             valuation += num_val.cast_signed() - den_val.cast_signed();
             numerator_unit = numerator_unit.mul(embed_integer::<F>(num_unit));
             denominator_unit = denominator_unit.mul(embed_integer::<F>(den_unit));
-            let value = if valuation > 0 {
-                Elem::<F>::ZERO
+            if valuation > 0 {
+                numerators.push(Elem::<F>::ZERO);
+                denominators.push(Elem::<F>::ZERO);
             } else {
-                numerator_unit.mul(denominator_unit.inv())
-            };
-            factors.push(Coeff::<F>::new(value));
+                numerators.push(numerator_unit);
+                denominators.push(denominator_unit);
+            }
+        }
+        inv_scratch.resize(count, Elem::<F>::ZERO);
+        ops::batch_invert_assign_scratch::<F>(&mut denominators, &mut inv_scratch);
+        for (&num, &den_inv) in numerators.iter().zip(&denominators) {
+            factors.push(Coeff::<F>::new(num.mul(den_inv)));
         }
         Ok(factors)
     }
