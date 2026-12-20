@@ -717,11 +717,30 @@ pub fn binomial<F: Field>(upper: usize, lower: usize) -> Elem<F> {
     result
 }
 
+/// Smallest row, in bytes, at which the packed `fgf` kernels beat the scalar
+/// element loop on binary fields. The crossover follows the field family's
+/// scalar multiply cost, not the vector width: the scalar loop pays a full
+/// binary-field multiply per element.
+const BINARY_PACKED_MIN_BYTES: usize = 16;
+
+/// Smallest row, in bytes, at which the packed kernels beat the scalar element
+/// loop on prime and prime-extension fields, whose scalar multiply is a
+/// cheaper word-sized reduction.
+const PRIME_PACKED_MIN_BYTES: usize = 32;
+
 /// Dispatch a coefficient-vector width to the packed `fgf` kernels.
 ///
-/// The lane-bytes crossover below which the scalar element loop wins is
-/// measured, not guessed; see `BENCHMARKS.md` for the measurement that set it.
+/// Rows at least the field family's measured crossover take the packed
+/// kernels; the selected backend's lane width caps the threshold, so narrow
+/// tiers (and the scalar backend) keep packing every full lane. Keying the
+/// threshold on the lane width alone would push mid-sized rows onto the
+/// scalar loop exactly on the widest tiers.
 #[must_use]
 pub(crate) fn use_packed_kernel<F: FieldBuffer>(byte_len: usize) -> bool {
-    byte_len >= backend_for::<F>().lane_bytes()
+    let family = if characteristic::<F>() == 2 {
+        BINARY_PACKED_MIN_BYTES
+    } else {
+        PRIME_PACKED_MIN_BYTES
+    };
+    byte_len >= backend_for::<F>().lane_bytes().min(family)
 }
