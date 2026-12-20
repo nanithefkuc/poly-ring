@@ -305,3 +305,20 @@ fn series_inverse_matches_naive_across_conv_crossovers() {
     check::<Mersenne31>();
     check::<Goldilocks>();
 }
+
+#[test]
+fn eea_defaults_match_zero_and_new() {
+    let full_default = poly_ring::poly::TruncatedEea::<Gf8B>::default();
+    assert_eq!(full_default, poly_ring::poly::TruncatedEea::zero());
+
+    let mut right_out = poly_ring::poly::TruncatedEeaRight::<Gf8B>::default();
+    assert_eq!(right_out, poly_ring::poly::TruncatedEeaRight::zero());
+
+    let mut scratch = poly_ring::poly::EeaScratch::<Gf8B>::default();
+    let x_to_t = monomial::<Gf8B>(12);
+    let syndrome = oracles::noise_poly::<Gf8B>(12, 0x5EED_6000);
+    poly_ring::poly::truncated_eea_right_into(&x_to_t, &syndrome, 6, &mut scratch, &mut right_out)
+        .expect("right eea into");
+    let expected = poly_ring::poly::truncated_eea_right(&x_to_t, &syndrome, 6).expect("right eea");
+    assert_eq!(right_out, expected);
+}

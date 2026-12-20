@@ -529,4 +529,35 @@ mod tests {
             check_field::<Goldilocks>(0x505);
         }
     }
+
+    #[test]
+    fn horner_jet_handles_empty_and_zero_inputs() {
+        let mut scratch = LaneScratch::<Gf8B>::new();
+        let packed_one = pack_points_padded::<Gf8B>(&[Elem::<Gf8B>::ONE]).expect("pack");
+
+        evaluate_lane_jet_packed_into::<Gf8B>(&mut [], &[], 0, &[], &[], 2, &mut scratch)
+            .expect("empty points");
+        evaluate_lane_jet_packed_into::<Gf8B>(
+            &mut [],
+            &[1],
+            1,
+            &[Elem::<Gf8B>::ONE],
+            &packed_one,
+            0,
+            &mut scratch,
+        )
+        .expect("zero multiplicity");
+
+        scratch
+            .horner_jet(&[], 0, &[], &[], 2)
+            .expect("horner_jet empty points");
+        scratch
+            .horner_jet(&[], 0, &[Elem::<Gf8B>::ONE], &packed_one, 0)
+            .expect("horner_jet zero multiplicity");
+        scratch
+            .horner_jet(&[], 0, &[Elem::<Gf8B>::ONE], &packed_one, 2)
+            .expect("horner_jet zero coeffs");
+        let padded = padded_lane_bytes::<Gf8B>(1);
+        assert!(scratch.jet[..2 * padded].iter().all(|&b| b == 0));
+    }
 }

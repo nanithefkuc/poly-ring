@@ -8,14 +8,14 @@
 mod fields;
 mod oracles;
 use fgf::Elem;
-use fields::{Gf8B, Mersenne31};
+use fields::{Gf8B, Goldilocks, Mersenne31};
 use oracles::panics_with;
 use poly_ring::{
     AllocationError, ArbitraryDomainError, ConstantModulusError, InverseError, ModulusError,
-    NotInvertibleError, derivative::DerivativePlan, eval::MultiplicityPlan,
-    eval::MultipointScratch, eval::RemainderTree, eval::evaluate_multipoint_into,
-    eval::interpolate_lagrange, internals::MULTIPOINT_LANE_STEP_CROSSOVER, jet::JetPlan,
-    poly::ModulusPlan, poly::Polynomial,
+    NotInvertibleError, SeriesError, derivative::DerivativePlan, eval::MultiplicityPlan,
+    eval::MultipointScratch, eval::NewtonBasis, eval::NewtonScratch, eval::RemainderTree,
+    eval::evaluate_multipoint_into, eval::interpolate_lagrange, eval::interpolate_newton_scratch,
+    internals::MULTIPOINT_LANE_STEP_CROSSOVER, jet::JetPlan, poly::ModulusPlan, poly::Polynomial,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -315,4 +315,132 @@ fn remainder_scratch_names_staging_reservation_failure() {
     let error = with_threshold(0, || tree.scratch(1)).expect_err("closed gate");
     assert!(matches!(error, AllocationError { .. }));
     assert!(tree.scratch(1).is_ok());
+}
+
+#[test]
+fn newton_derivative_lane_and_series_report_allocation_failures() {
+    let points_17: Vec<_> = (1_u8..=17).map(b).collect();
+    let values_17: Vec<_> = (0_u8..17).map(|v| b(v.wrapping_mul(3) | 1)).collect();
+    let gf8_17 = std::mem::size_of::<Elem<Gf8B>>() * 17;
+
+    let mut hit = false;
+    for allowed in 0..10 {
+        if matches!(
+            refuse_after(gf8_17, allowed, || NewtonBasis::<Gf8B>::new(&points_17)),
+            Err(ArbitraryDomainError::Allocation(AllocationError {
+                context: "Newton batch inversion",
+                ..
+            }))
+        ) {
+            hit = true;
+            break;
+        }
+    }
+    assert!(hit, "NewtonBasis::new did not surface batch inversion OOM");
+
+    hit = false;
+    for allowed in 0..10 {
+        if matches!(
+            refuse_after(gf8_17, allowed, || NewtonScratch::<Gf8B>::new(17)),
+            Err(AllocationError {
+                context: "Newton batch inversion",
+                ..
+            })
+        ) {
+            hit = true;
+            break;
+        }
+    }
+    assert!(
+        hit,
+        "NewtonScratch::new did not surface batch inversion OOM"
+    );
+
+    hit = false;
+    for allowed in 0..10 {
+        let mut out = Polynomial::zero();
+        let mut scratch_small = NewtonScratch::<Gf8B>::new(0).expect("empty scratch");
+        if matches!(
+            refuse_after(gf8_17, allowed, || {
+                interpolate_newton_scratch::<Gf8B>(
+                    &mut out,
+                    &points_17,
+                    &values_17,
+                    &mut scratch_small,
+                )
+            }),
+            Err(ArbitraryDomainError::Allocation(AllocationError {
+                context: "Newton batch inversion",
+                ..
+            }))
+        ) {
+            hit = true;
+            break;
+        }
+    }
+    assert!(
+        hit,
+        "interpolate_newton_scratch did not surface batch inversion OOM"
+    );
+
+    let m31_17 = std::mem::size_of::<Elem<Mersenne31>>() * 17;
+    let mut saw_num = false;
+    let mut saw_den = false;
+    let mut saw_inv = false;
+    for allowed in 0..10 {
+        if let Err(AllocationError { context, .. }) =
+            refuse_after(m31_17, allowed, || DerivativePlan::<Mersenne31>::new(2, 19))
+        {
+            match context {
+                "derivative factor numerators" => saw_num = true,
+                "derivative factor denominators" => saw_den = true,
+                "derivative factor batch inversion" => saw_inv = true,
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        saw_num && saw_den && saw_inv,
+        "expected derivative OOMs (num={saw_num}, den={saw_den}, inv={saw_inv})"
+    );
+
+    hit = false;
+    for allowed in 0..10 {
+        if matches!(
+            refuse_after(64, allowed, || {
+                MultiplicityPlan::<Gf8B>::uniform(&points_17, 1, 8)
+            }),
+            Err(AllocationError {
+                context: "packed evaluation points",
+                ..
+            })
+        ) {
+            hit = true;
+            break;
+        }
+    }
+    assert!(hit, "pack_points_padded did not surface OOM");
+
+    let mut coeffs_130 = vec![Elem::<Goldilocks>::from_raw(1); 130];
+    for (i, c) in coeffs_130.iter_mut().enumerate().skip(1) {
+        *c = Elem::<Goldilocks>::from_raw((i as u64) + 3);
+    }
+    let unit_130 = Polynomial::<Goldilocks>::from_coefficients(&coeffs_130).expect("unit 130");
+    hit = false;
+    for allowed in 0..10 {
+        if matches!(
+            refuse_after(130 * 8, allowed, || unit_130.inverse_mod_x_power(130)),
+            Err(SeriesError::Allocation(AllocationError {
+                context: "series inversion workspace",
+                ..
+            }))
+        ) {
+            hit = true;
+            break;
+        }
+    }
+    assert!(
+        hit,
+        "inverse_mod_x_power did not surface series workspace OOM"
+    );
 }

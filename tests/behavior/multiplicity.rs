@@ -625,3 +625,24 @@ fn multiplicity_lane_jet_fallback_empty_and_high_weight_jet_conv() {
         horner_weighted::<Goldilocks>(&high_coeffs, &points_2, &[65, 65])
     );
 }
+
+#[test]
+fn tree_backed_uniform_plan_takes_lane_fast_path_for_short_input() {
+    let points_16 = small_points::<Gf8B>(16);
+    // 16 * 20_000 * 2 = 640_000 > 524_288 builds the tree; 4-coeff eval takes the lane path.
+    let tree_plan = MultiplicityPlan::<Gf8B>::uniform(&points_16, 2, 20_000).expect("tree plan");
+    let mut tree_scratch = tree_plan.scratch(1).expect("tree scratch");
+    let lane_plan = MultiplicityPlan::<Gf8B>::uniform(&points_16, 2, 16).expect("lane plan");
+    let mut lane_scratch = lane_plan.scratch(1).expect("lane scratch");
+
+    let coeffs = noise::<Gf8B>(4, 0xB400);
+    let mut got = vec![Elem::<Gf8B>::ZERO; tree_plan.total_weight()];
+    let mut want = vec![Elem::<Gf8B>::ZERO; lane_plan.total_weight()];
+    tree_plan
+        .evaluate_into(&coeffs, &mut tree_scratch, &mut got)
+        .expect("tree lane eval");
+    lane_plan
+        .evaluate_into(&coeffs, &mut lane_scratch, &mut want)
+        .expect("lane eval");
+    assert_eq!(got, want);
+}
