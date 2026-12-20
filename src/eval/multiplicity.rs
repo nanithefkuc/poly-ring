@@ -12,47 +12,69 @@
 
 use alloc::vec::Vec;
 
-use super::lane::{LaneScratch, evaluate_lane_packed_into};
+use super::lane::{
+    LaneScratch, evaluate_lane_jet_packed_into, evaluate_lane_packed_into, pack_points_padded,
+};
 use super::multipoint::MULTIPOINT_LANE_STEP_CROSSOVER;
 use crate::error::{AllocationError, RemainderError};
 use crate::eval::{RemainderScratch, RemainderTree};
+use crate::jet::plan::canonical_raw_lanes;
 use crate::jet::{JetPlan, JetScratch};
-use crate::poly::{Polynomial, PolynomialField};
-use fgf::{Elem, FieldElem};
+use crate::poly::convolution::auto_min_transform_full_size;
+use crate::poly::karatsuba::karatsuba_crossover;
+use crate::poly::{ConvolutionScratch, Polynomial, PolynomialField};
+use fgf::{Elem, FieldElem, ops};
+
+/// Work bound (`points * coefficients * multiplicity`) at or below which
+/// uniform multi-order evaluation runs simultaneous lane-parallel Horner-jet
+/// instead of the remainder tree and per-point jets. Tunable via native
+/// paired sweeps.
+const MULTIPLICITY_HORNER_JET_STEP_CROSSOVER: usize = 524_288;
+
+/// Largest uniform multiplicity pre-allocated for lane-parallel Horner-jet.
+const MAX_LANE_JET_MULTIPLICITY: usize = 64;
 
 /// A prepared weighted multipoint evaluation request.
 ///
-/// Construction is the expensive phase: the weighted moduli are expanded by
-/// exponentiation, the remainder tree and its reciprocal plans are built,
-/// and every jet's translation powers are precomputed. Execution is a
-/// remainder descent plus one prepared jet per positive-weight point, and a
-/// warmed run with prepared scratch allocates nothing.
+/// Construction builds the remainder tree and per-point jets only when the
+/// request exceeds the lane-parallel Horner or simultaneous Horner-jet route
+/// bounds. Execution is either the lane-parallel route or a remainder descent
+/// plus one prepared jet per positive-weight point, and a warmed run with
+/// prepared scratch allocates nothing.
 ///
 /// Zero multiplicities contribute empty ranges and build no jet. Repeated
 /// points stay separate in caller order. There is no `W ≤ field order`
 /// restriction: multiplicity is not a count of distinct field elements.
 pub struct MultiplicityPlan<F: PolynomialField> {
     points: Vec<Elem<F>>,
+    packed_points: Vec<u8>,
     multiplicities: Vec<usize>,
     offsets: Vec<usize>,
     max_coefficients: usize,
     total_weight: usize,
-    tree: RemainderTree<F>,
-    /// One jet per positive-weight point, parallel to `points`.
+    /// Number of points with positive multiplicity.
+    jet_count: usize,
+    /// `Some(s)` when every point carries the same positive multiplicity `s`.
+    uniform_multiplicity: Option<usize>,
+    /// `None` when the request always routes to lane-parallel Horner /
+    /// simultaneous Horner-jet.
+    tree: Option<RemainderTree<F>>,
+    /// One jet per positive-weight point, parallel to `points` (empty when
+    /// `tree` is `None`).
     jets: Vec<Option<JetPlan<F>>>,
-    /// Index into the distinct-multiplicity scratch slots, per point.
+    /// Index into the distinct-multiplicity scratch slots, per point (empty
+    /// when `tree` is `None`).
     jet_slot: Vec<usize>,
     /// The distinct multiplicities, in first-appearance order.
     distinct_multiplicities: Vec<usize>,
-    /// Whether every multiplicity is exactly one — the lane route's shape.
-    all_multiplicities_one: bool,
 }
 
 /// Reusable evaluation workspace.
 ///
-/// Holds the remainder-tree scratch, the leaf-remainder staging buffer, and
-/// one jet scratch per distinct multiplicity (jet scratch is layout-only —
-/// never point-dependent — so all jets sharing a multiplicity share one).
+/// Holds the optional remainder-tree scratch, the leaf-remainder staging
+/// buffer, one jet scratch per distinct multiplicity (jet scratch is
+/// layout-only — never point-dependent — so all jets sharing a multiplicity
+/// share one), and the lane-parallel Horner / Horner-jet buffers.
 pub struct MultiplicityScratch<F: PolynomialField> {
     max_batch: usize,
     max_coefficients: usize,
@@ -61,7 +83,7 @@ pub struct MultiplicityScratch<F: PolynomialField> {
     /// layout this scratch serves. Equal weight, capacity, and batch do
     /// not make a scratch reusable across plans with different slot maps.
     distinct_multiplicities: Vec<usize>,
-    remainder_scratch: RemainderScratch<F>,
+    remainder_scratch: Option<RemainderScratch<F>>,
     /// `W` rows of `max_batch` lanes: the tree output, staged leaf by leaf.
     remainders: Vec<u8>,
     /// One per distinct multiplicity.
@@ -69,7 +91,7 @@ pub struct MultiplicityScratch<F: PolynomialField> {
     /// Scalar staging: input coefficients and output values at batch one.
     scalar_input: Vec<u8>,
     scalar_output: Vec<u8>,
-    /// The lane-parallel Horner buffers for the single-weight route.
+    /// The lane-parallel Horner and Horner-jet buffers.
     lane: LaneScratch<F>,
 }
 
@@ -95,68 +117,153 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             points.len(),
             multiplicities.len(),
         );
-        let all_multiplicities_one = multiplicities.iter().all(|&weight| weight == 1);
         let mut offsets = reserved(points.len() + 1, "multiplicity offsets")?;
         let mut total_weight = 0_usize;
+        let mut jet_count = 0_usize;
+        let mut distinct_multiplicities = Vec::new();
+        let mut has_zero = false;
         offsets.push(0);
         for &weight in multiplicities {
             total_weight = total_weight.checked_add(weight).unwrap_or_else(|| {
                 panic!("MultiplicityPlan::new: total multiplicity weight exceeds the address space")
             });
             offsets.push(total_weight);
+            if weight == 0 {
+                has_zero = true;
+            } else {
+                jet_count += 1;
+                if !distinct_multiplicities.contains(&weight) {
+                    distinct_multiplicities.push(weight);
+                }
+            }
         }
+        let uniform_multiplicity = if !has_zero && distinct_multiplicities.len() == 1 {
+            Some(distinct_multiplicities[0])
+        } else {
+            None
+        };
 
         // Store the points once: they are the field values every modulus
         // and point comparison reads.
         let mut stored_points = reserved(points.len(), "multiplicity points")?;
         stored_points.extend_from_slice(points);
+        let mut weights = reserved(multiplicities.len(), "multiplicity weights")?;
+        weights.extend_from_slice(multiplicities);
 
+        let packed_points = if uniform_multiplicity.is_some() {
+            pack_points_padded::<F>(&stored_points)?
+        } else {
+            Vec::new()
+        };
+
+        let lane_only = match uniform_multiplicity {
+            Some(1) => {
+                stored_points.len().saturating_mul(max_coefficients)
+                    <= MULTIPOINT_LANE_STEP_CROSSOVER
+            }
+            Some(s) if (2..=MAX_LANE_JET_MULTIPLICITY).contains(&s) => {
+                stored_points
+                    .len()
+                    .saturating_mul(max_coefficients)
+                    .saturating_mul(s)
+                    <= MULTIPLICITY_HORNER_JET_STEP_CROSSOVER
+            }
+            _ => false,
+        };
+        if lane_only {
+            return Ok(Self {
+                points: stored_points,
+                packed_points,
+                multiplicities: weights,
+                offsets,
+                max_coefficients,
+                total_weight,
+                jet_count,
+                uniform_multiplicity,
+                tree: None,
+                jets: Vec::new(),
+                jet_slot: Vec::new(),
+                distinct_multiplicities,
+            });
+        }
+
+        let (tree, jets, jet_slot) = Self::build_tree_and_jets(
+            &stored_points,
+            &weights,
+            &distinct_multiplicities,
+            max_coefficients,
+        )?;
+        Ok(Self {
+            points: stored_points,
+            packed_points,
+            multiplicities: weights,
+            offsets,
+            max_coefficients,
+            total_weight,
+            jet_count,
+            uniform_multiplicity,
+            tree: Some(tree),
+            jets,
+            jet_slot,
+            distinct_multiplicities,
+        })
+    }
+
+    /// Build the remainder tree and per-point jets sharing one
+    /// [`ConvolutionScratch`] across all jet constructions.
+    #[allow(clippy::type_complexity)]
+    fn build_tree_and_jets(
+        stored_points: &[Elem<F>],
+        multiplicities: &[usize],
+        distinct_multiplicities: &[usize],
+        max_coefficients: usize,
+    ) -> Result<(RemainderTree<F>, Vec<Option<JetPlan<F>>>, Vec<usize>), AllocationError> {
         // Weighted moduli (X − a)^s, by exponentiation through univariate
         // products; weight zero is the constant one and gets an empty range.
-        let mut moduli = reserved(points.len(), "weighted moduli")?;
+        let mut moduli = reserved(stored_points.len(), "weighted moduli")?;
         for (point, &weight) in stored_points.iter().zip(multiplicities) {
             moduli.push(Self::weighted_modulus(*point, weight)?);
         }
         let tree = RemainderTree::new(&moduli, max_coefficients)
             .map_err(RemainderError::into_allocation)?;
 
+        // Share one ConvolutionScratch across all JetPlan constructions.
+        let max_weight = distinct_multiplicities.iter().copied().max().unwrap_or(0);
+        let min_full = auto_min_transform_full_size::<F>(1);
+        let jet_threshold = karatsuba_crossover::<F>().min(min_full.div_ceil(2));
+        let mut jet_conv = if max_weight > 1 && max_weight >= jet_threshold {
+            Some(ConvolutionScratch::<F>::new_for_auto(
+                max_weight, max_weight, 1,
+            )?)
+        } else {
+            None
+        };
+
         // One jet per positive weight; scratch slots keyed by distinct
         // multiplicity, first appearance order.
-        let mut jets = reserved(points.len(), "multiplicity jets")?;
-        let mut jet_slot = reserved(points.len(), "multiplicity jet slots")?;
-        let mut distinct_multiplicities = Vec::new();
+        let mut jets = reserved(stored_points.len(), "multiplicity jets")?;
+        let mut jet_slot = reserved(stored_points.len(), "multiplicity jet slots")?;
         for (&point, &weight) in stored_points.iter().zip(multiplicities) {
             if weight == 0 {
                 jets.push(None);
                 jet_slot.push(usize::MAX);
                 continue;
             }
-            let slot =
-                if let Some(index) = distinct_multiplicities.iter().position(|&s| s == weight) {
-                    index
-                } else {
-                    distinct_multiplicities.push(weight);
-                    distinct_multiplicities.len() - 1
-                };
+            let slot = distinct_multiplicities
+                .iter()
+                .position(|&s| s == weight)
+                .expect("positive multiplicity recorded");
             // The leaf remainder has exactly `weight` coefficients, so the
             // jet never sees more than that.
-            jets.push(Some(JetPlan::new(point, weight, weight)?));
+            jets.push(Some(JetPlan::new_with_scratch(
+                point,
+                weight,
+                weight,
+                jet_conv.as_mut(),
+            )?));
             jet_slot.push(slot);
         }
-        let mut weights = reserved(multiplicities.len(), "multiplicity weights")?;
-        weights.extend_from_slice(multiplicities);
-        Ok(Self {
-            points: stored_points,
-            multiplicities: weights,
-            offsets,
-            max_coefficients,
-            total_weight,
-            tree,
-            jets,
-            jet_slot,
-            distinct_multiplicities,
-            all_multiplicities_one,
-        })
+        Ok((tree, jets, jet_slot))
     }
 
     /// Prepare a uniform request: every point at the same multiplicity.
@@ -197,7 +304,7 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
     /// The number of jets: points with a positive multiplicity.
     #[must_use]
     pub fn jet_count(&self) -> usize {
-        self.jets.iter().flatten().count()
+        self.jet_count
     }
     /// The total output weight `W = Σ multiplicities[i]`.
     #[must_use]
@@ -269,26 +376,42 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             "MultiplicityPlan::scratch: scalar output staging",
             output_bytes,
         );
-        let remainder_scratch = self.tree.scratch(batch_capacity)?;
-        let mut jet_scratches = Vec::with_capacity(self.distinct_multiplicities.len());
-        for &weight in &self.distinct_multiplicities {
-            let jet = self
-                .jets
-                .iter()
-                .flatten()
-                .find(|jet| jet.multiplicity() == weight)
-                .expect("every distinct multiplicity has a jet");
-            jet_scratches.push(jet.scratch(batch_capacity)?);
-        }
+        let (remainder_scratch, remainders, jet_scratches) = if let Some(ref tree) = self.tree {
+            let remainder_scratch = tree.scratch(batch_capacity)?;
+            let mut jet_scratches = Vec::with_capacity(self.distinct_multiplicities.len());
+            for &weight in &self.distinct_multiplicities {
+                let jet = self
+                    .jets
+                    .iter()
+                    .flatten()
+                    .find(|jet| jet.multiplicity() == weight)
+                    .expect("every distinct multiplicity has a jet");
+                jet_scratches.push(jet.scratch(batch_capacity)?);
+            }
+            (
+                Some(remainder_scratch),
+                reserve(remainder_bytes, "leaf remainder staging")?,
+                jet_scratches,
+            )
+        } else {
+            (None, Vec::new(), Vec::new())
+        };
         let mut lane = LaneScratch::new();
-        lane.ensure(self.points.len())?;
+        match self.uniform_multiplicity {
+            Some(s) if (2..=MAX_LANE_JET_MULTIPLICITY).contains(&s) => {
+                lane.ensure_jet(self.points.len(), s)?;
+            }
+            _ => {
+                lane.ensure(self.points.len())?;
+            }
+        }
         Ok(MultiplicityScratch {
             max_batch: batch_capacity,
             max_coefficients: self.max_coefficients,
             total_weight: self.total_weight,
             distinct_multiplicities: self.distinct_multiplicities.clone(),
             remainder_scratch,
-            remainders: reserve(remainder_bytes, "leaf remainder staging")?,
+            remainders,
             jet_scratches,
             scalar_input: reserve(input_bytes, "scalar input staging")?,
             scalar_output: reserve(output_bytes, "scalar output staging")?,
@@ -352,7 +475,14 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
         {
             F::encode(destination, *value);
         }
-        let result = self.run_evaluation(&input[..input_bytes], count, 1, scratch, &mut staged[..]);
+        let result = self.run_evaluation(
+            &input[..input_bytes],
+            count,
+            1,
+            true,
+            scratch,
+            &mut staged[..],
+        );
         if result.is_ok() {
             for (source, destination) in staged[..output_bytes]
                 .chunks_exact(F::BYTES)
@@ -423,7 +553,14 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             return Ok(());
         }
 
-        self.run_evaluation(coefficients, coefficient_count, batch, scratch, output)
+        self.run_evaluation(
+            coefficients,
+            coefficient_count,
+            batch,
+            false,
+            scratch,
+            output,
+        )
     }
 
     /// Validate a batch request against both the plan and the scratch, in
@@ -461,23 +598,32 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
                 && scratch.max_coefficients == self.max_coefficients,
             "{operation}: scratch layout does not match this plan"
         );
-        assert!(
-            self.tree.matches_scratch(&scratch.remainder_scratch),
-            "{operation}: remainder-tree scratch does not match this plan"
-        );
-        assert!(
-            scratch.remainders.len() >= output_bytes,
-            "{operation}: leaf remainder staging is smaller than the request"
-        );
+        match (&self.tree, &scratch.remainder_scratch) {
+            (Some(tree), Some(remainder_scratch)) => {
+                assert!(
+                    tree.matches_scratch(remainder_scratch),
+                    "{operation}: remainder-tree scratch does not match this plan"
+                );
+                assert!(
+                    scratch.remainders.len() >= output_bytes,
+                    "{operation}: leaf remainder staging is smaller than the request"
+                );
+            }
+            (None, None) => {}
+            _ => panic!("{operation}: remainder-tree scratch does not match this plan"),
+        }
     }
 
-    /// The validated evaluation: one remainder descent, then one prepared
-    /// jet per positive-weight point.
+    /// The validated evaluation: lane-parallel Horner / simultaneous
+    /// Horner-jet for uniform requests within the step bounds, or one
+    /// remainder descent followed by one prepared jet per positive-weight
+    /// point.
     fn run_evaluation(
         &self,
         coefficients: &[u8],
         coefficient_count: usize,
         batch: usize,
+        canonical_input: bool,
         scratch: &mut MultiplicityScratch<F>,
         output: &mut [u8],
     ) -> Result<(), AllocationError> {
@@ -486,27 +632,59 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
             remainder_scratch,
             remainders,
             jet_scratches,
+            scalar_input,
+            scalar_output,
             lane,
             ..
         } = scratch;
 
-        // A single lane over all-unity weights: output row `offsets[i]` is
-        // exactly `f(a_i)`, so the lane-parallel Horner route fills the
-        // caller's rows directly and the remainder descent is skipped.
-        if batch == 1
-            && self.all_multiplicities_one
-            && self.points.len().saturating_mul(coefficient_count) <= MULTIPOINT_LANE_STEP_CROSSOVER
-        {
-            evaluate_lane_packed_into(output, coefficients, coefficient_count, &self.points, lane)?;
-            return Ok(());
+        let can_lane = match self.uniform_multiplicity {
+            Some(1) => {
+                self.tree.is_none()
+                    || (batch == 1
+                        && self.points.len().saturating_mul(coefficient_count)
+                            <= MULTIPOINT_LANE_STEP_CROSSOVER)
+            }
+            Some(s) if (2..=MAX_LANE_JET_MULTIPLICITY).contains(&s) => {
+                self.tree.is_none()
+                    || (batch == 1
+                        && self
+                            .points
+                            .len()
+                            .saturating_mul(coefficient_count)
+                            .saturating_mul(s)
+                            <= MULTIPLICITY_HORNER_JET_STEP_CROSSOVER)
+            }
+            _ => false,
+        };
+        if can_lane {
+            let s = self.uniform_multiplicity.expect("uniform multiplicity");
+            return self.run_lane_evaluation(
+                coefficients,
+                coefficient_count,
+                batch,
+                s,
+                canonical_input,
+                scalar_input,
+                scalar_output,
+                lane,
+                output,
+            );
         }
 
         // One descent carries every lane through every weighted modulus;
         // the tree canonicalizes the raw rows on entry.
+        let tree = self
+            .tree
+            .as_ref()
+            .expect("non-lane plan has remainder tree");
+        let remainder_scratch = remainder_scratch
+            .as_mut()
+            .expect("non-lane scratch has remainder scratch");
         let remainder_bytes = self.total_weight.checked_mul(row_bytes).unwrap_or_else(|| {
             panic!("MultiplicityPlan::run_evaluation: output rows exceeds the address space")
         });
-        self.tree.remainders_into(
+        tree.remainders_into(
             coefficients,
             coefficient_count,
             batch,
@@ -532,6 +710,90 @@ impl<F: PolynomialField> MultiplicityPlan<F> {
                 jet_scratch,
                 &mut output[start..start + length],
             );
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_lane_evaluation(
+        &self,
+        coefficients: &[u8],
+        coefficient_count: usize,
+        batch: usize,
+        multiplicity: usize,
+        canonical_input: bool,
+        scalar_input: &mut [u8],
+        scalar_output: &mut [u8],
+        lane: &mut LaneScratch<F>,
+        output: &mut [u8],
+    ) -> Result<(), AllocationError> {
+        let single_bytes = coefficient_count * F::BYTES;
+        if batch == 1 {
+            let input = if canonical_input || canonical_raw_lanes::<F>() {
+                coefficients
+            } else {
+                ops::canonicalize_into::<F>(&mut scalar_input[..single_bytes], coefficients);
+                &scalar_input[..single_bytes]
+            };
+            return if multiplicity == 1 {
+                evaluate_lane_packed_into(
+                    output,
+                    input,
+                    coefficient_count,
+                    &self.points,
+                    &self.packed_points,
+                    lane,
+                )
+            } else {
+                evaluate_lane_jet_packed_into(
+                    output,
+                    input,
+                    coefficient_count,
+                    &self.points,
+                    &self.packed_points,
+                    multiplicity,
+                    lane,
+                )
+            };
+        }
+        // Batch > 1 on a lane-only plan (no remainder tree): gather and
+        // canonicalize each lane into `scalar_input`, run lane-parallel
+        // evaluation into `scalar_output`, and scatter back.
+        let out_rows = self.total_weight;
+        for lane_index in 0..batch {
+            for degree in 0..coefficient_count {
+                let source = (degree * batch + lane_index) * F::BYTES;
+                let destination = degree * F::BYTES;
+                scalar_input[destination..destination + F::BYTES]
+                    .copy_from_slice(&coefficients[source..source + F::BYTES]);
+            }
+            ops::canonicalize_assign::<F>(&mut scalar_input[..single_bytes]);
+            if multiplicity == 1 {
+                evaluate_lane_packed_into(
+                    &mut scalar_output[..out_rows * F::BYTES],
+                    &scalar_input[..single_bytes],
+                    coefficient_count,
+                    &self.points,
+                    &self.packed_points,
+                    lane,
+                )?;
+            } else {
+                evaluate_lane_jet_packed_into(
+                    &mut scalar_output[..out_rows * F::BYTES],
+                    &scalar_input[..single_bytes],
+                    coefficient_count,
+                    &self.points,
+                    &self.packed_points,
+                    multiplicity,
+                    lane,
+                )?;
+            }
+            for row in 0..out_rows {
+                let source = row * F::BYTES;
+                let destination = (row * batch + lane_index) * F::BYTES;
+                output[destination..destination + F::BYTES]
+                    .copy_from_slice(&scalar_output[source..source + F::BYTES]);
+            }
         }
         Ok(())
     }

@@ -474,3 +474,154 @@ proptest! {
         check::<Mersenne31>(seed, coefficient_count, multiplicity);
     }
 }
+
+#[test]
+fn uniform_lane_jet_and_batch_routes_match_oracle() {
+    fn check<F: poly_ring::poly::PolynomialField>(seed: u64) {
+        let points = small_points::<F>(32);
+        for &s in &[1_usize, 2, 4, 8, 16] {
+            for &count in &[1_usize, 17, 64] {
+                let plan = MultiplicityPlan::<F>::uniform(&points, s, count).expect("plan");
+                assert_eq!(plan.jet_count(), points.len());
+                let mut scratch = plan.scratch(4).expect("scratch");
+                let coeffs = noise::<F>(count, seed + s as u64 * 100 + count as u64);
+                let mut output = vec![Elem::<F>::ZERO; plan.total_weight()];
+                plan.evaluate_into(&coeffs, &mut scratch, &mut output)
+                    .expect("eval");
+                assert_eq!(
+                    output,
+                    horner_weighted::<F>(&coeffs, &points, &vec![s; points.len()]),
+                    "s={s} count={count} over {}",
+                    F::NAME
+                );
+
+                // Batch > 1 over lane-only uniform plan.
+                let batch = 4;
+                let lanes: Vec<Vec<Elem<F>>> = (0..batch)
+                    .map(|l| noise::<F>(count, seed + 0x9000 + l as u64))
+                    .collect();
+                let mut packed = vec![0_u8; count * batch * F::BYTES];
+                for (l, c) in lanes.iter().enumerate() {
+                    for (d, v) in c.iter().enumerate() {
+                        let off = (d * batch + l) * F::BYTES;
+                        F::encode(&mut packed[off..off + F::BYTES], *v);
+                    }
+                }
+                let mut batched = vec![0_u8; plan.total_weight() * batch * F::BYTES];
+                plan.evaluate_batch_into(&packed, count, batch, &mut scratch, &mut batched)
+                    .expect("batch eval");
+                for (l, c) in lanes.iter().enumerate() {
+                    let expected = horner_weighted::<F>(c, &points, &vec![s; points.len()]);
+                    for (row, want) in expected.iter().enumerate() {
+                        let off = (row * batch + l) * F::BYTES;
+                        assert_eq!(F::decode(&batched[off..off + F::BYTES]), *want);
+                    }
+                }
+            }
+        }
+    }
+    check::<Gf8B>(0xA100);
+    check::<Gf16>(0xA200);
+    check::<Mersenne31>(0xA300);
+    check::<Goldilocks>(0xA400);
+}
+
+#[test]
+fn multiplicity_lane_jet_fallback_empty_and_high_weight_jet_conv() {
+    let points_16 = small_points::<Mersenne31>(16);
+    // 16 * 32_768 * 2 > 524_288 builds the tree; small evaluates hit lane-jet fallback.
+    let tree_plan =
+        MultiplicityPlan::<Mersenne31>::uniform(&points_16, 2, 32_768).expect("tree plan");
+    let mut tree_scratch = tree_plan.scratch(1).expect("tree scratch");
+    let coeffs_8 = noise::<Mersenne31>(8, 0xB100);
+    let mut out_scalar = vec![Elem::<Mersenne31>::ZERO; tree_plan.total_weight()];
+    tree_plan
+        .evaluate_into(&coeffs_8, &mut tree_scratch, &mut out_scalar)
+        .expect("lane-jet fallback");
+    let expected_8 = horner_weighted::<Mersenne31>(&coeffs_8, &points_16, &[2; 16]);
+    assert_eq!(out_scalar, expected_8);
+
+    // Non-canonical batch == 1 input exercises canonicalize_into on the lane-jet fallback.
+    let mut packed_8 = vec![0_u8; coeffs_8.len() * Mersenne31::BYTES];
+    for (slot, &c) in packed_8
+        .as_chunks_mut::<{ Mersenne31::BYTES }>()
+        .0
+        .iter_mut()
+        .zip(coeffs_8.iter())
+    {
+        Mersenne31::encode(slot, c);
+    }
+    let mut out_batch = vec![0_u8; tree_plan.total_weight() * Mersenne31::BYTES];
+    tree_plan
+        .evaluate_batch_into(
+            &packed_8,
+            coeffs_8.len(),
+            1,
+            &mut tree_scratch,
+            &mut out_batch,
+        )
+        .expect("batch=1 lane-jet fallback");
+    for (i, slot) in out_batch
+        .as_chunks::<{ Mersenne31::BYTES }>()
+        .0
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(Mersenne31::decode(slot), expected_8[i]);
+    }
+
+    // Zero coefficients on a lane-jet plan.
+    let mut out_zero = vec![Elem::<Mersenne31>::ONE; tree_plan.total_weight()];
+    tree_plan
+        .evaluate_into(&[], &mut tree_scratch, &mut out_zero)
+        .expect("zero coeffs");
+    assert!(out_zero.iter().all(|v| v.is_zero()));
+
+    // Empty point set on a lane-jet plan.
+    let empty_plan = MultiplicityPlan::<Mersenne31>::uniform(&[], 2, 16).expect("empty plan");
+    let mut empty_scratch = empty_plan.scratch(1).expect("empty scratch");
+    empty_plan
+        .evaluate_into(&[], &mut empty_scratch, &mut [])
+        .expect("empty eval");
+
+    // Radix-4 lane Horner with rem == 0 (20 coeffs) and rem != 0 (21 coeffs) and zero entries.
+    let radix_plan = MultiplicityPlan::<Mersenne31>::uniform(&points_16, 1, 32).expect("radix");
+    let mut radix_scratch = radix_plan.scratch(1).expect("radix scratch");
+    let mut c20 = noise::<Mersenne31>(20, 0xB200);
+    for idx in [1, 2, 3, 16, 17, 18, 19] {
+        c20[idx] = Elem::<Mersenne31>::ZERO;
+    }
+    let mut out_r = vec![Elem::<Mersenne31>::ZERO; 16];
+    radix_plan
+        .evaluate_into(&c20, &mut radix_scratch, &mut out_r)
+        .expect("radix 20");
+    assert_eq!(
+        out_r,
+        horner_weighted::<Mersenne31>(&c20, &points_16, &[1; 16])
+    );
+    let mut c21 = noise::<Mersenne31>(21, 0xB201);
+    for idx in [0, 1, 2, 3, 16, 17, 18, 19] {
+        c21[idx] = Elem::<Mersenne31>::ZERO;
+    }
+    radix_plan
+        .evaluate_into(&c21, &mut radix_scratch, &mut out_r)
+        .expect("radix 21");
+    assert_eq!(
+        out_r,
+        horner_weighted::<Mersenne31>(&c21, &points_16, &[1; 16])
+    );
+
+    // High-weight uniform Goldilocks plan triggers shared jet_conv construction (65 >= 64).
+    let points_2 = small_points::<Goldilocks>(2);
+    let high_plan = MultiplicityPlan::<Goldilocks>::uniform(&points_2, 65, 130).expect("high jet");
+    let mut high_scratch = high_plan.scratch(1).expect("high scratch");
+    let high_coeffs = noise::<Goldilocks>(10, 0xB300);
+    let mut high_out = vec![Elem::<Goldilocks>::ZERO; high_plan.total_weight()];
+    high_plan
+        .evaluate_into(&high_coeffs, &mut high_scratch, &mut high_out)
+        .expect("high eval");
+    assert_eq!(
+        high_out,
+        horner_weighted::<Goldilocks>(&high_coeffs, &points_2, &[65, 65])
+    );
+}

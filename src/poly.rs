@@ -23,7 +23,10 @@ pub use bivariate::{BivariatePolynomial, WeightedTerm};
 pub use convolution::{ConvolutionScratch, PolynomialField, multiply_rows_into};
 pub use dense::Polynomial;
 pub use factor::{DistinctDegreeFactor, IrreducibleFactor, SquareFreeFactor};
-pub use gcd::{BezoutRelation, EeaScratch, TruncatedEea, truncated_eea, truncated_eea_into};
+pub use gcd::{
+    BezoutRelation, EeaScratch, TruncatedEea, TruncatedEeaRight, truncated_eea, truncated_eea_into,
+    truncated_eea_right, truncated_eea_right_into,
+};
 pub use monomial::{MonomialOrder, MultiIndex, Term};
 pub use multivariate::SparsePolynomial;
 pub use quotient::{ModulusPlan, ModulusScratch};

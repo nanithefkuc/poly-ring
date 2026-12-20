@@ -357,6 +357,41 @@ pub fn select_base_roots(key: BaseRootCostKey) -> BaseRootBackend {
     }
 }
 
+/// Field-width, characteristic, and backend-width aware Karatsuba crossover
+/// in coefficients of the shorter operand.
+#[must_use]
+pub(crate) const fn karatsuba_crossover_for(
+    characteristic: u64,
+    elem_bytes: usize,
+    backend: BackendClass,
+) -> usize {
+    if characteristic == 2 {
+        match elem_bytes {
+            1 | 2 => crate::poly::karatsuba::KARATSUBA_CROSSOVER,
+            _ => 512,
+        }
+    } else if elem_bytes <= 4 {
+        if backend.lane_bytes() >= 64 {
+            1024
+        } else {
+            128
+        }
+    } else {
+        64
+    }
+}
+
+/// Backend-width aware Karatsuba recursion base in coefficients of the
+/// shorter operand.
+#[must_use]
+pub(crate) const fn karatsuba_base_for(backend: BackendClass) -> usize {
+    if backend.lane_bytes() >= 64 {
+        64
+    } else {
+        crate::poly::karatsuba::KARATSUBA_BASE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

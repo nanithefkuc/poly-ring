@@ -1,30 +1,24 @@
 # Benchmarks
 
-Paired values are **Lunar Lake / Golden Cove** unless marked **4.2.0 pins**
-or **coefficient extraction**. Those rows use **Willow Cove / Golden Cove**
-and document their run settings below the respective tables. Units are in
-the headers.
+Paired values are **Willow Cove / Golden Cove**. Units are in the headers.
 
 ## Environment
 
-These settings describe the historical Lunar Lake / Golden Cove runs.
-
 | Host | CPU | OS | Rust | Pinned CPU |
 | --- | --- | --- | --- | ---: |
-| Lunar Lake | Intel Core Ultra 7 258V | Arch Linux, Linux 7.2.6 | 1.98.0 | 3 |
-| Golden Cove | Intel Core i7-12700K | CachyOS, Linux 7.2.6-1-cachyos | 1.98.1 | 8, isolated |
+| Willow Cove | Intel Core i5-1135G7 | Arch Linux, Linux 7.2.7-arch1-1 | 1.100.1 | 3 |
+| Golden Cove | Intel Core i7-12700K | CachyOS, Linux 7.2.6-1-cachyos | 1.100.1 | 8, isolated |
 
 | Setting | Value |
 | --- | --- |
-| Crate | `poly-ring` 1.0.0, measured from commit `67b85b1` (code-identical through `19de741`), same source on both hosts |
-| Dependencies | `fgf` 1.2.1, `butterfly-fft` 1.0.2, Criterion 0.8.2 |
+| Crate | `poly-ring` 2.5.0 |
+| Dependencies | `fgf` 4.5.1, `gfm` 2.3.0, `butterfly-fft` 2.1.0, Criterion 0.8.2 |
+| Competitors | `ark-ff`/`ark-poly` 0.6.0, `lambdaworks-math` 0.13.1, `winter-math` 0.13.1 |
 | Build | `--all-features`, thin LTO, one codegen unit, no custom `RUSTFLAGS` |
-| Execution | `RAYON_NUM_THREADS=1`; process affinity verified |
-| `fgf` backends | `v3_gfni_crypto` for binary fields; `v3` for prime fields on both hosts |
-| `butterfly-fft` backends | `v3_gfni_crypto` for `Gf8B`/`Gf16`; `scalar` for `Gf64` |
+| Execution | `RAYON_NUM_THREADS=1`, `setarch -R`, pinned to `ETALE_CORE` under an exclusive benchmark lock |
+| Backends | `--all-features` resolves to AVX-512 (`v4x`) on Willow Cove and AVX2/GFNI (`v3_gfni_crypto` / `v3`) on Golden Cove |
 | Sampling | 10 Criterion samples per case; 0.05 s warmup, 0.1 s requested measurement window |
-| Aggregation | Median of five per-run Criterion medians; Goldilocks NTT boundary rows use three |
-| Correctness | `just test` passed on both hosts before timing |
+| Aggregation | Interleaved ABBA paired runs (3 pairs for `poly`/`prepared`/`competitors`, 2–3 pairs for `hasse`, 3 rounds for `NTT boundaries`); per-case median |
 
 ## Dense arithmetic
 
@@ -34,29 +28,18 @@ reuses a prewarmed destination.
 
 | Field | Operation | Geometry | Time (µs) |
 | --- | --- | --- | ---: |
-| `Gf8B` | `multiply_truncated` | 16 × 16 | 0.245/0.192 |
-| `Gf8B` | `multiply_truncated` | 64 × 64 | 0.437/0.314 |
-| `Gf8B` | `multiply_truncated` | 256 × 256 | 2.27/1.81 |
-| `Gf8B` | `multiply_truncated` | 1,024 × 1,024 | 17.3/16.4 |
-| `Gf8B` | `multiply_truncated` | 2,048 × 2,048 | 62.0/62.6 |
-| `Gf16` | `div_rem` | 256 × 64 | 5.39/4.04 |
-| `Gf16` | `gcd` | 200 × 150 | 15.2/13.4 |
-| `Gf16` | `extended_gcd` | 200 × 150 | 43.5/39.2 |
-| `Gf16` | `inverse_mod_x_power` | precision 512 | 21.7/18.7 |
-| `Gf16` (coefficient extraction) | `product_coefficient` | 16 × 8, degree 12 | 0.0611/0.0284 |
-| `Gf16` (coefficient extraction) | `multiply` + `coefficient` | 16 × 8, degree 12 | 0.192/0.119 |
-| `Gf16` (coefficient extraction) | `multiply_truncated_into` + `coefficient` | 16 × 8, degree 12 | 0.515/0.246 |
-
-- The coefficient-extraction rows are **Willow Cove / Golden Cove** at
-  revision `9f3d32b78f`: Intel Core i5-1135G7, Linux 7.2.7-arch1-1, core 3 /
-  Intel Core i7-12700K, Linux 7.2.6-1-cachyos, core 8. Both use Rust 1.99.1,
-  `fgf` 4.2.0, Criterion 0.8.2, and one Rayon thread. Packed `Gf16` operations
-  resolve to `v3_gfni_crypto` on both hosts; the diagonal uses scalar field
-  elements.
-- The three cases run together in each of three consecutive Criterion runs.
-  Each row is the median of the three central time estimates, with ten
-  samples, a 50 ms warmup, and a 100 ms requested measurement window per
-  case. The harness checks equality before timing.
+| `Gf8B` | `multiply_truncated` | 16 × 16 | 0.197/0.100 |
+| `Gf8B` | `multiply_truncated` | 64 × 64 | 0.734/0.376 |
+| `Gf8B` | `multiply_truncated` | 256 × 256 | 3.51/1.91 |
+| `Gf8B` | `multiply_truncated` | 1,024 × 1,024 | 30.4/21.7 |
+| `Gf8B` | `karatsuba_multiply` | 2,048 × 2,048 | 60.6/34.0 |
+| `Gf16` | `div_rem` | 256 × 64 | 8.14/4.41 |
+| `Gf16` | `gcd` | 200 × 150 | 21.8/12.9 |
+| `Gf16` | `extended_gcd` | 200 × 150 | 66.9/34.7 |
+| `Gf16` | `inverse_mod_x_power` | precision 512 | 23.3/14.1 |
+| `Gf16` (coefficient extraction) | `product_coefficient` | 16 × 8, degree 12 | 0.0620/0.0280 |
+| `Gf16` (coefficient extraction) | `multiply` + `coefficient` | 16 × 8, degree 12 | 0.198/0.121 |
+| `Gf16` (coefficient extraction) | `multiply_truncated_into` + `coefficient` | 16 × 8, degree 12 | 0.302/0.168 |
 
 ## Batched products
 
@@ -66,48 +49,36 @@ operand and one polynomial per lane. Product timings reuse prepared
 
 | Field | n | Construction, 1 lane (µs) | Product, 1 lane (µs) | Product, 16 lanes (µs) |
 | --- | ---: | ---: | ---: | ---: |
-| `Gf8B` | 64 | 3.51/3.45 | 0.517/0.417 | 8.17/6.59 |
-| `Gf8B` | 256 | 6.45/6.27 | 2.54/2.45 | 42.4/39.0 |
-| `Gf8B` | 1,024 | 9.22/8.79 | 17.2/18.3 | 281/285 |
-| `Gf8B` | 4,096 | 21.7/19.2 | 85.4/69.4 | 1,371/1,133 |
-| `Gf8B` | 65,536 | 332/281 | 1,461/1,196 | 24,037/19,256 |
-| `Gf16` | 64 | 4.71/4.43 | 0.932/0.814 | 14.6/13.0 |
-| `Gf16` | 256 | 14.5/14.0 | 4.72/4.18 | 75.7/72.9 |
-| `Gf16` | 1,024 | 53.7/52.7 | 40.7/41.9 | 660/626 |
-| `Gf16` | 4,096 | 214/211 | 859/743 | 7,018/6,082 |
-| `Gf16` | 65,536 | 2,083/2,001 | 39,319/34,435 | 631,929/546,374 |
-| `Mersenne31` | 64 | 12.0/11.3 | 1.02/1.01 | 16.1/16.4 |
-| `Mersenne31` | 256 | 32.3/29.4 | 11.5/12.8 | 186/207 |
-| `Mersenne31` | 1,024 | 109/96.7 | 153/157 | 939/886 |
-| `Mersenne31` | 4,096 | 420/364 | 664/699 | 4,491/4,211 |
-| `Mersenne31` | 65,536 | 7,006/6,030 | 13,415/13,999 | 101,398/97,609 |
-| `Goldilocks` | 64 | 9.09/8.37 | 3.48/3.95 | 39.9/39.4 |
-| `Goldilocks` | 256 | 20.4/19.5 | 34.5/33.9 | 202/200 |
-| `Goldilocks` | 1,024 | 67.0/63.6 | 151/149 | 988/971 |
-| `Goldilocks` | 4,096 | 266/258 | 669/665 | 4,706/4,519 |
-| `Goldilocks` | 65,536 | 5,429/5,135 | 13,313/13,045 | 110,960/106,508 |
-| `QuadMersenne31` | 64 | 12.2/11.5 | 2.95/3.27 | 39.3/36.6 |
-| `QuadMersenne31` | 256 | 34.2/30.7 | 35.5/36.0 | 191/181 |
-| `QuadMersenne31` | 1,024 | 117/104 | 154/157 | 942/859 |
-| `QuadMersenne31` | 4,096 | 464/404 | 681/703 | 4,510/4,043 |
-| `QuadMersenne31` | 65,536 | 8,298/7,108 | 14,109/13,968 | 100,733/94,452 |
-| `Gf8B` (4.2.0 pins) | 64 | - | 0.671/0.383 | 11.764/6.355 |
-| `Gf8B` (4.2.0 pins) | 256 | - | 3.450/2.455 | 53.959/40.785 |
-| `Gf16` (4.2.0 pins) | 64 | - | 1.168/0.684 | 20.169/11.898 |
-| `Gf16` (4.2.0 pins) | 256 | - | 6.466/4.088 | 110.248/64.356 |
-
-- The 4.2.0-pin rows report `a7bc7cc` against the paired `d8da32c`
-  baseline, not against historical rows. Baseline pins: `fgf` 4.1.0,
-  `gfm` 2.0.0, `butterfly-fft` 2.0.0. Candidate pins: `fgf` 4.2.0,
-  `gfm` 2.1.0, `butterfly-fft` 2.0.1.
-- Willow Cove: Intel Core i5-1135G7, Linux 7.2.7, pinned core 3. Golden
-  Cove: Intel Core i7-12700K, Linux 7.2.6, pinned core 8. Both use Rust
-  1.99.1, one Rayon thread, and `--all-features`.
-- Field dispatch resolves to `v3_gfni_crypto` at the process level; the
-  named prime fields report `v3`, and the AES-field additive plan reports
-  `v3_gfni_crypto`. Each row is the median of four Criterion quick-run
-  medians per host, with baseline/candidate order interleaved ABBA.
-  Inputs, scratch, and prepared transform plans are outside timing.
+| `Gf8B` | 64 | 5.21/2.81 | 0.669/0.375 | 11.7/6.31 |
+| `Gf8B` | 256 | 7.63/3.94 | 3.18/2.31 | 55.3/38.6 |
+| `Gf8B` | 1,024 | 8.35/4.40 | 27.2/18.0 | 471/277 |
+| `Gf8B` | 4,096 | 9.55/5.34 | 122/68.2 | 2,033/1,110 |
+| `Gf8B` | 65,536 | 24.1/16.1 | 2,057/1,127 | 34,080/18,500 |
+| `Gf16` | 64 | 7.21/3.68 | 1.06/0.715 | 18.4/12.3 |
+| `Gf16` | 256 | 15.4/7.87 | 5.92/3.85 | 93.9/64.6 |
+| `Gf16` | 1,024 | 31.5/16.2 | 47.2/39.1 | 803/628 |
+| `Gf16` | 4,096 | 73.2/37.4 | 1,048/685 | 4,925/2,151 |
+| `Gf16` | 65,536 | 406/220 | 52,376/31,726 | 847,813/506,452 |
+| `Gf8D` | 64 | 0.268/0.148 | 0.667/0.389 | 11.8/6.52 |
+| `Gf8D` | 256 | 0.719/0.406 | 3.02/2.42 | 70.2/39.7 |
+| `Gf8D` | 1,024 | 1.24/0.690 | 24.5/17.7 | 410/292 |
+| `Gf8D` | 4,096 | 2.77/1.57 | 122/68.5 | 2,024/1,127 |
+| `Gf8D` | 65,536 | 17.4/12.4 | 2,048/1,149 | 34,015/18,792 |
+| `Mersenne31` | 64 | 12.6/6.24 | 1.08/0.892 | 18.8/14.8 |
+| `Mersenne31` | 256 | 22.2/11.1 | 12.4/8.82 | 222/151 |
+| `Mersenne31` | 1,024 | 47.0/24.4 | 205/99.5 | 706/461 |
+| `Mersenne31` | 4,096 | 139/74.5 | 859/437 | 3,460/2,350 |
+| `Mersenne31` | 65,536 | 8,004/4,675 | 15,611/8,786 | 88,821/55,107 |
+| `Goldilocks` | 64 | 10.5/5.43 | 3.56/3.29 | 22.0/20.3 |
+| `Goldilocks` | 256 | 18.6/9.84 | 24.3/14.9 | 118/108 |
+| `Goldilocks` | 1,024 | 40.0/21.9 | 105/68.0 | 593/529 |
+| `Goldilocks` | 4,096 | 125/71.8 | 541/375 | 2,984/2,685 |
+| `Goldilocks` | 65,536 | 2,403/1,208 | 11,899/8,386 | 81,967/63,470 |
+| `QuadMersenne31` | 64 | 10.9/5.39 | 2.92/2.40 | 24.0/16.4 |
+| `QuadMersenne31` | 256 | 20.2/10.2 | 41.9/20.1 | 128/85.5 |
+| `QuadMersenne31` | 1,024 | 44.9/23.5 | 176/85.2 | 636/420 |
+| `QuadMersenne31` | 4,096 | 143/77.6 | 745/379 | 3,144/2,195 |
+| `QuadMersenne31` | 65,536 | 2,681/1,307 | 14,940/7,952 | 84,738/52,514 |
 
 ## Weighted evaluation
 
@@ -118,69 +89,68 @@ uses capacity 131,072; scratch is constructed separately.
 
 | Field | P | s | Plan (ms) | Evaluation (µs) |
 | --- | ---: | ---: | ---: | ---: |
-| `Gf8B` | 64 | 1 | 86.2/86.0 | 1.05/0.794 |
-| `Gf8B` | 64 | 4 | 21.2/20.8 | 17.6/17.7 |
-| `Gf8B` | 256 | 4 | 0.532/0.506 | 84.0/85.3 |
-| `Gf8B` | 256 | 16 | 0.858/0.838 | 510/495 |
-| `Gf16` | 64 | 1 | 254/255 | 1.42/1.12 |
-| `Gf16` | 64 | 4 | 60.2/61.7 | 27.4/24.9 |
-| `Gf16` | 256 | 4 | 62.2/61.2 | 140/128 |
-| `Gf16` | 256 | 16 | 17.7/17.0 | 1,065/961 |
-| `Mersenne31` | 64 | 1 | 919/1,021 | 1.14/1.02 |
-| `Mersenne31` | 64 | 4 | 928/1,029 | 69.4/66.9 |
-| `Mersenne31` | 256 | 4 | 954/1,064 | 668/702 |
-| `Mersenne31` | 256 | 16 | 1,084/1,200 | 6,893/7,099 |
-| `Goldilocks` | 64 | 1 | 4,323/5,058 | 3.59/4.03 |
-| `Goldilocks` | 64 | 4 | 4,395/5,105 | 178/198 |
-| `Goldilocks` | 256 | 4 | 4,616/5,298 | 1,582/1,658 |
-| `Goldilocks` | 256 | 16 | 5,177/5,964 | 10,307/10,528 |
-| `QuadMersenne31` | 64 | 1 | 3,554/4,128 | 4.96/5.72 |
-| `QuadMersenne31` | 64 | 4 | 3,578/4,187 | 156/173 |
-| `QuadMersenne31` | 256 | 4 | 3,672/4,338 | 1,517/1,616 |
-| `QuadMersenne31` | 256 | 16 | 4,133/4,870 | 10,294/10,691 |
+| `Gf8B` | 64 | 1 | 0.000241/0.000129 | 0.143/0.0700 |
+| `Gf8B` | 64 | 4 | 0.606/0.447 | 19.9/9.08 |
+| `Gf8B` | 256 | 4 | 0.446/0.267 | 121/65.4 |
+| `Gf8B` | 256 | 16 | 0.796/0.459 | 491/259 |
+| `Gf16` | 64 | 1 | 0.000236/0.000133 | 0.678/0.447 |
+| `Gf16` | 64 | 4 | 1.33/0.916 | 22.2/11.6 |
+| `Gf16` | 256 | 4 | 4.26/3.11 | 185/111 |
+| `Gf16` | 256 | 16 | 4.45/2.84 | 1,051/592 |
+| `Mersenne31` | 64 | 1 | 0.000244/0.000137 | 1.34/0.876 |
+| `Mersenne31` | 64 | 4 | 11.0/10.6 | 23.1/17.0 |
+| `Mersenne31` | 256 | 4 | 43.3/41.5 | 758/511 |
+| `Mersenne31` | 256 | 16 | 165/158 | 7,978/4,202 |
+| `Goldilocks` | 64 | 1 | 0.000251/0.000151 | 3.50/3.67 |
+| `Goldilocks` | 64 | 4 | 53.1/63.2 | 63.5/66.6 |
+| `Goldilocks` | 256 | 4 | 209/246 | 1,513/1,147 |
+| `Goldilocks` | 256 | 16 | 793/935 | 9,088/6,650 |
+| `QuadMersenne31` | 64 | 1 | 0.000259/0.000131 | 4.89/2.34 |
+| `QuadMersenne31` | 64 | 4 | 41.2/40.6 | 82.0/41.2 |
+| `QuadMersenne31` | 256 | 4 | 161/159 | 1,884/1,043 |
+| `QuadMersenne31` | 256 | 16 | 612/604 | 11,507/6,126 |
 
 Nonuniform weights use 64 distinct points and `D =` total weight;
 prepared execution only.
 
 | Field | Repeating `[1, 2, 4, 8]`, W=240 (µs) | 63 unit weights + one weight 64, W=127 (µs) |
 | --- | ---: | ---: |
-| `Gf8B` | 33.2/33.8 | 15.4/15.3 |
-| `Gf16` | 60.7/53.5 | 28.6/25.2 |
-| `Mersenne31` | 72.3/73.3 | 33.0/32.0 |
-| `Goldilocks` | 165/182 | 51.0/54.2 |
-| `QuadMersenne31` | 150/169 | 50.7/54.3 |
+| `Gf8B` | 58.1/30.0 | 24.1/12.4 |
+| `Gf16` | 91.1/52.2 | 38.3/22.1 |
+| `Mersenne31` | 133/65.4 | 56.9/26.6 |
+| `Goldilocks` | 202/171 | 65.3/50.8 |
+| `QuadMersenne31` | 238/149 | 80.9/46.1 |
 
 ## NTT boundaries
 
 Public automatic products around the shorter-operand NTT thresholds. Prepared
 execution reuses scratch and output; allocating multiplication includes
-one-shot preparation. Goldilocks boundary rows use three rounds; the other
-fields use five.
+one-shot preparation. All rows are the median of three candidate runs.
 
 | Field | Public path | Operands | Lanes | NTT threshold | Time (µs) |
 | --- | --- | --- | ---: | ---: | ---: |
-| `Goldilocks` | `multiply_rows_into` | 192 × 192 | 1 | 256 | 29.5/33.9 |
-| `Goldilocks` | `multiply_rows_into` | 256 × 256 | 1 | 256 | 33.8/33.9 |
-| `Goldilocks` | `multiply_rows_into` | 96 × 96 | 4 | 128 | 29.6/34.7 |
-| `Goldilocks` | `multiply_rows_into` | 128 × 128 | 4 | 128 | 34.5/34.1 |
-| `Goldilocks` | `multiply_rows_into` | 64 × 64 | 16 | 64 | 38.9/39.7 |
-| `Goldilocks` | `Polynomial::multiply` | 256 × 256 | 1 | 512 | 52.3/59.9 |
-| `Goldilocks` | `Polynomial::multiply` | 384 × 384 | 1 | 512 | 116/134 |
-| `Goldilocks` | `Polynomial::multiply` | 448 × 448 | 1 | 512 | 156/182 |
-| `Goldilocks` | `Polynomial::multiply` | 512 × 512 | 1 | 512 | 72.7/69.4 |
-| `QuadMersenne31` | `multiply_rows_into` | 256 × 256 | 1 | 256 | 35.2/36.0 |
-| `QuadMersenne31` | `multiply_rows_into` | 128 × 128 | 4 | 128 | 39.4/38.9 |
-| `QuadMersenne31` | `multiply_rows_into` | 64 × 64 | 16 | 64 | 38.1/36.7 |
-| `QuadMersenne31` | `Polynomial::multiply` | 1,024 × 1,024 | 1 | 1,024 | 167/170 |
-| `Mersenne31` | `multiply_rows_into` | 1,024 × 1,024 | 1 | 1,024 | 156/158 |
-| `Mersenne31` | `multiply_rows_into` | 1,024 × 1,024 | 4 | 1,024 | 390/395 |
-| `Mersenne31` | `multiply_rows_into` | 512 × 512 | 16 | 512 | 435/408 |
-| `Mersenne31` | `Polynomial::multiply` | 4,096 × 4,096 | 1 | 4,096 | 851/857 |
+| `Goldilocks` | `multiply_rows_into` | 192 × 192 | 1 | 256 | 20.8/18.4 |
+| `Goldilocks` | `multiply_rows_into` | 256 × 256 | 1 | 256 | 23.5/14.8 |
+| `Goldilocks` | `multiply_rows_into` | 96 × 96 | 4 | 128 | 27.6/24.6 |
+| `Goldilocks` | `multiply_rows_into` | 128 × 128 | 4 | 128 | 25.1/13.6 |
+| `Goldilocks` | `multiply_rows_into` | 64 × 64 | 16 | 64 | 21.7/20.1 |
+| `Goldilocks` | `Polynomial::multiply` | 256 × 256 | 1 | 512 | 30.8/30.8 |
+| `Goldilocks` | `Polynomial::multiply` | 384 × 384 | 1 | 512 | 61.6/56.4 |
+| `Goldilocks` | `Polynomial::multiply` | 448 × 448 | 1 | 512 | 80.9/73.8 |
+| `Goldilocks` | `Polynomial::multiply` | 512 × 512 | 1 | 512 | 54.1/34.4 |
+| `QuadMersenne31` | `multiply_rows_into` | 256 × 256 | 1 | 256 | 42.3/19.9 |
+| `QuadMersenne31` | `multiply_rows_into` | 128 × 128 | 4 | 128 | 27.1/12.8 |
+| `QuadMersenne31` | `multiply_rows_into` | 64 × 64 | 16 | 64 | 24.0/16.1 |
+| `QuadMersenne31` | `Polynomial::multiply` | 1,024 × 1,024 | 1 | 1,024 | 186/90.5 |
+| `Mersenne31` | `multiply_rows_into` | 1,024 × 1,024 | 1 | 1,024 | 210/99.7 |
+| `Mersenne31` | `multiply_rows_into` | 1,024 × 1,024 | 4 | 1,024 | 348/165 |
+| `Mersenne31` | `multiply_rows_into` | 512 × 512 | 16 | 512 | 331/210 |
+| `Mersenne31` | `Polynomial::multiply` | 4,096 × 4,096 | 1 | 4,096 | 913/462 |
 
 ## Competitors
 
 All competitors are dev-only: `ark-ff`/`ark-poly` 0.6.0,
-`lambdaworks-math` 0.13.0, and `winter-math` 0.13.1. Each arm checks
+`lambdaworks-math` 0.13.1, and `winter-math` 0.13.1. Each arm checks
 its output before timing.
 
 ### Ring operations
@@ -190,14 +160,14 @@ libraries use Goldilocks. `-` means no matching API.
 
 | Geometry | Operation | poly-ring (µs) | ark-poly (µs) | lambdaworks (µs) |
 | --- | --- | ---: | ---: | ---: |
-| 64 × 64 | multiply, automatic | 4.14/4.12 | 4.36/3.73 | 7.67/6.98 |
-| 256 × 256 | multiply, automatic | 35.9/37.6 | 20.8/16.4 | 118/110 |
-| 1,024 × 1,024 | multiply, automatic | 434/497 | 259/224 | 1,854/1,753 |
-| 4,096 × 4,096 | multiply, automatic | 3,608/3,495 | 1,340/1,161 | 29,681/27,860 |
-| 512 × 128 | `div_rem` | 56.4/56.2 | 164/150 | 915/884 |
-| 400 × 300 | `extended_gcd` | 573/576 | - | 2,914/2,750 |
-| degree 4096, 1 point | Horner evaluation | 196/193 | 14.7/11.6 | 19.9/17.5 |
-| 64 points | Lagrange interpolation | 107/107 | - | 1,034/999 |
+| 64 × 64 | multiply, automatic | 8.19/4.28 | 8.92/4.21 | 14.8/6.74 |
+| 256 × 256 | multiply, automatic | 69.5/39.6 | 53.9/31.0 | 233/101 |
+| 1,024 × 1,024 | multiply, automatic | 804/404 | 405/242 | 3,706/1,599 |
+| 4,096 × 4,096 | multiply, automatic | 7,270/3,655 | 2,028/1,259 | 59,223/25,548 |
+| 512 × 128 | `div_rem` | 107/57.4 | 297/164 | 1,696/885 |
+| 400 × 300 | `extended_gcd` | 918/501 | - | 5,504/2,837 |
+| degree 4096, 1 point | Horner evaluation | 380/199 | 20.8/12.1 | 30.0/18.3 |
+| 64 points | Lagrange interpolation | 221/109 | - | 2,074/964 |
 
 ### Multiplication over Goldilocks
 
@@ -205,10 +175,10 @@ Same prime and coefficients across libraries, with exact output agreement.
 
 | Operands | poly-ring (µs) | ark-poly (µs) | lambdaworks (µs) |
 | --- | ---: | ---: | ---: |
-| 64 × 64 | 3.41/3.89 | 4.35/3.71 | 7.66/6.99 |
-| 256 × 256 | 52.0/58.7 | 21.5/16.5 | 118/110 |
-| 1,024 × 1,024 | 148/144 | 259/226 | 1,856/1,751 |
-| 4,096 × 4,096 | 644/629 | 1,345/1,179 | 30,296/27,866 |
+| 64 × 64 | 3.33/3.32 | 8.91/4.18 | 14.4/6.72 |
+| 256 × 256 | 31.1/30.9 | 49.5/27.5 | 220/102 |
+| 1,024 × 1,024 | 113/72.6 | 402/241 | 3,489/1,614 |
+| 4,096 × 4,096 | 590/395 | 2,069/1,277 | 55,436/25,752 |
 
 ### Goldilocks Hasse evaluation
 
@@ -216,22 +186,22 @@ Multiplicity one, with a reused `MultiplicityPlan`, scratch, and output.
 
 | Points | Degree | poly-ring (µs) | ark-poly (µs) | lambdaworks (µs) | winter-math (µs) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16 | 16 | 0.372/0.342 | 0.793/0.618 | 1.09/0.954 | 0.610/0.532 |
-| 16 | 64 | 1.35/1.24 | 3.45/2.80 | 4.88/4.24 | 3.12/2.76 |
-| 16 | 256 | 5.21/4.83 | 14.7/11.6 | 19.5/17.5 | 12.7/11.8 |
-| 16 | 1,024 | 20.7/19.2 | 89.8/71.3 | 80.8/70.0 | 52.2/47.5 |
-| 64 | 16 | 0.996/1.12 | 3.17/2.46 | 4.51/3.80 | 2.50/2.10 |
-| 64 | 64 | 3.71/4.23 | 13.9/11.2 | 19.5/16.9 | 12.3/11.0 |
-| 64 | 256 | 14.6/16.3 | 91.2/73.9 | 79.1/69.8 | 51.5/47.1 |
-| 64 | 1,024 | 57.2/63.7 | 442/387 | 318/280 | 208/190 |
-| 256 | 16 | 3.94/4.43 | 12.8/9.87 | 18.2/15.2 | 9.83/8.36 |
-| 256 | 64 | 14.8/16.5 | 93.6/71.6 | 78.4/67.8 | 49.6/44.0 |
-| 256 | 256 | 57.7/63.8 | 451/393 | 315/279 | 206/187 |
-| 256 | 1,024 | 232/254 | 1,828/1,616 | 1,252/1,120 | 832/758 |
-| 1,024 | 16 | 15.0/17.5 | 93.5/75.0 | 73.6/60.8 | 39.8/33.4 |
-| 1,024 | 64 | 56.6/64.5 | 437/388 | 310/271 | 202/176 |
-| 1,024 | 256 | 223/253 | 1,826/1,628 | 1,268/1,116 | 838/751 |
-| 1,024 | 1,024 | 901/1,012 | 7,235/6,498 | 5,063/4,479 | 3,291/3,059 |
+| 16 | 16 | 0.398/0.302 | 1.22/0.639 | 1.77/0.991 | 1.21/0.554 |
+| 16 | 64 | 1.46/1.12 | 5.14/2.92 | 7.53/4.42 | 5.51/2.88 |
+| 16 | 256 | 5.71/4.40 | 20.9/12.1 | 30.2/18.2 | 22.4/12.3 |
+| 16 | 1,024 | 22.7/17.5 | 124/77.0 | 121/73.0 | 90.0/49.5 |
+| 64 | 16 | 0.954/0.945 | 4.88/2.55 | 7.07/3.95 | 4.80/2.19 |
+| 64 | 64 | 3.55/3.66 | 20.6/11.7 | 30.1/17.7 | 22.0/11.5 |
+| 64 | 256 | 14.0/14.3 | 126/78.7 | 121/72.7 | 89.6/49.1 |
+| 64 | 1,024 | 55.9/58.7 | 631/401 | 485/292 | 360/198 |
+| 256 | 16 | 3.65/3.72 | 19.5/10.2 | 28.2/15.8 | 19.2/8.73 |
+| 256 | 64 | 13.6/14.4 | 125/78.3 | 120/70.6 | 87.3/45.8 |
+| 256 | 256 | 53.8/58.7 | 636/405 | 484/291 | 358/196 |
+| 256 | 1,024 | 216/228 | 2,593/1,663 | 1,939/1,167 | 1,440/790 |
+| 1,024 | 16 | 15.0/15.2 | 127/77.9 | 113/63.1 | 76.7/34.8 |
+| 1,024 | 64 | 54.2/57.7 | 631/404 | 481/283 | 352/183 |
+| 1,024 | 256 | 214/230 | 2,593/1,663 | 1,932/1,164 | 1,433/783 |
+| 1,024 | 1,024 | 894/942 | 10,405/6,661 | 7,736/4,669 | 5,759/3,192 |
 
 There is no direct weighted Hasse-jet comparator among these libraries.
 The following 64-point, degree-64 baselines compose per-order derivatives;
@@ -240,14 +210,14 @@ were checked for exact equality.
 
 | Multiplicity | Form | poly-ring (µs) | ark-poly (µs) | lambdaworks (µs) | winter-math (µs) |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 2 | one-shot | 339/325 | 62.0/51.9 | 66.8/62.7 | 51.5/50.1 |
-| 4 | one-shot | 543/528 | 250/227 | 233/229 | 206/204 |
-| 8 | one-shot | 986/1,008 | 887/863 | 810/829 | 766/781 |
-| 16 | one-shot | 2,299/2,440 | 2,909/2,936 | 2,806/2,832 | 2,603/2,752 |
-| 2 | prepared | 37.0/36.5 | 35.7/23.3 | 40.6/34.9 | 25.1/22.5 |
-| 4 | prepared | 66.1/66.1 | 84.0/65.7 | 78.7/68.7 | 49.5/44.2 |
-| 8 | prepared | 128/128 | 201/167 | 152/133 | 94.8/85.7 |
-| 16 | prepared | 285/285 | 408/343 | 288/249 | 189/160 |
+| 2 | one-shot | 9.78/8.50 | 125/64.7 | 121/62.9 | 105/50.1 |
+| 4 | one-shot | 16.2/17.2 | 494/248 | 465/224 | 433/199 |
+| 8 | one-shot | 31.3/33.7 | 1,815/859 | 1,726/804 | 1,663/754 |
+| 16 | one-shot | 59.7/62.4 | 6,110/2,843 | 5,935/2,735 | 5,813/2,636 |
+| 2 | prepared | 8.24/8.34 | 61.5/36.8 | 61.2/36.4 | 44.8/23.5 |
+| 4 | prepared | 16.0/17.0 | 151/89.9 | 121/71.6 | 88.2/46.7 |
+| 8 | prepared | 29.9/34.1 | 321/196 | 234/139 | 171/89.3 |
+| 16 | prepared | 57.3/63.4 | 608/376 | 437/259 | 319/166 |
 
 ## Reproduction
 
@@ -256,27 +226,23 @@ From the crate root, on each host (with an exclusive benchmark lock and
 
 ```sh
 export RAYON_NUM_THREADS=1
-for run in 1 2 3 4 5; do
+for run in 1 2 3; do
     printf '%s\n' poly competitors prepared hasse | shuf | while read -r target; do
-        taskset -c "$ETALE_CORE" cargo bench --all-features --bench "$target" -- \
+        taskset -c "$ETALE_CORE" setarch -R cargo bench --all-features --bench "$target" -- \
             --noplot --sample-size 10 --warm-up-time 0.05 \
             --measurement-time 0.1 --save-baseline "public-r${run}"
     done
 done
 ```
 
-For the Goldilocks NTT boundary rows, run three rounds on each host:
+For the NTT boundary rows, run three rounds on each host:
 
 ```sh
 for run in 1 2 3; do
-    taskset -c "$ETALE_CORE" cargo bench --all-features --bench prepared -- \
+    taskset -c "$ETALE_CORE" setarch -R cargo bench --all-features --bench prepared -- \
         --noplot --sample-size 10 --warm-up-time 0.05 \
         --measurement-time 0.1 --save-baseline "boundary-r${run}" \
-        prepared_tuning/goldilocks
-    taskset -c "$ETALE_CORE" cargo bench --all-features --bench prepared -- \
-        --noplot --sample-size 10 --warm-up-time 0.05 \
-        --measurement-time 0.1 --save-baseline "boundary-r${run}" \
-        oneshot_tuning/goldilocks
+        '(prepared_tuning/(goldilocks|quad-mersenne31|mersenne31)/execute/auto|oneshot_tuning/(goldilocks|quad-mersenne31|mersenne31)/dispatch)'
 done
 ```
 

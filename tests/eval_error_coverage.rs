@@ -184,11 +184,8 @@ fn multiplicity_scratch_reports_leaf_staging_reservation_failure() {
 #[test]
 fn jet_scratch_reports_scalar_output_reservation_failure() {
     // The scalar-output staging follows two operand-lane buffers and the
-    // twelve recursion slots. Transform-disabled builds have no cached
-    // convolution buffers before them.
-    #[cfg(feature = "fft")]
-    let allowed = 19;
-    #[cfg(not(feature = "fft"))]
+    // twelve recursion slots; `new_for_auto` caches no unused small-size
+    // transform plans, so `fft` and transform-free builds match.
     let allowed = 14;
     let plan = JetPlan::<Gf8B>::new(b(3), 3, 8).expect("jet plan");
     drop(plan.scratch(1).expect("warm-up"));
@@ -199,12 +196,9 @@ fn jet_scratch_reports_scalar_output_reservation_failure() {
 /// bytes and the staging sizes differ from the characteristic-two layout.
 #[test]
 fn prime_jet_scratch_reports_scalar_output_reservation_failure() {
-    // Four-byte elements double every staging size; only the recursion
-    // slots match eight bytes before the scalar-output staging in a
-    // transform-disabled build.
-    #[cfg(feature = "fft")]
-    let allowed = 25;
-    #[cfg(not(feature = "fft"))]
+    // Four-byte elements double every staging size; `new_for_auto` caches
+    // no unused small-size transform plans, so only the two operand-lane
+    // buffers and twelve recursion slots precede the scalar-output staging.
     let allowed = 14;
     let plan = JetPlan::<Mersenne31>::new(m31(3), 2, 8).expect("jet plan");
     drop(plan.scratch(1).expect("warm-up"));

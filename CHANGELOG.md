@@ -4,6 +4,39 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `TruncatedEeaRight`, `truncated_eea_right`, and `truncated_eea_right_into`
+  under `poly_ring::poly` for right-cofactor truncated extended Euclidean
+  reduction without allocating or updating the left cofactor.
+  [#41](https://github.com/nanithefkuc/poly-ring/issues/41).
+
+### Changed
+
+- Added field-width, characteristic, and SIMD-lane-width aware Karatsuba
+  crossover and recursion-base selection, zero-copy packed canonical output
+  construction, contiguous NTT pointwise multiplication, and direct
+  `ops::add_assign` / `ops::sub_assign` paths in `Polynomial`.
+  [#38](https://github.com/nanithefkuc/poly-ring/issues/38).
+- Replaced allocating series inversion with half-length Newton doubling, routed
+  large `TreePool` nodes through `ConvolutionScratch`, skipped unused
+  transform plans below field crossovers, and stopped rebuilding the
+  subproduct tree in `PreparedArbitrary` and Lagrange interpolation.
+  [#39](https://github.com/nanithefkuc/poly-ring/issues/39).
+- Routed 1-byte and 2-byte binary lane Horner evaluation through
+  `fgf::ops::horner_lanes_into`, added radix-4 lane Horner for 32-bit prime
+  fields and multi-order lane-parallel Horner-jet evaluation, and pre-packed
+  evaluation points in `PreparedArbitrary` and uniform `MultiplicityPlan`.
+  [#23](https://github.com/nanithefkuc/poly-ring/issues/23),
+  [#40](https://github.com/nanithefkuc/poly-ring/issues/40).
+- Added precomputed Barrett reduction in `ModulusPlan`, packed characteristic-2
+  `square_into`, `fgf::ops::batch_invert_assign_scratch` in `DerivativePlan`
+  and `NewtonBasis`, direct quotient encoding with a branchless leading-inverse
+  multiply in `div_rem_into`, quotient-free `remainder_into` for
+  `Polynomial::remainder` and `Polynomial::gcd`, and removed redundant
+  distinct-degree factorization in `Polynomial::factor`.
+  [#41](https://github.com/nanithefkuc/poly-ring/issues/41).
+
 ## [2.4.0] - 2026-12-16
 
 ### Added

@@ -63,11 +63,45 @@ impl<F: FieldBuffer> Default for TruncatedEea<F> {
     }
 }
 
-/// Caller-owned reusable storage for [`truncated_eea_into`].
+/// Remainder and right cofactor from a stopped extended Euclidean algorithm.
+///
+/// Matches the `remainder` and `b_cofactor` produced by [`truncated_eea`]
+/// without computing or storing the left cofactor `a_cofactor`. When the first
+/// operand is `x^t` and the second is a syndrome polynomial `S`,
+/// `remainder ≡ b_cofactor * S (mod x^t)` with `deg(remainder) < stop_degree`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TruncatedEeaRight<F: FieldBuffer> {
+    /// The remainder at the stop, degree below `stop_degree`.
+    pub remainder: Polynomial<F>,
+    /// The cofactor of the second operand at the stop.
+    pub b_cofactor: Polynomial<F>,
+}
+
+impl<F: FieldBuffer> TruncatedEeaRight<F> {
+    /// Construct an empty pair of zero polynomials for reuse with
+    /// [`truncated_eea_right_into`].
+    #[must_use]
+    pub const fn zero() -> Self {
+        Self {
+            remainder: Polynomial::zero(),
+            b_cofactor: Polynomial::zero(),
+        }
+    }
+}
+
+impl<F: FieldBuffer> Default for TruncatedEeaRight<F> {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+/// Caller-owned reusable storage for [`truncated_eea_into`] and
+/// [`truncated_eea_right_into`].
 ///
 /// Holds the rolling Euclidean remainders, Bézout cofactors, and division /
 /// product temporaries so repeated calls over similar degrees perform no heap
-/// allocations.
+/// allocations. [`truncated_eea_right_into`] leaves the left-cofactor slots
+/// untouched and unallocated.
 #[derive(Debug)]
 pub struct EeaScratch<F: FieldBuffer> {
     r_old: Polynomial<F>,
@@ -117,10 +151,9 @@ impl<F: FieldBuffer> Polynomial<F> {
         left.try_assign_from(self)?;
         let mut right = Self::zero();
         right.try_assign_from(other)?;
-        let mut quotient = Self::zero();
         let mut remainder = Self::zero();
         while !right.is_zero() {
-            left.div_rem_into(&right, &mut quotient, &mut remainder)
+            left.remainder_into(&right, &mut remainder)
                 .map_err(RemainderError::into_allocation)?;
             core::mem::swap(&mut left, &mut right);
             core::mem::swap(&mut right, &mut remainder);
@@ -155,7 +188,6 @@ impl<F: FieldBuffer> Polynomial<F> {
         let mut quotient = Self::zero();
         let mut remainder = Self::zero();
         let mut product = Self::zero();
-        let negative_one = Elem::<F>::ONE.neg();
 
         while !r.is_zero() {
             r_old
@@ -164,14 +196,12 @@ impl<F: FieldBuffer> Polynomial<F> {
             core::mem::swap(&mut r_old, &mut r);
             core::mem::swap(&mut r, &mut remainder);
             // The Euclidean recurrence subtracts: s_next = s_old − q·s and
-            // t_next = t_old − q·t. Scaling by the negated unit subtracts;
-            // in characteristic two that unit is ONE, so binary results are
-            // unchanged.
+            // t_next = t_old − q·t.
             quotient.multiply_into(&s, &mut product)?;
-            s_old.add_scaled_assign(negative_one, &product)?;
+            s_old.sub_assign(&product)?;
             core::mem::swap(&mut s_old, &mut s);
             quotient.multiply_into(&t, &mut product)?;
-            t_old.add_scaled_assign(negative_one, &product)?;
+            t_old.sub_assign(&product)?;
             core::mem::swap(&mut t_old, &mut t);
         }
 
@@ -241,6 +271,65 @@ pub fn truncated_eea_into<F: FieldBuffer>(
     scratch: &mut EeaScratch<F>,
     out: &mut TruncatedEea<F>,
 ) -> Result<(), AllocationError> {
+    truncated_eea_core::<F, true>(dividend, divisor, stop_degree, scratch)?;
+    out.remainder.try_assign_from(&scratch.r)?;
+    out.a_cofactor.try_assign_from(&scratch.u)?;
+    out.b_cofactor.try_assign_from(&scratch.v)?;
+    Ok(())
+}
+
+/// Run the extended Euclidean algorithm, stopping at the first remainder of
+/// degree below `stop_degree`, computing only the remainder and right
+/// cofactor.
+///
+/// Matches the `remainder` and `b_cofactor` returned by [`truncated_eea`]
+/// without maintaining the left cofactor `a_cofactor`.
+///
+/// # Errors
+///
+/// Returns [`AllocationError`] when an intermediate division or product
+/// buffer cannot be reserved.
+pub fn truncated_eea_right<F: FieldBuffer>(
+    dividend: &Polynomial<F>,
+    divisor: &Polynomial<F>,
+    stop_degree: usize,
+) -> Result<TruncatedEeaRight<F>, AllocationError> {
+    let mut scratch = EeaScratch::new();
+    let mut out = TruncatedEeaRight::zero();
+    truncated_eea_right_into(dividend, divisor, stop_degree, &mut scratch, &mut out)?;
+    Ok(out)
+}
+
+/// Write the stopped remainder and right cofactor into `out`, reusing
+/// `scratch` without maintaining or allocating the left-cofactor buffers.
+///
+/// Same contract as [`truncated_eea_right`], recycling every remainder,
+/// right cofactor, quotient, and product buffer so repeated calls perform no
+/// steady-state heap allocations.
+///
+/// # Errors
+///
+/// Returns [`AllocationError`] when an intermediate division or product
+/// buffer cannot be reserved.
+pub fn truncated_eea_right_into<F: FieldBuffer>(
+    dividend: &Polynomial<F>,
+    divisor: &Polynomial<F>,
+    stop_degree: usize,
+    scratch: &mut EeaScratch<F>,
+    out: &mut TruncatedEeaRight<F>,
+) -> Result<(), AllocationError> {
+    truncated_eea_core::<F, false>(dividend, divisor, stop_degree, scratch)?;
+    out.remainder.try_assign_from(&scratch.r)?;
+    out.b_cofactor.try_assign_from(&scratch.v)?;
+    Ok(())
+}
+
+fn truncated_eea_core<F: FieldBuffer, const TRACK_LEFT: bool>(
+    dividend: &Polynomial<F>,
+    divisor: &Polynomial<F>,
+    stop_degree: usize,
+    scratch: &mut EeaScratch<F>,
+) -> Result<(), AllocationError> {
     // Give all three rotating remainder buffers the same input high-water
     // capacity on the first call so subsequent calls never grow after a
     // 3-way swap regardless of iteration count.
@@ -253,14 +342,15 @@ pub fn truncated_eea_into<F: FieldBuffer>(
 
     scratch.r_old.try_assign_from(dividend)?;
     scratch.r.try_assign_from(divisor)?;
-    scratch.u_old.set_zero();
-    scratch.u_old.set_coefficient(0, Elem::<F>::ONE)?;
-    scratch.u.set_zero();
+    if TRACK_LEFT {
+        scratch.u_old.set_zero();
+        scratch.u_old.set_coefficient(0, Elem::<F>::ONE)?;
+        scratch.u.set_zero();
+    }
     scratch.v_old.set_zero();
     scratch.v.set_zero();
     scratch.v.set_coefficient(0, Elem::<F>::ONE)?;
 
-    let negative_one = Elem::<F>::ONE.neg();
     while scratch
         .r
         .degree()
@@ -273,31 +363,27 @@ pub fn truncated_eea_into<F: FieldBuffer>(
         core::mem::swap(&mut scratch.r_old, &mut scratch.r);
         core::mem::swap(&mut scratch.r, &mut scratch.remainder);
 
-        scratch
-            .quotient
-            .multiply_into(&scratch.u, &mut scratch.product)?;
-        scratch
-            .u_old
-            .add_scaled_assign(negative_one, &scratch.product)?;
-        core::mem::swap(&mut scratch.u_old, &mut scratch.u);
+        if TRACK_LEFT {
+            scratch
+                .quotient
+                .multiply_into(&scratch.u, &mut scratch.product)?;
+            scratch.u_old.sub_assign(&scratch.product)?;
+            core::mem::swap(&mut scratch.u_old, &mut scratch.u);
+        }
 
         scratch
             .quotient
             .multiply_into(&scratch.v, &mut scratch.product)?;
-        scratch
-            .v_old
-            .add_scaled_assign(negative_one, &scratch.product)?;
+        scratch.v_old.sub_assign(&scratch.product)?;
         core::mem::swap(&mut scratch.v_old, &mut scratch.v);
     }
 
     // Equalize ping-pong cofactor capacities after warming so an odd
     // iteration parity cannot trigger a one-time growth on the next call.
-    ensure_poly_capacity(&mut scratch.u_old, scratch.u.coefficient_count())?;
+    if TRACK_LEFT {
+        ensure_poly_capacity(&mut scratch.u_old, scratch.u.coefficient_count())?;
+    }
     ensure_poly_capacity(&mut scratch.v_old, scratch.v.coefficient_count())?;
-
-    out.remainder.try_assign_from(&scratch.r)?;
-    out.a_cofactor.try_assign_from(&scratch.u)?;
-    out.b_cofactor.try_assign_from(&scratch.v)?;
     Ok(())
 }
 

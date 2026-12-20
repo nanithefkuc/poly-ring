@@ -199,31 +199,7 @@ impl<F: FieldBuffer> Polynomial<F> {
             ));
         }
 
-        let input_degree = monic
-            .degree()
-            .expect("a validated equal-degree input is nonzero");
-        let factor_count = input_degree / factor_degree;
-        let mut pending = Vec::new();
-        let mut output = Vec::new();
-        reserve_polynomials(&mut pending, factor_count, "equal-degree factor stack")?;
-        reserve_polynomials(&mut output, factor_count, "equal-degree factors")?;
-        pending.push(monic);
-
-        while let Some(factor) = pending.pop() {
-            let degree = factor
-                .degree()
-                .expect("the equal-degree factor stack contains only nonzero polynomials");
-            if degree == factor_degree {
-                output.push(factor);
-                continue;
-            }
-            let (left, right) = split_equal_degree(&factor, factor_degree)?;
-            pending.push(right);
-            pending.push(left);
-        }
-
-        output.sort_by(|left, right| left.as_packed().cmp(right.as_packed()));
-        Ok(output)
+        equal_degree_factorization_unchecked(monic, factor_degree)
     }
 
     /// Factor a nonzero polynomial into monic irreducible factors.
@@ -248,10 +224,9 @@ impl<F: FieldBuffer> Polynomial<F> {
                 .distinct_degree_factorization()
                 .map_err(DistinctDegreeFactorizationError::into_allocation)?
             {
-                for factor in group
-                    .factor
-                    .equal_degree_factorization(group.factor_degree)
-                    .map_err(EqualDegreeFactorizationError::into_allocation)?
+                for factor in
+                    equal_degree_factorization_unchecked(group.factor, group.factor_degree)
+                        .map_err(EqualDegreeFactorizationError::into_allocation)?
                 {
                     reserve_one(&mut output, "irreducible factors")?;
                     output.push(IrreducibleFactor {
@@ -296,6 +271,37 @@ impl<F: FieldBuffer> Polynomial<F> {
             .map_err(DistinctDegreeFactorizationError::into_allocation)?;
         Ok(groups.len() == 1 && groups[0].factor_degree == degree && groups[0].factor == monic)
     }
+}
+
+fn equal_degree_factorization_unchecked<F: FieldBuffer>(
+    monic: Polynomial<F>,
+    factor_degree: usize,
+) -> Result<Vec<Polynomial<F>>, EqualDegreeFactorizationError> {
+    let input_degree = monic
+        .degree()
+        .expect("a validated equal-degree input is nonzero");
+    let factor_count = input_degree / factor_degree;
+    let mut pending = Vec::new();
+    let mut output = Vec::new();
+    reserve_polynomials(&mut pending, factor_count, "equal-degree factor stack")?;
+    reserve_polynomials(&mut output, factor_count, "equal-degree factors")?;
+    pending.push(monic);
+
+    while let Some(factor) = pending.pop() {
+        let degree = factor
+            .degree()
+            .expect("the equal-degree factor stack contains only nonzero polynomials");
+        if degree == factor_degree {
+            output.push(factor);
+            continue;
+        }
+        let (left, right) = split_equal_degree(&factor, factor_degree)?;
+        pending.push(right);
+        pending.push(left);
+    }
+
+    output.sort_by(|left, right| left.as_packed().cmp(right.as_packed()));
+    Ok(output)
 }
 
 fn square_free_recursive<F: FieldBuffer>(

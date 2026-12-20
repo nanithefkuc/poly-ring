@@ -934,3 +934,103 @@ fn newton_scratch_is_zero_alloc_steady_state() {
     check::<Gf16>(0x91);
     check::<Mersenne31>(0x92);
 }
+
+#[test]
+fn truncated_eea_right_into_is_zero_alloc_steady_state() {
+    let dividend = noise::<Gf16>(65, 0x93);
+    let divisor = noise::<Gf16>(48, 0x94);
+    let full = truncated_eea(&dividend, &divisor, 16).expect("reference eea");
+
+    let mut scratch = EeaScratch::<Gf16>::new();
+    let mut out = poly_ring::poly::TruncatedEeaRight::<Gf16>::zero();
+    poly_ring::poly::truncated_eea_right_into(&dividend, &divisor, 16, &mut scratch, &mut out)
+        .expect("warm right eea");
+    assert_eq!(out.remainder, full.remainder);
+    assert_eq!(out.b_cofactor, full.b_cofactor);
+
+    assert_eq!(
+        count_allocations(|| {
+            poly_ring::poly::truncated_eea_right_into(
+                &dividend,
+                &divisor,
+                16,
+                &mut scratch,
+                &mut out,
+            )
+            .expect("steady right eea");
+        }),
+        0,
+        "steady-state truncated_eea_right_into must not allocate"
+    );
+    assert_eq!(out.remainder, full.remainder);
+    assert_eq!(out.b_cofactor, full.b_cofactor);
+}
+
+#[test]
+fn uniform_lane_and_lane_jet_multiplicity_plans_are_zero_alloc_steady_state() {
+    fn check<F: poly_ring::poly::PolynomialField>() {
+        let points = multiplicity_points::<F>(32);
+        for &s in &[1_usize, 4] {
+            let plan = MultiplicityPlan::<F>::uniform(&points, s, 64).expect("plan");
+            let mut scratch = plan.scratch(4).expect("scratch");
+            let coeffs = noise_values::<F>(64, 0x9500 + s as u64);
+            let mut output = vec![Elem::<F>::ZERO; plan.total_weight()];
+            plan.evaluate_into(&coeffs, &mut scratch, &mut output)
+                .expect("warm scalar");
+            assert_eq!(
+                count_allocations(|| {
+                    plan.evaluate_into(&coeffs, &mut scratch, &mut output)
+                        .expect("steady scalar");
+                }),
+                0,
+                "steady-state uniform s={s} scalar must not allocate"
+            );
+            let batch = 4;
+            let packed = vec![0_u8; 64 * batch * F::BYTES];
+            let mut batched = vec![0_u8; plan.total_weight() * batch * F::BYTES];
+            plan.evaluate_batch_into(&packed, 64, batch, &mut scratch, &mut batched)
+                .expect("warm batch");
+            assert_eq!(
+                count_allocations(|| {
+                    plan.evaluate_batch_into(&packed, 64, batch, &mut scratch, &mut batched)
+                        .expect("steady batch");
+                }),
+                0,
+                "steady-state uniform s={s} batch must not allocate"
+            );
+        }
+    }
+    check::<Gf8B>();
+    check::<Goldilocks>();
+}
+
+#[test]
+fn barrett_modulus_plan_is_zero_alloc_steady_state() {
+    let mut modulus = noise::<Mersenne31>(34, 0x9600);
+    modulus
+        .set_coefficient(33, Elem::<Mersenne31>::ONE)
+        .expect("monic");
+    let plan = poly_ring::poly::ModulusPlan::new(&modulus).expect("plan");
+    let mut scratch = plan.scratch();
+    let left = noise::<Mersenne31>(33, 0x9601);
+    let right = noise::<Mersenne31>(33, 0x9602);
+    let mut out = Polynomial::<Mersenne31>::zero();
+
+    plan.multiply_into(&left, &right, &mut scratch, &mut out)
+        .expect("warm mul");
+    plan.square_into(&left, &mut scratch, &mut out)
+        .expect("warm sq");
+    plan.pow_into(&left, 7, &mut scratch, &mut out)
+        .expect("warm pow");
+    assert_eq!(
+        count_allocations(|| {
+            plan.multiply_into(&left, &right, &mut scratch, &mut out)
+                .expect("mul");
+            plan.square_into(&left, &mut scratch, &mut out).expect("sq");
+            plan.pow_into(&left, 7, &mut scratch, &mut out)
+                .expect("pow");
+        }),
+        0,
+        "steady-state Barrett ModulusPlan operations must not allocate"
+    );
+}

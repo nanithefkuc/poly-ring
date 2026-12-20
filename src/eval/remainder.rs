@@ -26,6 +26,8 @@ use fgf::ops;
 use super::tree::{LEAF, TreePool};
 use crate::error::{AllocationError, DivisionByZeroError, RemainderError, SeriesError};
 use crate::geometry::checked_product;
+use crate::poly::convolution::auto_min_transform_full_size;
+use crate::poly::karatsuba::karatsuba_crossover;
 use crate::poly::{ConvolutionScratch, Polynomial, PolynomialField, multiply_rows_into};
 
 /// A prepared remainder tree over monic-normalized moduli.
@@ -41,8 +43,6 @@ pub struct RemainderTree<F: PolynomialField> {
     leaf_originals: Vec<usize>,
     /// Prefix sums of the moduli's degrees, length `moduli.len() + 1`.
     leaf_offsets: Vec<usize>,
-    /// Per tree node: the dividend length bound (rows), zero for unused.
-    bounds: Vec<usize>,
     /// Per tree node: the reciprocal of the reversed monic modulus, as
     /// single-lane packed rows zero-padded to the node's precision; empty
     /// when the copy path always applies.
@@ -139,13 +139,26 @@ impl<F: PolynomialField> RemainderTree<F> {
             profile
         };
 
+        let total_degree = *cumulative.last().unwrap_or(&0);
+        let max_side = total_degree.max(1);
+        let min_full = auto_min_transform_full_size::<F>(1);
+        let threshold = karatsuba_crossover::<F>().min(min_full.div_ceil(2));
+        let mut build_conv = if max_side >= threshold {
+            Some(ConvolutionScratch::<F>::new_for_auto(
+                max_side, max_side, 1,
+            )?)
+        } else {
+            None
+        };
+
         let mut pool = TreePool::new();
-        pool.build(
+        pool.build_with_scratch(
             tree_slots.len(),
             &|index| cumulative[index],
             &mut |index, destination| {
                 destination.assign_packed(monic[tree_slots[index]].as_packed())
             },
+            &mut build_conv,
         )?;
 
         // Per-node bounds, reciprocals, and modulus rows, by traversal from
@@ -170,6 +183,7 @@ impl<F: PolynomialField> RemainderTree<F> {
                 &mut modulus_rows,
                 &mut depths,
                 &mut max_depth,
+                build_conv.as_mut(),
             )?;
         }
         let (depth_bounds, max_precision, max_modulus_len, max_bound) = Self::summarize_geometry(
@@ -185,7 +199,6 @@ impl<F: PolynomialField> RemainderTree<F> {
             pool,
             leaf_originals: tree_slots,
             leaf_offsets,
-            bounds,
             reciprocals,
             modulus_rows,
             max_coefficients,
@@ -301,17 +314,10 @@ impl<F: PolynomialField> RemainderTree<F> {
         let max_modulus_len = self.max_modulus_len;
         let max_bound = self.max_bound;
         let max_operand = max_bound.max(max_precision).max(max_modulus_len);
-        let mut convolution = ConvolutionScratch::<F>::new(max_operand, max_operand, lanes)?;
-        // Prepare every pinned geometry for this lane count (idempotent:
-        // the constructor already caches the transform-size ladder).
-        for node in 0..self.bounds.len() {
-            let bound = self.bounds[node];
-            let precision = self.reciprocals[node].len() / F::BYTES;
-            if bound > 0 && precision > 0 {
-                convolution.prepare_transform(bound + precision - 1, lanes)?;
-                convolution.prepare_transform(bound, lanes)?;
-            }
-        }
+        // `new_for_auto` pre-caches every transform size that `Auto` can
+        // select up to `2 * max_operand - 1`, covering every node reduction
+        // without constructing unused small-size plans.
+        let convolution = ConvolutionScratch::<F>::new_for_auto(max_operand, max_operand, lanes)?;
         let mut slots = Vec::new();
         slots
             .try_reserve_exact(self.max_depth + 2)
@@ -591,6 +597,7 @@ impl<F: PolynomialField> RemainderTree<F> {
         modulus_rows: &mut Vec<Vec<u8>>,
         depths: &mut [usize],
         max_depth: &mut usize,
+        mut convolution: Option<&mut ConvolutionScratch<F>>,
     ) -> Result<(), AllocationError> {
         depths[node] = depth;
         *max_depth = (*max_depth).max(depth);
@@ -621,10 +628,9 @@ impl<F: PolynomialField> RemainderTree<F> {
             {
                 F::encode(slot, coefficient);
             }
-            let reversed_poly = Polynomial::<F>::from_packed(reversed)
-                .expect("RemainderTree::new: reversed modulus is coefficient-aligned");
+            let reversed_poly = Polynomial::<F>::from_packed_canonical(reversed);
             let inverse = reversed_poly
-                .inverse_mod_x_power(precision)
+                .inverse_mod_x_power_with_scratch(precision, convolution.as_deref_mut())
                 .map_err(SeriesError::into_allocation)?;
             let mut rows = Vec::new();
             rows.try_reserve_exact(precision * F::BYTES)
@@ -653,6 +659,7 @@ impl<F: PolynomialField> RemainderTree<F> {
                 modulus_rows,
                 depths,
                 max_depth,
+                convolution.as_deref_mut(),
             )?;
             Self::prepare_node(
                 pool,
@@ -664,6 +671,7 @@ impl<F: PolynomialField> RemainderTree<F> {
                 modulus_rows,
                 depths,
                 max_depth,
+                convolution,
             )?;
         }
         Ok(())
