@@ -1281,6 +1281,7 @@ pub(crate) fn auto_min_transform_full_size<F: PolynomialField>(batch: usize) -> 
             } else {
                 crate::cost::product_crossover(
                     crate::cost::BackendClass::detect::<F>().is_scalar(),
+                    F::BYTES,
                     batch,
                 )
             }
@@ -1319,6 +1320,7 @@ pub(crate) fn auto_uses_transform<F: PolynomialField>(
                 right_coefficients: right_count,
                 output_coefficients: full,
                 batch,
+                elem_bytes: F::BYTES,
                 field_order: F::ORDER,
                 backend: crate::cost::BackendClass::detect::<F>(),
             }) == crate::cost::ProductBackend::Afft

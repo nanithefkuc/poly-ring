@@ -50,15 +50,19 @@ pub(crate) fn karatsuba_crossover<F: FieldBuffer>() -> usize {
     )
 }
 
-/// Backend-width aware Karatsuba recursion base in coefficients of the
-/// shorter operand.
+/// Field-width, characteristic, and backend-width aware Karatsuba recursion
+/// base in coefficients of the shorter operand.
 #[must_use]
 pub(crate) fn karatsuba_base<F: FieldBuffer>() -> usize {
-    crate::cost::karatsuba_base_for(crate::cost::BackendClass::detect::<F>())
+    crate::cost::karatsuba_base_for(
+        characteristic::<F>(),
+        F::BYTES,
+        crate::cost::BackendClass::detect::<F>(),
+    )
 }
 
-/// One depth level of Karatsuba scratch: two split-sum operands and three
-/// product slots, all byte buffers.
+/// Depth-indexed scratch storage for Karatsuba recursion: two split-sum
+/// operands and three product slots per recursion level, all byte buffers.
 #[derive(Debug)]
 pub(crate) struct KaratsubaScratch {
     sums: Vec<Vec<u8>>,
@@ -106,12 +110,19 @@ impl KaratsubaScratch {
     /// Pre-size every slot reachable for operands of at most `max_left` and
     /// `max_right` coefficients without running any field arithmetic.
     pub(crate) fn warm<F: FieldBuffer>(&mut self, max_left: usize, max_right: usize) {
-        let bound = max_left.max(max_right);
-        self.warm_depth::<F>(bound, 0);
+        self.warm_with_base::<F>(max_left, max_right, karatsuba_base::<F>());
     }
 
-    fn warm_depth<F: FieldBuffer>(&mut self, count: usize, depth: usize) {
-        if count < karatsuba_base::<F>() {
+    /// Pre-size every slot reachable for operands of at most `max_left` and
+    /// `max_right` coefficients using an explicit recursion `base`.
+    fn warm_with_base<F: FieldBuffer>(&mut self, max_left: usize, max_right: usize, base: usize) {
+        debug_assert!(base >= 2);
+        let bound = max_left.max(max_right);
+        self.warm_depth::<F>(bound, 0, base);
+    }
+
+    fn warm_depth<F: FieldBuffer>(&mut self, count: usize, depth: usize, base: usize) {
+        if count < base {
             return;
         }
         let split = count.div_ceil(2);
@@ -127,7 +138,7 @@ impl KaratsubaScratch {
         self.products[3 * depth] = z0;
         self.products[3 * depth + 1] = z2;
         self.products[3 * depth + 2] = middle;
-        self.warm_depth::<F>(split, depth + 1);
+        self.warm_depth::<F>(split, depth + 1, base);
     }
 }
 
@@ -231,13 +242,25 @@ pub(crate) fn karatsuba_into<F: FieldBuffer>(
     depth: usize,
     scratch: &mut KaratsubaScratch,
 ) {
+    karatsuba_into_with_base::<F>(dst, a, b, depth, scratch, karatsuba_base::<F>());
+}
+
+fn karatsuba_into_with_base<F: FieldBuffer>(
+    dst: &mut [u8],
+    a: &[u8],
+    b: &[u8],
+    depth: usize,
+    scratch: &mut KaratsubaScratch,
+    base: usize,
+) {
+    debug_assert!(base >= 2);
     let a_count = a.len() / F::BYTES;
     let b_count = b.len() / F::BYTES;
     if a_count == 0 || b_count == 0 {
         dst.fill(0);
         return;
     }
-    if a_count.min(b_count) < karatsuba_base::<F>() {
+    if a_count.min(b_count) < base {
         dst.fill(0);
         schoolbook_into::<F>(dst, a, b);
         return;
@@ -253,13 +276,13 @@ pub(crate) fn karatsuba_into<F: FieldBuffer>(
     // z0 always exists because both operands exceed the base size.
     let low_len = a_low.len() + b_low.len() - F::BYTES;
     let mut z0 = scratch.take_product(3 * depth, low_len);
-    karatsuba_into::<F>(&mut z0, a_low, b_low, depth + 1, scratch);
+    karatsuba_into_with_base::<F>(&mut z0, a_low, b_low, depth + 1, scratch, base);
 
     let has_high = !a_high.is_empty() && !b_high.is_empty();
     let z2 = if has_high {
         let high_len = a_high.len() + b_high.len() - F::BYTES;
         let mut z2 = scratch.take_product(3 * depth + 1, high_len);
-        karatsuba_into::<F>(&mut z2, a_high, b_high, depth + 1, scratch);
+        karatsuba_into_with_base::<F>(&mut z2, a_high, b_high, depth + 1, scratch, base);
         Some(z2)
     } else {
         None
@@ -285,7 +308,7 @@ pub(crate) fn karatsuba_into<F: FieldBuffer>(
     } else {
         let middle_len = sum_a.len() + sum_b.len() - F::BYTES;
         let mut middle = scratch.take_product(3 * depth + 2, middle_len);
-        karatsuba_into::<F>(&mut middle, &sum_a, &sum_b, depth + 1, scratch);
+        karatsuba_into_with_base::<F>(&mut middle, &sum_a, &sum_b, depth + 1, scratch, base);
         Some(middle)
     };
 
@@ -377,7 +400,8 @@ mod tests {
             #[cfg(feature = "fft")]
             check_karatsuba::<Goldilocks>(a, b, 0x3333);
         }
-        // Canceling sums: a_low == -a_high exercises the `sums_empty` branch.
+        // Canceling sums: a_low == -a_high exercises the `sums_empty` branch
+        // even when the host backend's binary recursion base exceeds 64.
         let mut a = noise_packed::<Gf8B>(64, 0x4444);
         a.copy_within(0..32, 32);
         let b = noise_packed::<Gf8B>(64, 0x5555);
@@ -385,7 +409,8 @@ mod tests {
         schoolbook_into::<Gf8B>(&mut expected, &a, &b);
         let mut got = alloc::vec![0xAA_u8; 127];
         let mut scratch = KaratsubaScratch::new();
-        karatsuba_into::<Gf8B>(&mut got, &a, &b, 0, &mut scratch);
+        scratch.warm_with_base::<Gf8B>(64, 64, 32);
+        karatsuba_into_with_base::<Gf8B>(&mut got, &a, &b, 0, &mut scratch, 32);
         assert_eq!(got, expected);
     }
 
@@ -393,6 +418,8 @@ mod tests {
     fn karatsuba_thresholds_scale_with_backend_width() {
         use crate::cost::{BackendClass, karatsuba_base_for, karatsuba_crossover_for};
 
+        let scalar = BackendClass::new(1, true);
+        let sse = BackendClass::new(16, false);
         let narrow = BackendClass::new(32, false);
         let wide = BackendClass::new(64, false);
 
@@ -405,7 +432,21 @@ mod tests {
         assert_eq!(karatsuba_crossover_for(0x7FFF_FFFF, 8, narrow), 64);
         assert_eq!(karatsuba_crossover_for(0x7FFF_FFFF, 8, wide), 64);
 
-        assert_eq!(karatsuba_base_for(narrow), KARATSUBA_BASE);
-        assert_eq!(karatsuba_base_for(wide), 64);
+        assert_eq!(karatsuba_base_for(2, 1, scalar), KARATSUBA_BASE);
+        assert_eq!(karatsuba_base_for(2, 4, scalar), KARATSUBA_BASE);
+        assert_eq!(karatsuba_base_for(0x7FFF_FFFF, 4, scalar), KARATSUBA_BASE);
+        assert_eq!(karatsuba_base_for(2, 1, sse), 1024);
+        assert_eq!(karatsuba_base_for(2, 4, sse), 256);
+        assert_eq!(karatsuba_base_for(0x7FFF_FFFF, 4, sse), KARATSUBA_BASE);
+        assert_eq!(karatsuba_base_for(2, 1, narrow), 1024);
+        assert_eq!(karatsuba_base_for(2, 2, narrow), 1024);
+        assert_eq!(karatsuba_base_for(2, 4, narrow), 256);
+        assert_eq!(karatsuba_base_for(2, 8, narrow), 256);
+        assert_eq!(karatsuba_base_for(0x7FFF_FFFF, 4, narrow), KARATSUBA_BASE);
+        assert_eq!(karatsuba_base_for(2, 1, wide), 1024);
+        assert_eq!(karatsuba_base_for(2, 2, wide), 1024);
+        assert_eq!(karatsuba_base_for(2, 4, wide), 256);
+        assert_eq!(karatsuba_base_for(2, 8, wide), 256);
+        assert_eq!(karatsuba_base_for(0x7FFF_FFFF, 4, wide), 64);
     }
 }

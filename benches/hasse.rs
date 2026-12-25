@@ -19,31 +19,53 @@ use fields::{Gf8B, Gf16, Goldilocks, Mersenne31, QuadMersenne31};
 use poly_ring::eval::MultiplicityPlan;
 use std::hint::black_box;
 
+const HASSE_COEFF_DOMAIN: u64 = 0x243F_6A88_85A3_08D3;
+const HASSE_POINTS_DOMAIN: u64 = 0x1319_8A2E_0370_7344;
+const HASSE_NONUNIFORM_DOMAIN: u64 = 0xA409_3822_299F_31D0;
+const HASSE_HEAVY_DOMAIN: u64 = 0x082E_FA98_EC4E_6C89;
+
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn mix_seed(mut domain: u64, salt: u64) -> u64 {
+    let mut s = salt;
+    domain ^= splitmix64(&mut s);
+    splitmix64(&mut domain)
+}
+
+fn fill_bytes(state: &mut u64, dst: &mut [u8]) {
+    for chunk in dst.chunks_mut(8) {
+        let word = splitmix64(state).to_le_bytes();
+        chunk.copy_from_slice(&word[..chunk.len()]);
+    }
+}
+
 fn noise<F: FieldBuffer + fgf::HasGenerator>(len: usize, seed: u64) -> Vec<Elem<F>> {
-    let mut state = seed;
+    let mut state = mix_seed(seed, len as u64);
+    let mut raw = vec![0_u8; F::BYTES];
     (0..len)
         .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            let bytes = state.to_le_bytes();
-            F::decode(&bytes[..F::BYTES])
+            fill_bytes(&mut state, &mut raw);
+            F::decode(&raw)
         })
         .collect()
 }
 
 fn points<F: FieldBuffer + fgf::HasGenerator>(count: usize) -> Vec<Elem<F>> {
-    // Deterministic distinct points from the fixed LCG, canonicalized; the
+    // Deterministic distinct points from SplitMix64, canonicalized; the
     // stream is extended until `count` distinct values are gathered, so
     // every labelled count is the count actually measured.
-    let mut state = 0xC0FFEE_u64;
+    let mut state = mix_seed(HASSE_POINTS_DOMAIN, count as u64);
+    let mut raw = vec![0_u8; F::BYTES];
     let mut distinct = Vec::with_capacity(count);
     while distinct.len() < count {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        let bytes = state.to_le_bytes();
-        let value = F::decode(&bytes[..F::BYTES]).add(Elem::<F>::ZERO);
+        fill_bytes(&mut state, &mut raw);
+        let value = F::decode(&raw).add(Elem::<F>::ZERO);
         if !distinct.contains(&value) {
             distinct.push(value);
         }
@@ -68,7 +90,7 @@ fn panel<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>(
         assert_eq!(
             point_set.len(),
             point_count,
-            "the LCG stream must supply every count below the field's order"
+            "the SplitMix64 stream must supply every count below the field's order"
         );
         let Some(&first) = point_set.first() else {
             continue;
@@ -112,7 +134,10 @@ fn panel<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>(
 
             for factor in [2_usize, 1, 3] {
                 let count = (weight * factor / 2).max(1);
-                let coefficients = noise::<F>(count, 0x5EED_0000 + count as u64);
+                let coeff_salt = (point_count as u64).rotate_left(32)
+                    ^ (multiplicity as u64).rotate_left(16)
+                    ^ (count as u64);
+                let coefficients = noise::<F>(count, mix_seed(HASSE_COEFF_DOMAIN, coeff_salt));
                 let mut output = vec![first; weight];
                 group.throughput(Throughput::Elements(count as u64 + weight as u64));
                 group.bench_with_input(
@@ -143,7 +168,7 @@ fn panel<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>(
     let weights: Vec<usize> = (0..64).map(|index| [1, 2, 4, 8][index % 4]).collect();
     let plan = MultiplicityPlan::<F>::new(&point_set, &weights, 4096).expect("nonuniform plan");
     let mut scratch = plan.scratch(1).expect("scratch");
-    let coefficients = noise::<F>(plan.total_weight(), 0x5EED_9999);
+    let coefficients = noise::<F>(plan.total_weight(), HASSE_NONUNIFORM_DOMAIN);
     let mut output = vec![point_set[0]; plan.total_weight()];
     group.bench_function("evaluate/nonuniform-[1,2,4,8]x16/D=W", |bench| {
         bench.iter(|| {
@@ -160,7 +185,7 @@ fn panel<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>(
     heavy.push(64);
     let plan = MultiplicityPlan::<F>::new(&point_set, &heavy, 4096).expect("heavy plan");
     let mut scratch = plan.scratch(1).expect("scratch");
-    let coefficients = noise::<F>(plan.total_weight(), 0x5EED_8888);
+    let coefficients = noise::<F>(plan.total_weight(), HASSE_HEAVY_DOMAIN);
     let mut output = vec![point_set[0]; plan.total_weight()];
     group.bench_function("evaluate/heavy-leaf-s=64/D=W", |bench| {
         bench.iter(|| {

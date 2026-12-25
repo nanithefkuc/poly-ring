@@ -434,6 +434,7 @@ fn cost_selectors_route_by_geometry() {
             right_coefficients: 10_000,
             output_coefficients: 19_999,
             batch: 16,
+            elem_bytes: 1,
             field_order: 256,
             backend: BackendClass::new(64, false),
         }),
@@ -563,9 +564,9 @@ fn afft_batches_match_schoolbook_and_report_capacity() {
 
     let left = noise_poly::<Gf16>(300, 0xC313);
     let right = noise_poly::<Gf16>(260, 0xC314);
-    // Sixteen pairs at full product 559 exceed the batch-16 crossover (127
-    // scalar / 8191 packed only when the backend qualifies): force the AFFT
-    // strategy so the transform path is taken regardless of crossover.
+    // Sixteen pairs exceed the batch-16 crossover only when the backend
+    // qualifies: force the AFFT strategy so the transform path is taken
+    // regardless of crossover.
     let pairs = [(&left, &right); 20];
     let mut scratch = PolynomialProductScratch::<Gf16>::new();
     let mut output = Vec::new();

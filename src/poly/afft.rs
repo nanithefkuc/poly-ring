@@ -29,8 +29,13 @@ pub const AFFT_BATCH4_CROSSOVER: usize = 65_535;
 /// AFFT product crossover, eight to fifteen packed products. See `BENCHMARKS.md`.
 pub const AFFT_BATCH8_CROSSOVER: usize = 32_767;
 
-/// AFFT product crossover, sixteen or more packed products. See `BENCHMARKS.md`.
-pub const AFFT_BATCH16_CROSSOVER: usize = 8_191;
+/// AFFT product crossover, sixteen or more packed products over narrow
+/// (two-byte) binary fields. See `BENCHMARKS.md`.
+pub const AFFT_BATCH16_CROSSOVER: usize = 4_095;
+
+/// AFFT product crossover, sixteen or more packed products over wide
+/// (four-byte or larger) binary fields. See `BENCHMARKS.md`.
+pub const AFFT_BATCH16_WIDE_CROSSOVER: usize = 16_383;
 
 /// AFFT product crossover, one to three scalar products. See `BENCHMARKS.md`.
 pub const SCALAR_AFFT_PRODUCT_CROSSOVER: usize = 511;
@@ -205,6 +210,7 @@ where
                 right_coefficients: max_right,
                 output_coefficients: max_full_count,
                 batch: pair_count,
+                elem_bytes: F::BYTES,
                 field_order: F::ORDER,
                 backend: crate::cost::BackendClass::detect::<F>(),
             }) == crate::cost::ProductBackend::Afft
