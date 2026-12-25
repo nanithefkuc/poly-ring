@@ -29,8 +29,13 @@ pub const AFFT_BATCH4_CROSSOVER: usize = 65_535;
 /// AFFT product crossover, eight to fifteen packed products. See `BENCHMARKS.md`.
 pub const AFFT_BATCH8_CROSSOVER: usize = 32_767;
 
-/// AFFT product crossover, sixteen or more packed products. See `BENCHMARKS.md`.
-pub const AFFT_BATCH16_CROSSOVER: usize = 8_191;
+/// AFFT product crossover, sixteen or more packed products over narrow
+/// (two-byte) binary fields. See `BENCHMARKS.md`.
+pub const AFFT_BATCH16_CROSSOVER: usize = 4_095;
+
+/// AFFT product crossover, sixteen or more packed products over wide
+/// (four-byte or larger) binary fields. See `BENCHMARKS.md`.
+pub const AFFT_BATCH16_WIDE_CROSSOVER: usize = 16_383;
 
 /// AFFT product crossover, one to three scalar products. See `BENCHMARKS.md`.
 pub const SCALAR_AFFT_PRODUCT_CROSSOVER: usize = 511;
@@ -184,10 +189,12 @@ where
     let mut max_right = 0_usize;
     for index in 0..pair_count {
         let (left, right) = pair(index);
-        let full_count = full_product_count(left, right);
+        let eff_left = left.coefficient_count().min(coefficient_count);
+        let eff_right = right.coefficient_count().min(coefficient_count);
+        let full_count = truncated_full_product_count(eff_left, eff_right);
         max_full_count = max_full_count.max(full_count);
-        max_left = max_left.max(left.coefficient_count());
-        max_right = max_right.max(right.coefficient_count());
+        max_left = max_left.max(eff_left);
+        max_right = max_right.max(eff_right);
     }
     if max_full_count == 0 || coefficient_count == 0 {
         for polynomial in output {
@@ -205,6 +212,7 @@ where
                 right_coefficients: max_right,
                 output_coefficients: max_full_count,
                 batch: pair_count,
+                elem_bytes: F::BYTES,
                 field_order: F::ORDER,
                 backend: crate::cost::BackendClass::detect::<F>(),
             }) == crate::cost::ProductBackend::Afft
@@ -263,12 +271,14 @@ where
             operand_row_bytes,
             lane * F::BYTES,
             left,
+            coefficient_count,
         );
         write_lane::<F>(
             &mut scratch.operands[..operand_bytes],
             operand_row_bytes,
             pair_bytes + lane * F::BYTES,
             right,
+            coefficient_count,
         );
     }
 
@@ -559,11 +569,8 @@ fn prepare_output<F: BinaryField + FieldBuffer>(
     Ok(())
 }
 
-fn full_product_count<F: BinaryField + FieldBuffer>(
-    left: &Polynomial<F>,
-    right: &Polynomial<F>,
-) -> usize {
-    match (left.coefficient_count(), right.coefficient_count()) {
+fn truncated_full_product_count(left: usize, right: usize) -> usize {
+    match (left, right) {
         (0, _) | (_, 0) => 0,
         (left, right) => left
             .checked_add(right)
@@ -576,13 +583,21 @@ fn full_product_count<F: BinaryField + FieldBuffer>(
     }
 }
 
+fn full_product_count<F: BinaryField + FieldBuffer>(
+    left: &Polynomial<F>,
+    right: &Polynomial<F>,
+) -> usize {
+    truncated_full_product_count(left.coefficient_count(), right.coefficient_count())
+}
+
 fn write_lane<F: BinaryField + FieldBuffer>(
     rows: &mut [u8],
     row_len: usize,
     lane_offset: usize,
     polynomial: &Polynomial<F>,
+    limit: usize,
 ) {
-    for (degree, coefficient) in polynomial.coefficients().enumerate() {
+    for (degree, coefficient) in polynomial.coefficients().take(limit).enumerate() {
         let offset = degree * row_len + lane_offset;
         F::encode(&mut rows[offset..offset + F::BYTES], coefficient);
     }

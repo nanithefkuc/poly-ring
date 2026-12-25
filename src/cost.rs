@@ -89,6 +89,8 @@ pub struct ProductCostKey {
     pub output_coefficients: usize,
     /// Number of pairs in the batch.
     pub batch: usize,
+    /// Element width in bytes.
+    pub elem_bytes: usize,
     /// Number of elements in the field.
     pub field_order: u128,
     /// Selected backend class.
@@ -170,14 +172,15 @@ pub fn chien_equal_degree_crossover(field_order: u128) -> Option<usize> {
         .map(|crossover| crossover.max(8))
 }
 
-/// AFFT product crossover in full-product coefficients for a batch bucket.
+/// AFFT product crossover in full-product coefficients for a batch bucket
+/// and element width in bytes.
 #[must_use]
 #[cfg(feature = "fft")]
-pub fn product_crossover(scalar: bool, batch: usize) -> usize {
+pub fn product_crossover(scalar: bool, elem_bytes: usize, batch: usize) -> usize {
     use crate::poly::afft::{
         AFFT_BATCH4_CROSSOVER, AFFT_BATCH8_CROSSOVER, AFFT_BATCH16_CROSSOVER,
-        AFFT_PRODUCT_CROSSOVER, SCALAR_AFFT_BATCH4_CROSSOVER, SCALAR_AFFT_BATCH8_CROSSOVER,
-        SCALAR_AFFT_BATCH16_CROSSOVER, SCALAR_AFFT_PRODUCT_CROSSOVER,
+        AFFT_BATCH16_WIDE_CROSSOVER, AFFT_PRODUCT_CROSSOVER, SCALAR_AFFT_BATCH4_CROSSOVER,
+        SCALAR_AFFT_BATCH8_CROSSOVER, SCALAR_AFFT_BATCH16_CROSSOVER, SCALAR_AFFT_PRODUCT_CROSSOVER,
     };
     match (scalar, batch) {
         (true, 0..=3) => SCALAR_AFFT_PRODUCT_CROSSOVER,
@@ -187,7 +190,8 @@ pub fn product_crossover(scalar: bool, batch: usize) -> usize {
         (false, 0..=3) => AFFT_PRODUCT_CROSSOVER,
         (false, 4..=7) => AFFT_BATCH4_CROSSOVER,
         (false, 8..=15) => AFFT_BATCH8_CROSSOVER,
-        (false, _) => AFFT_BATCH16_CROSSOVER,
+        (false, _) if elem_bytes <= 2 => AFFT_BATCH16_CROSSOVER,
+        (false, _) => AFFT_BATCH16_WIDE_CROSSOVER,
     }
 }
 
@@ -212,7 +216,9 @@ fn select_product_backend(key: ProductCostKey) -> ProductBackend {
     if key.field_order <= 256 {
         return ProductBackend::Schoolbook;
     }
-    if key.output_coefficients >= product_crossover(key.backend.is_scalar(), key.batch) {
+    if key.output_coefficients
+        >= product_crossover(key.backend.is_scalar(), key.elem_bytes, key.batch)
+    {
         ProductBackend::Afft
     } else {
         ProductBackend::Schoolbook
@@ -262,7 +268,7 @@ pub const NTT_PREPARED_EMBEDDED_BATCH16_CROSSOVER: usize = 512;
 /// Shorter-operand coefficient crossover for one-shot Goldilocks products.
 /// See `BENCHMARKS.md`.
 #[allow(dead_code)]
-pub const NTT_ONESHOT_PRODUCT_CROSSOVER: usize = 512;
+pub const NTT_ONESHOT_PRODUCT_CROSSOVER: usize = 384;
 
 /// Shorter-operand coefficient crossover for one-shot `QuadMersenne31`
 /// products. See `BENCHMARKS.md`.
@@ -381,15 +387,55 @@ pub(crate) const fn karatsuba_crossover_for(
     }
 }
 
-/// Backend-width aware Karatsuba recursion base in coefficients of the
-/// shorter operand.
+/// Field-width, characteristic, and backend-width aware Karatsuba recursion
+/// base in coefficients of the shorter operand.
 #[must_use]
-pub(crate) const fn karatsuba_base_for(backend: BackendClass) -> usize {
-    if backend.lane_bytes() >= 64 {
+pub(crate) const fn karatsuba_base_for(
+    characteristic: u64,
+    elem_bytes: usize,
+    backend: BackendClass,
+) -> usize {
+    if characteristic == 2 && !backend.is_scalar() && backend.lane_bytes() >= 16 {
+        if elem_bytes <= 2 { 1024 } else { 256 }
+    } else if backend.lane_bytes() >= 64 {
         64
     } else {
         crate::poly::karatsuba::KARATSUBA_BASE
     }
+}
+
+/// Field-width, characteristic, and backend-width aware truncated short-product
+/// crossover in output coefficients (`n` for `n x n mod X^n`).
+#[must_use]
+pub(crate) const fn short_product_crossover_for(
+    characteristic: u64,
+    elem_bytes: usize,
+    backend: BackendClass,
+) -> usize {
+    if backend.is_scalar() {
+        return 96;
+    }
+    if characteristic == 2 {
+        match elem_bytes {
+            1 | 2 => 3072,
+            _ => 768,
+        }
+    } else if elem_bytes <= 4 {
+        1024
+    } else {
+        128
+    }
+}
+
+/// Field-width, characteristic, and backend-width aware Mulders short-product
+/// recursion base in output coefficients.
+#[must_use]
+pub(crate) const fn short_product_base_for(
+    characteristic: u64,
+    elem_bytes: usize,
+    backend: BackendClass,
+) -> usize {
+    short_product_crossover_for(characteristic, elem_bytes, backend)
 }
 
 #[cfg(test)]
@@ -406,6 +452,7 @@ mod tests {
             right_coefficients: 1000,
             output_coefficients: 1999,
             batch: 8,
+            elem_bytes: 1,
             field_order: 256,
             backend: BackendClass::new(32, false),
         };
@@ -420,6 +467,7 @@ mod tests {
             right_coefficients: 600,
             output_coefficients: 1199,
             batch: 1,
+            elem_bytes: 2,
             field_order: 65_536,
             backend: BackendClass::new(1, true),
         };
@@ -429,6 +477,32 @@ mod tests {
             ..key
         };
         assert_eq!(select_product(small), ProductBackend::Schoolbook);
+    }
+
+    #[cfg(feature = "fft")]
+    #[test]
+    fn batch16_afft_crossover_distinguishes_element_width() {
+        use crate::poly::afft::{AFFT_BATCH16_CROSSOVER, AFFT_BATCH16_WIDE_CROSSOVER};
+
+        assert_eq!(product_crossover(false, 2, 16), AFFT_BATCH16_CROSSOVER);
+        assert_eq!(product_crossover(false, 4, 16), AFFT_BATCH16_WIDE_CROSSOVER);
+        assert_eq!(product_crossover(false, 8, 16), AFFT_BATCH16_WIDE_CROSSOVER);
+        let wide_key = ProductCostKey {
+            left_coefficients: 4_096,
+            right_coefficients: 4_096,
+            output_coefficients: 8_191,
+            batch: 16,
+            elem_bytes: 4,
+            field_order: 1_u128 << 32,
+            backend: BackendClass::new(32, false),
+        };
+        assert_eq!(select_product(wide_key), ProductBackend::Schoolbook);
+        let narrow_key = ProductCostKey {
+            elem_bytes: 2,
+            field_order: 65_536,
+            ..wide_key
+        };
+        assert_eq!(select_product(narrow_key), ProductBackend::Afft);
     }
 
     #[test]
@@ -498,6 +572,25 @@ mod tests {
             }),
             BaseRootBackend::EqualDegree
         );
+    }
+
+    #[test]
+    fn short_product_thresholds_stay_separate_from_full_karatsuba() {
+        let scalar = BackendClass::new(1, true);
+        let avx2 = BackendClass::new(32, false);
+        let avx512 = BackendClass::new(64, false);
+
+        assert_eq!(short_product_crossover_for(2, 1, scalar), 96);
+        assert_eq!(short_product_crossover_for(0x7FFF_FFFF, 4, scalar), 96);
+        assert_eq!(short_product_crossover_for(2, 1, avx2), 3072);
+        assert_eq!(short_product_crossover_for(2, 2, avx512), 3072);
+        assert_eq!(short_product_crossover_for(2, 4, avx2), 768);
+        assert_eq!(short_product_crossover_for(2, 8, avx512), 768);
+        assert_eq!(short_product_crossover_for(0x7FFF_FFFF, 4, avx2), 1024);
+        assert_eq!(short_product_crossover_for(0x7FFF_FFFF, 4, avx512), 1024);
+        assert_eq!(short_product_crossover_for(0x7FFF_FFFF, 8, avx2), 128);
+        assert_eq!(short_product_base_for(2, 1, avx2), 3072);
+        assert_eq!(short_product_base_for(0x7FFF_FFFF, 4, avx2), 1024);
     }
 
     #[test]

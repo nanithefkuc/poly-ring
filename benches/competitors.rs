@@ -30,9 +30,24 @@ mod fields;
 
 use criterion::{criterion_group, criterion_main};
 
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn mix_seed(mut domain: u64, salt: u64) -> u64 {
+    let mut s = salt;
+    domain ^= splitmix64(&mut s);
+    splitmix64(&mut domain)
+}
+
 mod ring_panel {
     use fgf::Elem;
 
+    use super::{mix_seed, splitmix64};
     use crate::fields::Gf64;
     use ark_poly::{DenseUVPolynomial, EvaluationDomain, Polynomial};
     use criterion::Criterion;
@@ -42,6 +57,16 @@ mod ring_panel {
     };
     use lambdaworks_math::polynomial::Polynomial as LwPolynomial;
     use lambdaworks_math::unsigned_integer::element::U64;
+
+    const MUL_LEFT_DOMAIN: u64 = 0x243F_6A88_85A3_08D3;
+    const MUL_RIGHT_DOMAIN: u64 = 0x1319_8A2E_0370_7344;
+    const DIV_NUM_DOMAIN: u64 = 0xA409_3822_299F_31D0;
+    const DIV_DEN_DOMAIN: u64 = 0x082E_FA98_EC4E_6C89;
+    const GCD_LEFT_DOMAIN: u64 = 0x4528_21E6_38D0_1377;
+    const GCD_RIGHT_DOMAIN: u64 = 0xBE54_66CF_34E9_0C6C;
+    const EVAL_POLY_DOMAIN: u64 = 0xC0AC_29B7_C97C_50DD;
+    const EVAL_POINT_DOMAIN: u64 = 0x3F84_D5B5_B547_0917;
+    const INTERP_VALUE_DOMAIN: u64 = 0x9216_D5D9_8979_FB1B;
 
     type Gf64Elem = Elem<Gf64>;
     type ArkPoly = ark_poly::polynomial::univariate::DensePolynomial<ArkFp64>;
@@ -66,17 +91,11 @@ mod ring_panel {
 
     type Lw64 = U64PrimeField<GoldiModulus>;
 
-    /// Fixed-seed LCG in fgf's noise shape: deterministic coefficients.
-    fn noise_elem(seed: u64) -> [u8; 8] {
-        let state = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        state.to_le_bytes()
-    }
-
+    /// Deterministic coefficients from SplitMix64 with a domain-separated seed.
     fn noise_elems(len: usize, seed: u64) -> Vec<[u8; 8]> {
+        let mut state = mix_seed(seed, len as u64);
         (0..len)
-            .map(|i| noise_elem(seed.wrapping_add(i as u64)))
+            .map(|_| splitmix64(&mut state).to_le_bytes())
             .collect()
     }
 
@@ -115,12 +134,14 @@ mod ring_panel {
     pub fn multiply(c: &mut Criterion) {
         let mut group = c.benchmark_group("competitor_multiply");
         for len in [64_usize, 256, 1024, 4096] {
-            let left = noise_poly(len, 0x5EED_1000);
-            let right = noise_poly(len, 0x5EED_2000);
-            let ark_left = ark_dense(len, 0x5EED_1000);
-            let ark_right = ark_dense(len, 0x5EED_2000);
-            let lw_left = noise_lw(len, 0x5EED_1000);
-            let lw_right = noise_lw(len, 0x5EED_2000);
+            let left_seed = mix_seed(MUL_LEFT_DOMAIN, len as u64);
+            let right_seed = mix_seed(MUL_RIGHT_DOMAIN, len as u64);
+            let left = noise_poly(len, left_seed);
+            let right = noise_poly(len, right_seed);
+            let ark_left = ark_dense(len, left_seed);
+            let ark_right = ark_dense(len, right_seed);
+            let lw_left = noise_lw(len, left_seed);
+            let lw_right = noise_lw(len, right_seed);
 
             group.bench_function(format!("ours_dispatch/{len}"), |b| {
                 b.iter(|| left.multiply(&right).expect("product"))
@@ -146,12 +167,12 @@ mod ring_panel {
 
     pub fn divide(c: &mut Criterion) {
         let mut group = c.benchmark_group("competitor_divide");
-        let dividend = noise_poly(512, 0x5EED_3000);
-        let divisor = noise_poly(128, 0x5EED_3001);
-        let ark_dividend = ark_dense(512, 0x5EED_3000);
-        let ark_divisor = ark_dense(128, 0x5EED_3001);
-        let lw_dividend = noise_lw(512, 0x5EED_3000);
-        let lw_divisor = noise_lw(128, 0x5EED_3001);
+        let dividend = noise_poly(512, DIV_NUM_DOMAIN);
+        let divisor = noise_poly(128, DIV_DEN_DOMAIN);
+        let ark_dividend = ark_dense(512, DIV_NUM_DOMAIN);
+        let ark_divisor = ark_dense(128, DIV_DEN_DOMAIN);
+        let lw_dividend = noise_lw(512, DIV_NUM_DOMAIN);
+        let lw_divisor = noise_lw(128, DIV_DEN_DOMAIN);
 
         group.bench_function("ours/512x128", |b| {
             b.iter(|| dividend.div_rem(&divisor).expect("division"))
@@ -182,10 +203,10 @@ mod ring_panel {
     /// row here; that gap is recorded in `BENCHMARKS.md`.
     pub fn gcd_eea(c: &mut Criterion) {
         let mut group = c.benchmark_group("competitor_gcd_eea");
-        let left = noise_poly(400, 0x5EED_4000);
-        let right = noise_poly(300, 0x5EED_4001);
-        let lw_left = noise_lw(400, 0x5EED_4000);
-        let lw_right = noise_lw(300, 0x5EED_4001);
+        let left = noise_poly(400, GCD_LEFT_DOMAIN);
+        let right = noise_poly(300, GCD_RIGHT_DOMAIN);
+        let lw_left = noise_lw(400, GCD_LEFT_DOMAIN);
+        let lw_right = noise_lw(300, GCD_RIGHT_DOMAIN);
 
         group.bench_function("ours_ext/400x300", |b| {
             b.iter(|| left.extended_gcd(&right).expect("extended gcd"))
@@ -198,10 +219,11 @@ mod ring_panel {
 
     pub fn evaluate(c: &mut Criterion) {
         let mut group = c.benchmark_group("competitor_evaluate");
-        let poly = noise_poly(4096, 0x5EED_5000);
-        let ark_poly_4096 = ark_dense(4096, 0x5EED_5000);
-        let lw_poly = noise_lw(4096, 0x5EED_5000);
-        let point = noise_elem(0x5EED_5001);
+        let poly = noise_poly(4096, EVAL_POLY_DOMAIN);
+        let ark_poly_4096 = ark_dense(4096, EVAL_POLY_DOMAIN);
+        let lw_poly = noise_lw(4096, EVAL_POLY_DOMAIN);
+        let mut point_state = mix_seed(EVAL_POINT_DOMAIN, 4096);
+        let point = splitmix64(&mut point_state).to_le_bytes();
 
         group.bench_function("ours_horner/4096", |b| {
             b.iter(|| poly.evaluate(gf_elem(&point)))
@@ -228,8 +250,9 @@ mod ring_panel {
                 gf_elem(&bytes)
             })
             .collect();
-        let values: Vec<Gf64Elem> = (0..n)
-            .map(|i| gf_elem(&noise_elem(0x5EED_6000 + i as u64)))
+        let values: Vec<Gf64Elem> = noise_elems(n, INTERP_VALUE_DOMAIN)
+            .iter()
+            .map(gf_elem)
             .collect();
         let lw_xs: Vec<LwFe> = points.iter().map(|e| lw_elem(&e.to_bytes())).collect();
         let lw_ys: Vec<LwFe> = values.iter().map(|e| lw_elem(&e.to_bytes())).collect();
@@ -259,6 +282,7 @@ mod ring_panel {
 }
 
 mod hasse_panel {
+    use super::{mix_seed, splitmix64};
     use crate::fields::Goldilocks;
     use ark_ff::PrimeField;
     use ark_poly::{DenseUVPolynomial, Polynomial};
@@ -300,24 +324,26 @@ mod hasse_panel {
 
     type Lw64 = U64PrimeField<GoldiModulus>;
 
-    /// One canonical Goldilocks value from the fixed LCG, as a reduced `u128`.
-    fn lcg(state: &mut u64) -> u128 {
-        *state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        u128::from(*state) % MODULUS
+    const MUL1_COEFF_DOMAIN: u64 = 0xD131_0BA6_98DF_B5AC;
+    const MUL1_POINTS_DOMAIN: u64 = 0x2FFD_72DB_D01A_DFB7;
+    const COMPOSED_COEFF_DOMAIN: u64 = 0xB8E1_AFED_6A26_7E96;
+    const COMPOSED_POINTS_DOMAIN: u64 = 0xC97C_50DD_3F84_D5B5;
+
+    /// One canonical Goldilocks value from SplitMix64, as a reduced `u128`.
+    fn next_canonical(state: &mut u64) -> u128 {
+        u128::from(splitmix64(state)) % MODULUS
     }
 
     fn canonical_values(len: usize, seed: u64) -> Vec<u128> {
-        let mut state = seed;
-        (0..len).map(|_| lcg(&mut state)).collect()
+        let mut state = mix_seed(seed, len as u64);
+        (0..len).map(|_| next_canonical(&mut state)).collect()
     }
 
     fn distinct_points(count: usize, seed: u64) -> Vec<u128> {
-        let mut state = seed;
+        let mut state = mix_seed(seed, count as u64);
         let mut points = Vec::with_capacity(count);
         while points.len() < count {
-            let value = lcg(&mut state);
+            let value = next_canonical(&mut state);
             if !points.contains(&value) {
                 points.push(value);
             }
@@ -399,8 +425,12 @@ mod hasse_panel {
 
         for point_count in [16_usize, 64, 256, 1024] {
             for degree in [16_usize, 64, 256, 1024] {
-                let coefficient_values = canonical_values(degree + 1, 0xBEEF_0000 + degree as u64);
-                let point_values = distinct_points(point_count, 0xC0FF_0000 + point_count as u64);
+                let coefficient_values =
+                    canonical_values(degree + 1, mix_seed(MUL1_COEFF_DOMAIN, degree as u64));
+                let point_values = distinct_points(
+                    point_count,
+                    mix_seed(MUL1_POINTS_DOMAIN, point_count as u64),
+                );
 
                 // hasse side.
                 let coefficients: Vec<Elem<Goldilocks>> = coefficient_values
@@ -549,9 +579,14 @@ mod hasse_panel {
         for multiplicity in [2_usize, 4, 8, 16] {
             let point_count = 64_usize;
             let degree = 64_usize;
-            let coefficient_values =
-                canonical_values(degree + 1, 0xDEAD_0000 + multiplicity as u64);
-            let point_values = distinct_points(point_count, 0xF00D_0000 + multiplicity as u64);
+            let coefficient_values = canonical_values(
+                degree + 1,
+                mix_seed(COMPOSED_COEFF_DOMAIN, multiplicity as u64),
+            );
+            let point_values = distinct_points(
+                point_count,
+                mix_seed(COMPOSED_POINTS_DOMAIN, multiplicity as u64),
+            );
 
             let coefficients: Vec<Elem<Goldilocks>> = coefficient_values
                 .iter()
@@ -744,6 +779,7 @@ mod matched_goldilocks_multiply {
     //! One field, three libraries, identical coefficients: the matched
     //! multiply comparison the width-matched `ring_panel` cannot give.
 
+    use super::{mix_seed, splitmix64};
     use crate::fields::Goldilocks;
     use ark_ff::PrimeField;
     use ark_poly::DenseUVPolynomial;
@@ -787,21 +823,16 @@ mod matched_goldilocks_multiply {
 
     type Lw64 = U64PrimeField<GoldiModulus>;
 
-    /// One deterministic raw `u64` from the fixed-seed LCG in fgf's noise
-    /// shape.
-    fn next_raw(state: &mut u64) -> u64 {
-        *state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        *state
-    }
+    const MATCHED_LEFT_DOMAIN: u64 = 0x6A09_E667_F3BC_C908;
+    const MATCHED_RIGHT_DOMAIN: u64 = 0xBB67_AE85_84CA_A73B;
 
-    /// The shared coefficient stream: raw `u64` values reduced into the
-    /// Goldilocks prime. Every library is built from these exact values.
+    /// The shared coefficient stream: raw `u64` values from SplitMix64 reduced
+    /// into the Goldilocks prime. Every library is built from these exact
+    /// values.
     fn shared_coefficients(len: usize, seed: u64) -> Vec<u128> {
-        let mut state = seed;
+        let mut state = mix_seed(seed, len as u64);
         (0..len)
-            .map(|_| u128::from(next_raw(&mut state)) % MODULUS)
+            .map(|_| u128::from(splitmix64(&mut state)) % MODULUS)
             .collect()
     }
 
@@ -882,8 +913,8 @@ mod matched_goldilocks_multiply {
         let mut group = c.benchmark_group("competitor_multiply_matched_goldilocks");
 
         for len in [64_usize, 256, 1024, 4096] {
-            let left_values = shared_coefficients(len, 0x6A11_1000);
-            let right_values = shared_coefficients(len, 0x6A11_2000);
+            let left_values = shared_coefficients(len, mix_seed(MATCHED_LEFT_DOMAIN, len as u64));
+            let right_values = shared_coefficients(len, mix_seed(MATCHED_RIGHT_DOMAIN, len as u64));
 
             // Identical mathematical coefficients into all three libraries.
             let ours_left = ours_poly(&left_values);

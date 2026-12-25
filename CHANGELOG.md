@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced low-byte LCG generators in polynomial benchmarks with SplitMix64 and
+  recalibrated binary polynomial multiplication crossovers.
+- Implemented genuinely truncated polynomial low and middle products, and
+  switched prepared polynomial convolution batching to coefficient-major lane
+  operations that avoid redundant broadcast-and-gather setup.
+  [#45](https://github.com/nanithefkuc/poly-ring/issues/45).
+
 ## [2.5.0] - 2026-12-20
 
 ### Added

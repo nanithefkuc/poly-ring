@@ -221,3 +221,78 @@ fn degenerate_jet_inputs_hold_their_contracts() {
         let _ = JetPlan::<Goldilocks>::new(goldi(1), usize::MAX / 8 + 1, 2);
     });
 }
+
+#[test]
+fn batched_jet_and_char2_frobenius_powers_match_scalar_oracle() {
+    fn check<F: poly_ring::poly::PolynomialField>(point: Elem<F>, count: usize, s: usize) {
+        let plan = JetPlan::<F>::new(point, s, count).expect("plan");
+        for batch in [1_usize, 2, 4, 16] {
+            let mut scratch = plan.scratch(batch).expect("scratch");
+            let mut state = 0x517C_C1B7_2722_0A95_u64 ^ (batch as u64);
+            let mut raw = vec![0_u8; F::BYTES];
+            let mut input = vec![0_u8; count * batch * F::BYTES];
+            let mut lanes = vec![vec![Elem::<F>::ZERO; count]; batch];
+            for degree in 0..count {
+                for (lane, coeffs) in lanes.iter_mut().enumerate() {
+                    state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                    let mut z = state;
+                    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                    let word = (z ^ (z >> 31)).to_le_bytes();
+                    raw.copy_from_slice(&word[..F::BYTES]);
+                    let val = F::decode(&raw);
+                    coeffs[degree] = val;
+                    let off = (degree * batch + lane) * F::BYTES;
+                    F::encode(&mut input[off..off + F::BYTES], val);
+                }
+            }
+            let mut got = vec![0_u8; s * batch * F::BYTES];
+            plan.evaluate_batch_into(&input, count, batch, &mut scratch, &mut got);
+
+            let mut scalar_scratch = plan.scratch(1).expect("scalar scratch");
+            let mut scalar_out = vec![Elem::<F>::ZERO; s];
+            for (lane, coeffs) in lanes.iter().enumerate() {
+                plan.evaluate_into(coeffs, &mut scalar_scratch, &mut scalar_out);
+                for (order, &want) in scalar_out.iter().enumerate() {
+                    let off = (order * batch + lane) * F::BYTES;
+                    assert_eq!(
+                        F::decode(&got[off..off + F::BYTES]),
+                        want,
+                        "{} batch={batch} lane={lane} order={order}",
+                        F::NAME
+                    );
+                }
+            }
+        }
+    }
+    check::<crate::fields::Gf16>(Elem::<crate::fields::Gf16>::from_raw(0x1234), 64, 48);
+    check::<Mersenne31>(m31(7), 64, 48);
+    check::<Goldilocks>(goldi(11), 64, 48);
+
+    // High multiplicity over GF(2^16) exercises O(s) Frobenius power squaring.
+    let plan = JetPlan::<crate::fields::Gf16>::new(
+        Elem::<crate::fields::Gf16>::from_raw(0x0045),
+        2048,
+        35,
+    )
+    .expect("large char-2 jet plan");
+    let mut scratch = plan.scratch(1).expect("scratch");
+    let mut input = vec![Elem::<crate::fields::Gf16>::ZERO; 35];
+    input[0] = Elem::<crate::fields::Gf16>::ONE;
+    input[34] = Elem::<crate::fields::Gf16>::from_raw(0x0007);
+    let mut out = vec![Elem::<crate::fields::Gf16>::ZERO; 2048];
+    plan.evaluate_into(&input, &mut scratch, &mut out);
+    // f(a + T) = 1 + 7*(a + T)^34 = 1 + 7*(a^32 + T^32)*(a^2 + T^2).
+    let a = Elem::<crate::fields::Gf16>::from_raw(0x0045);
+    let c = Elem::<crate::fields::Gf16>::from_raw(0x0007);
+    let a2 = a.mul(a);
+    let a32 = a.pow(32);
+    assert_eq!(
+        out[0],
+        Elem::<crate::fields::Gf16>::ONE.add(c.mul(a32.mul(a2)))
+    );
+    assert_eq!(out[2], c.mul(a32));
+    assert_eq!(out[32], c.mul(a2));
+    assert_eq!(out[34], c);
+    assert!(out[35..].iter().all(|v| v.is_zero()));
+}

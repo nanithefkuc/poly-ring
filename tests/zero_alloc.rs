@@ -1034,3 +1034,105 @@ fn barrett_modulus_plan_is_zero_alloc_steady_state() {
         "steady-state Barrett ModulusPlan operations must not allocate"
     );
 }
+
+#[test]
+fn wave2_truncated_and_batched_paths_are_zero_alloc() {
+    // Small-wide batched schoolbook: first call and steady state.
+    let count = 16;
+    let batch = 32;
+    let full = 2 * count - 1;
+    let left = vec![1_u8; count * batch * Gf8B::BYTES];
+    let right = vec![2_u8; count * batch * Gf8B::BYTES];
+    let mut output = vec![0_u8; full * batch * Gf8B::BYTES];
+    let mut scratch = ConvolutionScratch::<Gf8B>::new(count, count, batch).expect("scratch");
+    assert_eq!(
+        count_allocations(|| {
+            multiply_rows_into::<Gf8B>(
+                &mut output,
+                &left,
+                count,
+                &right,
+                count,
+                batch,
+                full,
+                &mut scratch,
+            )
+            .expect("small-wide first call");
+        }),
+        0,
+        "first-call small-wide batched schoolbook must not allocate"
+    );
+
+    // Truncated Mulders short-product: first call and steady state.
+    let m_count = 3200;
+    let m_left = vec![1_u8; m_count * Gf8B::BYTES];
+    let m_right = vec![3_u8; m_count * Gf8B::BYTES];
+    let mut m_out = vec![0_u8; m_count * Gf8B::BYTES];
+    let mut m_scratch = ConvolutionScratch::<Gf8B>::new(m_count, m_count, 1).expect("mulders");
+    assert_eq!(
+        count_allocations(|| {
+            multiply_rows_into::<Gf8B>(
+                &mut m_out,
+                &m_left,
+                m_count,
+                &m_right,
+                m_count,
+                1,
+                m_count,
+                &mut m_scratch,
+            )
+            .expect("mulders first call");
+        }),
+        0,
+        "first-call Mulders truncated product must not allocate"
+    );
+
+    // RemainderTree cyclic NTT + broadcast path: first call and steady state.
+    let degree = 256;
+    let mut modulus = noise::<Goldilocks>(degree + 1, 0x9F00);
+    modulus
+        .set_coefficient(degree, Elem::<Goldilocks>::ONE)
+        .expect("monic");
+    let tree = RemainderTree::<Goldilocks>::new(&[modulus], 2 * degree).expect("tree");
+    let r_batch = 4;
+    let mut r_scratch = tree.scratch(r_batch).expect("r_scratch");
+    let r_in = vec![1_u8; (2 * degree) * r_batch * Goldilocks::BYTES];
+    let mut r_out = vec![0_u8; degree * r_batch * Goldilocks::BYTES];
+    assert_eq!(
+        count_allocations(|| {
+            tree.remainders_into(&r_in, 2 * degree, r_batch, &mut r_scratch, &mut r_out);
+        }),
+        0,
+        "first-call cyclic NTT + broadcast remainder must not allocate"
+    );
+    assert_eq!(
+        count_allocations(|| {
+            tree.remainders_into(&r_in, 2 * degree, r_batch, &mut r_scratch, &mut r_out);
+        }),
+        0,
+        "steady-state cyclic NTT + broadcast remainder must not allocate"
+    );
+
+    // JetPlan broadcast path: first call and steady state.
+    let j_plan =
+        poly_ring::jet::JetPlan::<Goldilocks>::new(Elem::<Goldilocks>::from_raw(5), 64, 64)
+            .expect("jet plan");
+    let j_batch = 4;
+    let mut j_scratch = j_plan.scratch(j_batch).expect("jet scratch");
+    let j_in = vec![1_u8; 64 * j_batch * Goldilocks::BYTES];
+    let mut j_out = vec![0_u8; 64 * j_batch * Goldilocks::BYTES];
+    assert_eq!(
+        count_allocations(|| {
+            j_plan.evaluate_batch_into(&j_in, 64, j_batch, &mut j_scratch, &mut j_out);
+        }),
+        0,
+        "first-call JetPlan broadcast must not allocate"
+    );
+    assert_eq!(
+        count_allocations(|| {
+            j_plan.evaluate_batch_into(&j_in, 64, j_batch, &mut j_scratch, &mut j_out);
+        }),
+        0,
+        "steady-state JetPlan broadcast must not allocate"
+    );
+}

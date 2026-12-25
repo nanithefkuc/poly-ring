@@ -10,7 +10,10 @@ use crate::error::{
 use crate::fields::characteristic;
 
 use super::Polynomial;
-use super::convolution::{ConvolutionScratch, auto_min_transform_full_size, multiply_rows_into};
+use super::convolution::{
+    ConvolutionScratch, auto_min_transform_full_size, multiply_rows_into,
+    try_cyclic_ntt_remainder_into,
+};
 use super::karatsuba::karatsuba_crossover;
 
 /// Smallest modulus degree at which [`ModulusPlan`] precomputes a Barrett
@@ -435,9 +438,9 @@ fn reduce_with_barrett<F: FieldBuffer>(
 
     let value_len = value_degree + 1;
     let q_len = value_len - modulus_degree;
-    // Reverse `value` with explicit length `value_len`.
-    reverse_into(value, value_len, &mut scratch.reversed)?;
-    // rev_q = rev(value) * inv_rev(m) mod X^{q_len}.
+    // Reverse only the top `q_len` coefficients of `value`.
+    reverse_top_into(value, value_len, q_len, &mut scratch.reversed)?;
+    // rev_q = rev_top(value) * inv_rev(m) mod X^{q_len}.
     multiply_truncated_fast(
         &scratch.reversed,
         reciprocal,
@@ -447,7 +450,30 @@ fn reduce_with_barrett<F: FieldBuffer>(
     )?;
     // Reverse `rev_q` with explicit length `q_len` to recover `q`.
     reverse_into(&scratch.rev_quotient, q_len, &mut scratch.quotient)?;
-    // product = q * m mod X^{modulus_degree}.
+    // Step 2: prefer cyclic NTT wrap-around when NTT/Embedded applies; fall
+    // back to truncated `q * m mod X^{modulus_degree}` subtraction.
+    let q_count = scratch.quotient.coefficient_count();
+    let keep = modulus_degree * F::BYTES;
+    output.set_zero();
+    output.resize_coefficients(modulus_degree)?;
+    let used_cyclic = q_count > 0
+        && scratch.convolution.as_mut().is_some_and(|conv| {
+            try_cyclic_ntt_remainder_into::<F>(
+                &mut output.coefficients[..keep],
+                value.as_packed(),
+                value_len,
+                scratch.quotient.as_packed(),
+                q_count,
+                plan.modulus.as_packed(),
+                modulus_degree,
+                1,
+                conv,
+            )
+        });
+    if used_cyclic {
+        output.normalize();
+        return Ok(());
+    }
     multiply_truncated_fast(
         &scratch.quotient,
         &plan.modulus,
@@ -456,12 +482,34 @@ fn reduce_with_barrett<F: FieldBuffer>(
         &mut scratch.convolution,
     )?;
     // output = (value - q * m) mod X^{modulus_degree}.
-    output.set_zero();
-    let keep = modulus_degree * F::BYTES;
-    output.resize_coefficients(modulus_degree)?;
     output.coefficients[..keep].copy_from_slice(&value.coefficients[..keep]);
     output.normalize();
     output.sub_assign(&scratch.barrett_product)?;
+    Ok(())
+}
+
+fn reverse_top_into<F: FieldBuffer>(
+    source: &Polynomial<F>,
+    value_len: usize,
+    top_len: usize,
+    destination: &mut Polynomial<F>,
+) -> Result<(), AllocationError> {
+    destination.set_zero();
+    if top_len == 0 {
+        return Ok(());
+    }
+    destination.resize_coefficients(top_len)?;
+    let src_count = source.coefficient_count();
+    for degree in 0..top_len {
+        let src_degree = value_len - 1 - degree;
+        if src_degree < src_count {
+            let src_start = src_degree * F::BYTES;
+            let dst_start = degree * F::BYTES;
+            destination.coefficients[dst_start..dst_start + F::BYTES]
+                .copy_from_slice(&source.coefficients[src_start..src_start + F::BYTES]);
+        }
+    }
+    destination.normalize();
     Ok(())
 }
 
