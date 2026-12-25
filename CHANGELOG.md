@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-25
+
 ### Changed
 
 - Replaced low-byte LCG generators in polynomial benchmarks with SplitMix64 and

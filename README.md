@@ -54,7 +54,7 @@ ecosystem releases so Cargo shares one `fgf` field type across crates:
 
 ```toml
 [dependencies]
-poly-ring = "2.4.0"
+poly-ring = "2.5.1"
 fgf = "4.5.0"
 ```
 
