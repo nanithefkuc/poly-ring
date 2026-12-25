@@ -217,3 +217,34 @@ fn char2_square_into_matches_multiply_across_packed_thresholds() {
     check::<crate::fields::Gf16>(0x8200);
     check::<crate::fields::Gf64>(0x8300);
 }
+
+#[test]
+fn barrett_modulus_plan_hits_cyclic_ntt_monic_fold_and_sub_power_degrees() {
+    fn check<F: fgf::FieldBuffer>(degrees: &[usize], seed: u64) {
+        for &degree in degrees {
+            let mut modulus = crate::oracles::noise_poly::<F>(degree + 1, seed + degree as u64);
+            modulus
+                .set_coefficient(degree, fgf::FieldElem::ONE)
+                .expect("monic");
+            let plan = ModulusPlan::new(&modulus).expect("plan");
+            let mut scratch = ModulusScratch::new();
+            let mut out = Polynomial::zero();
+            // Exercise both L == 2m and L < 2m.
+            for &val_len in &[2 * degree, 2 * degree - 17, degree + 1] {
+                let value = crate::oracles::noise_poly::<F>(val_len, seed ^ (val_len as u64));
+                plan.reduce_into(&value, &mut scratch, &mut out)
+                    .expect("reduce_into");
+                assert_eq!(
+                    out,
+                    value.remainder(&modulus).expect("direct remainder"),
+                    "{} deg={degree} len={val_len}",
+                    F::NAME
+                );
+            }
+        }
+    }
+    check::<crate::fields::Goldilocks>(&[256, 300], 0x9100);
+    check::<crate::fields::QuadMersenne31>(&[256, 300], 0x9200);
+    check::<Mersenne31>(&[1024, 1100], 0x9300);
+    check::<crate::fields::Gf16>(&[256, 300], 0x9400);
+}

@@ -307,6 +307,34 @@ fn series_inverse_matches_naive_across_conv_crossovers() {
 }
 
 #[test]
+fn series_inverse_holds_across_newton_ntt_hqz_and_char2_batch2_crossovers() {
+    fn check_identity<F: fgf::FieldBuffer>(sizes: &[usize], seed: u64) {
+        for &t in sizes {
+            let unit = noise_unit::<F>(t, seed ^ (t as u64));
+            let inverse = unit.inverse_mod_x_power(t).expect("series inverse");
+            let identity = unit
+                .multiply_truncated(&inverse, t)
+                .expect("identity product");
+            assert_eq!(
+                identity,
+                Polynomial::<F>::one().expect("one"),
+                "a · a⁻¹ must be 1 mod x^{t} over {}",
+                F::NAME
+            );
+        }
+    }
+    // Odd-char Newton: covers schoolbook middle, HQZ Karatsuba middle, and
+    // fused cyclic NTT Steps A+B at even and odd precisions.
+    check_identity::<Mersenne31>(&[128, 255, 256, 512, 1025, 2048], 0x9A00);
+    check_identity::<Goldilocks>(&[128, 256, 512, 777, 1024], 0x9B00);
+    check_identity::<QuadMersenne31>(&[128, 256, 513], 0x9C00);
+    // Char-2 Newton: covers direct middle-product schoolbook and batch=2
+    // broadcast convolution (even and odd `t`).
+    check_identity::<Gf16>(&[128, 512, 1025, 2048], 0x9D00);
+    check_identity::<crate::fields::Gf64>(&[256, 512, 1024, 1025, 2048], 0x9E00);
+}
+
+#[test]
 fn eea_defaults_match_zero_and_new() {
     let full_default = poly_ring::poly::TruncatedEea::<Gf8B>::default();
     assert_eq!(full_default, poly_ring::poly::TruncatedEea::zero());

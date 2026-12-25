@@ -636,3 +636,22 @@ fn remainder_geometry_overflow_panics() {
         tree16.remainders_into(&[], usize::MAX, 1, &mut scratch16, &mut []);
     });
 }
+
+#[test]
+fn cyclic_ntt_remainder_tree_matches_long_division_oracle() {
+    fn check<F: poly_ring::poly::PolynomialField>(degrees: &[usize], seed: u64) {
+        for &degree in degrees {
+            let mut modulus = noise::<F>(degree + 1, seed + degree as u64);
+            modulus[degree] = Elem::<F>::ONE;
+            for &dividend_len in &[2 * degree, 2 * degree - 11] {
+                let dividend = noise::<F>(dividend_len, seed ^ (dividend_len as u64));
+                check_tree_with_capacity::<F>(&dividend, &[modulus.clone()], 1, 2 * degree);
+                check_tree_with_capacity::<F>(&dividend, &[modulus.clone()], 4, 2 * degree);
+            }
+        }
+    }
+    check::<Goldilocks>(&[256, 300], 0x7700);
+    check::<QuadMersenne31>(&[256, 300], 0x7800);
+    check::<Mersenne31>(&[1024, 1100], 0x7900);
+    check::<Gf16>(&[256, 300], 0x7A00);
+}

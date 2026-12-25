@@ -1166,7 +1166,7 @@ fn portable_subspace_point_reservation_is_fallible() {
 #[test]
 fn jet_scratch_late_reservations_leave_plan_usable() {
     let plan = poly_ring::jet::JetPlan::<Gf8B>::new(b(3), 1, 17).unwrap();
-    for (size, skip) in [(20 * size_of::<Vec<u8>>(), 0), (17, 0), (17, 1)] {
+    for (size, skip) in [(15 * size_of::<Vec<u8>>(), 0), (17, 0), (17, 1)] {
         let result = reject_matching(size, skip, || plan.scratch(1));
         assert!(matches!(result, Err(poly_ring::AllocationError { .. })));
         let mut scratch = plan.scratch(1).unwrap();

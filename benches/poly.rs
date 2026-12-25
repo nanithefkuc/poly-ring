@@ -7,8 +7,8 @@ use core::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use fgf::Elem;
-use fields::{Gf8B, Gf16};
-use poly_ring::poly::Polynomial;
+use fields::{Gf8B, Gf16, Goldilocks, Mersenne31};
+use poly_ring::poly::{ModulusPlan, ModulusScratch, Polynomial};
 
 const MUL_LEFT_DOMAIN: u64 = 0x243F_6A88_85A3_08D3;
 const MUL_RIGHT_DOMAIN: u64 = 0x1319_8A2E_0370_7344;
@@ -130,6 +130,19 @@ fn divide_and_gcd(c: &mut Criterion) {
     group.finish();
 }
 
+fn series_for<F: fgf::FieldBuffer + fgf::HasGenerator>(c: &mut Criterion, name: &str) {
+    let mut group = c.benchmark_group(format!("series/{name}"));
+    for t in [64_usize, 256, 512, 1024, 2048] {
+        let mut unit = noise_poly::<F>(t, mix_seed(SERIES_UNIT_DOMAIN, t as u64));
+        unit.set_coefficient(0, Elem::<F>::ONE)
+            .expect("unit constant");
+        group.bench_function(format!("inverse_mod_x/{t}"), |b| {
+            b.iter(|| unit.inverse_mod_x_power(black_box(t)).expect("inverse"))
+        });
+    }
+    group.finish();
+}
+
 fn series(c: &mut Criterion) {
     let mut group = c.benchmark_group("series");
     let mut unit = noise_poly::<Gf16>(512, SERIES_UNIT_DOMAIN);
@@ -139,6 +152,44 @@ fn series(c: &mut Criterion) {
         b.iter(|| unit.inverse_mod_x_power(512).expect("inverse"))
     });
     group.finish();
+    series_for::<Gf16>(c, "gf16");
+    series_for::<Mersenne31>(c, "mersenne31");
+    series_for::<Goldilocks>(c, "goldilocks");
+}
+
+fn quotient_for<F: fgf::FieldBuffer + fgf::HasGenerator>(c: &mut Criterion, name: &str) {
+    let mut group = c.benchmark_group(format!("quotient/{name}"));
+    for deg in [64_usize, 256, 1024] {
+        let mut modulus = noise_poly::<F>(deg + 1, mix_seed(DIV_DEN_DOMAIN, deg as u64));
+        modulus
+            .set_coefficient(deg, Elem::<F>::ONE)
+            .expect("monic modulus");
+        let left = noise_poly::<F>(deg, mix_seed(MUL_LEFT_DOMAIN, deg as u64));
+        let right = noise_poly::<F>(deg, mix_seed(MUL_RIGHT_DOMAIN, deg as u64));
+        let plan = ModulusPlan::new(&modulus).expect("plan");
+        let mut scratch = ModulusScratch::new();
+        let mut out = Polynomial::zero();
+        plan.multiply_into(&left, &right, &mut scratch, &mut out)
+            .expect("warm barrett_mul");
+        group.bench_function(format!("barrett_mul/{deg}"), |b| {
+            b.iter(|| {
+                plan.multiply_into(
+                    black_box(&left),
+                    black_box(&right),
+                    black_box(&mut scratch),
+                    black_box(&mut out),
+                )
+                .expect("barrett_mul")
+            })
+        });
+    }
+    group.finish();
+}
+
+fn quotient(c: &mut Criterion) {
+    quotient_for::<Gf16>(c, "gf16");
+    quotient_for::<Mersenne31>(c, "mersenne31");
+    quotient_for::<Goldilocks>(c, "goldilocks");
 }
 
 criterion_group!(
@@ -146,6 +197,7 @@ criterion_group!(
     multiply,
     product_coefficient,
     divide_and_gcd,
-    series
+    series,
+    quotient
 );
 criterion_main!(benches);

@@ -613,24 +613,12 @@ impl<F: FieldBuffer> Polynomial<F> {
             });
         let output_count = coefficient_count.min(full_count);
         out.resize_coefficients(output_count)?;
-
-        let (source, factors) = if self.coefficient_count() >= other.coefficient_count() {
-            (self, other)
-        } else {
-            (other, self)
-        };
-        for (shift, scale) in factors.coefficients().enumerate() {
-            if shift >= output_count || scale.is_zero() {
-                continue;
-            }
-            let source_count = source.coefficient_count().min(output_count - shift);
-            out.add_scaled_packed_at_raw(
-                "Polynomial::multiply_truncated_into",
-                scale,
-                &source.as_packed()[..source_count * F::BYTES],
-                shift,
-            )?;
-        }
+        super::karatsuba::schoolbook_low_into::<F>(
+            &mut out.coefficients[..output_count * F::BYTES],
+            self.as_packed(),
+            other.as_packed(),
+            output_count,
+        );
         out.normalize();
         Ok(())
     }

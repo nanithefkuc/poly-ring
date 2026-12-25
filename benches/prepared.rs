@@ -806,6 +806,237 @@ fn oneshot_tuning_binary(criterion: &mut Criterion) {
     oneshot_tuning_binary_field::<Gf64>(criterion, "gf64", 1 << 20);
 }
 
+const TRUNC_LEFT_DOMAIN: u64 = 0x517C_C1B7_2722_0A95;
+const TRUNC_RIGHT_DOMAIN: u64 = 0x2545_F491_4F6C_DD1D;
+const WIDE_LEFT_DOMAIN: u64 = 0x94D0_49BB_1331_11EB;
+const WIDE_RIGHT_DOMAIN: u64 = 0xBF58_476D_1CE4_E5B9;
+
+fn prepared_truncated_field<F: PolynomialField + fgf::HasGenerator>(
+    criterion: &mut Criterion,
+    name: &str,
+    transform_cap: usize,
+) {
+    let mut group = criterion.benchmark_group(format!("prepared_truncated/{name}"));
+    for size in [64_usize, 256, 512, 1024, 2048, 3072, 4096, 8192] {
+        for batch in [1_usize, 4, 16] {
+            let salt = (size as u64).rotate_left(16) ^ (batch as u64);
+            let left = lanes::<F>(size, batch, mix_seed(TRUNC_LEFT_DOMAIN, salt));
+            let right = lanes::<F>(size, batch, mix_seed(TRUNC_RIGHT_DOMAIN, salt));
+            let precision = size;
+            let full = 2 * size - 1;
+            let mut auto_output = vec![0_u8; precision * batch * F::BYTES];
+            let mut scratch = ConvolutionScratch::<F>::new(size, size, batch).expect("scratch");
+            scratch.prepare_transform(full, batch).expect("prepare");
+            multiply_rows_into::<F>(
+                &mut auto_output,
+                &left,
+                size,
+                &right,
+                size,
+                batch,
+                precision,
+                &mut scratch,
+            )
+            .expect("auto");
+
+            let geometry = format!("size={size}/batch={batch}");
+            group.throughput(Throughput::Elements(
+                (size as u64) * (size as u64) * batch as u64,
+            ));
+            group.bench_with_input(
+                BenchmarkId::new("execute/auto", &geometry),
+                &(),
+                |bench, _| {
+                    bench.iter(|| {
+                        multiply_rows_into::<F>(
+                            &mut auto_output,
+                            &left,
+                            size,
+                            &right,
+                            size,
+                            batch,
+                            precision,
+                            &mut scratch,
+                        )
+                        .expect("auto");
+                    });
+                },
+            );
+
+            #[cfg(feature = "internals")]
+            {
+                if size <= SCHOOLBOOK_BENCH_CAP {
+                    let mut out = vec![0_u8; auto_output.len()];
+                    multiply_rows_route_into(
+                        &mut out,
+                        &left,
+                        size,
+                        &right,
+                        size,
+                        batch,
+                        precision,
+                        ProductRoute::Schoolbook,
+                        &mut scratch,
+                    )
+                    .expect("schoolbook");
+                    assert_eq!(out, auto_output);
+                    group.bench_with_input(
+                        BenchmarkId::new("execute/schoolbook", &geometry),
+                        &(),
+                        |bench, _| {
+                            bench.iter(|| {
+                                multiply_rows_route_into(
+                                    &mut out,
+                                    &left,
+                                    size,
+                                    &right,
+                                    size,
+                                    batch,
+                                    precision,
+                                    ProductRoute::Schoolbook,
+                                    &mut scratch,
+                                )
+                                .expect("schoolbook");
+                            });
+                        },
+                    );
+                }
+                let mut k_out = vec![0_u8; auto_output.len()];
+                multiply_rows_route_into(
+                    &mut k_out,
+                    &left,
+                    size,
+                    &right,
+                    size,
+                    batch,
+                    precision,
+                    ProductRoute::Karatsuba,
+                    &mut scratch,
+                )
+                .expect("karatsuba");
+                assert_eq!(k_out, auto_output);
+                group.bench_with_input(
+                    BenchmarkId::new("execute/karatsuba", &geometry),
+                    &(),
+                    |bench, _| {
+                        bench.iter(|| {
+                            multiply_rows_route_into(
+                                &mut k_out,
+                                &left,
+                                size,
+                                &right,
+                                size,
+                                batch,
+                                precision,
+                                ProductRoute::Karatsuba,
+                                &mut scratch,
+                            )
+                            .expect("karatsuba");
+                        });
+                    },
+                );
+                let transformable = full
+                    .checked_next_power_of_two()
+                    .is_some_and(|n| n <= transform_cap);
+                if transformable {
+                    let mut t_out = vec![0_u8; auto_output.len()];
+                    multiply_rows_route_into(
+                        &mut t_out,
+                        &left,
+                        size,
+                        &right,
+                        size,
+                        batch,
+                        precision,
+                        ProductRoute::Transform,
+                        &mut scratch,
+                    )
+                    .expect("transform");
+                    assert_eq!(t_out, auto_output);
+                    group.bench_with_input(
+                        BenchmarkId::new("execute/transform", &geometry),
+                        &(),
+                        |bench, _| {
+                            bench.iter(|| {
+                                multiply_rows_route_into(
+                                    &mut t_out,
+                                    &left,
+                                    size,
+                                    &right,
+                                    size,
+                                    batch,
+                                    precision,
+                                    ProductRoute::Transform,
+                                    &mut scratch,
+                                )
+                                .expect("transform");
+                            });
+                        },
+                    );
+                }
+            }
+        }
+    }
+    group.finish();
+}
+
+fn prepared_truncated(criterion: &mut Criterion) {
+    prepared_truncated_field::<Gf8B>(criterion, "gf8b", 0);
+    prepared_truncated_field::<Gf16>(criterion, "gf16", 65_536);
+    prepared_truncated_field::<Mersenne31>(criterion, "mersenne31", 1 << 20);
+    prepared_truncated_field::<Goldilocks>(criterion, "goldilocks", 1 << 20);
+    prepared_truncated_field::<QuadMersenne31>(criterion, "quad-mersenne31", 1 << 20);
+}
+
+fn prepared_small_wide_field<F: PolynomialField + fgf::HasGenerator>(
+    criterion: &mut Criterion,
+    name: &str,
+) {
+    let mut group = criterion.benchmark_group(format!("prepared_small_wide/{name}"));
+    for size in [8_usize, 16, 32, 64] {
+        for batch in [4_usize, 8, 16, 32, 64] {
+            let salt = (size as u64).rotate_left(16) ^ (batch as u64);
+            let left = lanes::<F>(size, batch, mix_seed(WIDE_LEFT_DOMAIN, salt));
+            let right = lanes::<F>(size, batch, mix_seed(WIDE_RIGHT_DOMAIN, salt));
+            let full = 2 * size - 1;
+            let mut output = vec![0_u8; full * batch * F::BYTES];
+            let mut scratch = ConvolutionScratch::<F>::new(size, size, batch).expect("scratch");
+            let geometry = format!("size={size}/batch={batch}");
+            group.throughput(Throughput::Elements(
+                (size as u64) * (size as u64) * batch as u64,
+            ));
+            group.bench_with_input(
+                BenchmarkId::new("execute/auto", &geometry),
+                &(),
+                |bench, _| {
+                    bench.iter(|| {
+                        multiply_rows_into::<F>(
+                            &mut output,
+                            &left,
+                            size,
+                            &right,
+                            size,
+                            batch,
+                            full,
+                            &mut scratch,
+                        )
+                        .expect("auto");
+                    });
+                },
+            );
+        }
+    }
+    group.finish();
+}
+
+fn prepared_small_wide(criterion: &mut Criterion) {
+    prepared_small_wide_field::<Gf8B>(criterion, "gf8b");
+    prepared_small_wide_field::<Gf16>(criterion, "gf16");
+    prepared_small_wide_field::<Mersenne31>(criterion, "mersenne31");
+    prepared_small_wide_field::<Goldilocks>(criterion, "goldilocks");
+    prepared_small_wide_field::<QuadMersenne31>(criterion, "quad-mersenne31");
+}
+
 criterion_group!(
     benches,
     prepared,
@@ -816,6 +1047,8 @@ criterion_group!(
     oneshot_tuning_goldilocks,
     oneshot_tuning_quadmersenne31,
     oneshot_tuning_mersenne31,
-    oneshot_tuning_binary
+    oneshot_tuning_binary,
+    prepared_truncated,
+    prepared_small_wide
 );
 criterion_main!(benches);

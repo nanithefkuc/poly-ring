@@ -26,9 +26,11 @@ use fgf::ops;
 use super::tree::{LEAF, TreePool};
 use crate::error::{AllocationError, DivisionByZeroError, RemainderError, SeriesError};
 use crate::geometry::checked_product;
-use crate::poly::convolution::auto_min_transform_full_size;
+use crate::poly::convolution::{
+    auto_min_transform_full_size, multiply_rows_broadcast_into, try_cyclic_ntt_remainder_into,
+};
 use crate::poly::karatsuba::karatsuba_crossover;
-use crate::poly::{ConvolutionScratch, Polynomial, PolynomialField, multiply_rows_into};
+use crate::poly::{ConvolutionScratch, Polynomial, PolynomialField};
 
 /// A prepared remainder tree over monic-normalized moduli.
 ///
@@ -82,10 +84,6 @@ pub struct RemainderScratch<F: PolynomialField> {
     head: Vec<u8>,
     /// Product `q·g`, `max_coefficients` rows.
     product: Vec<u8>,
-    /// Broadcast reciprocal rows, `max_precision` rows.
-    reciprocal_broadcast: Vec<u8>,
-    /// Broadcast modulus rows, `max_modulus_len` rows.
-    modulus_broadcast: Vec<u8>,
     /// The owning tree's geometry, validated before every descent: equal
     /// capacities alone do not make a scratch reusable across trees.
     depth_bounds: Vec<usize>,
@@ -338,8 +336,6 @@ impl<F: PolynomialField> RemainderTree<F> {
             reversed: reserve(max_bound.max(1), "remainder reversal rows")?,
             head: reserve(max_precision.max(1), "remainder quotient head")?,
             product: reserve(max_bound.max(1), "remainder product rows")?,
-            reciprocal_broadcast: reserve(max_precision.max(1), "reciprocal broadcast rows")?,
-            modulus_broadcast: reserve(max_modulus_len.max(1), "modulus broadcast rows")?,
             depth_bounds: self.depth_bounds.clone(),
             tree_precision: max_precision,
             tree_modulus_len: max_modulus_len,
@@ -496,56 +492,21 @@ impl<F: PolynomialField> RemainderTree<F> {
         let child_bytes = modulus_degree * row_bytes;
         let live_precision = length - modulus_len + 1;
         debug_assert!(live_precision <= self.reciprocals[node].len() / F::BYTES);
-        // 1. Reverse the live dividend rows.
-        let reversed = &mut scratch.reversed[..length * row_bytes];
-        for degree in 0..length {
+        // 1. Reverse only the top `live_precision` dividend rows.
+        let reversed = &mut scratch.reversed[..live_precision * row_bytes];
+        for degree in 0..live_precision {
             let source = (length - 1 - degree) * row_bytes;
             reversed[degree * row_bytes..(degree + 1) * row_bytes]
                 .copy_from_slice(&dividend[source..source + row_bytes]);
         }
-        // 2. Stage the operand images: at one lane the prepared reciprocal
-        //    and modulus rows match the lane-row layout and are borrowed in
-        //    place; larger batches broadcast them into the scratch row
-        //    buffers.
-        if batch > 1 {
-            let reciprocal = &self.reciprocals[node];
-            let broadcast = &mut scratch.reciprocal_broadcast[..live_precision * row_bytes];
-            for degree in 0..live_precision {
-                for lane in 0..batch {
-                    let source = degree * F::BYTES;
-                    let target = degree * row_bytes + lane * F::BYTES;
-                    broadcast[target..target + F::BYTES]
-                        .copy_from_slice(&reciprocal[source..source + F::BYTES]);
-                }
-            }
-            let modulus = &self.modulus_rows[node];
-            let modulus_broadcast = &mut scratch.modulus_broadcast[..modulus_len * row_bytes];
-            for degree in 0..modulus_len {
-                for lane in 0..batch {
-                    let source = degree * F::BYTES;
-                    let target = degree * row_bytes + lane * F::BYTES;
-                    modulus_broadcast[target..target + F::BYTES]
-                        .copy_from_slice(&modulus[source..source + F::BYTES]);
-                }
-            }
-        }
-        let (reciprocal_rows, modulus_image): (&[u8], &[u8]) = if batch == 1 {
-            (
-                &self.reciprocals[node][..live_precision * F::BYTES],
-                &self.modulus_rows[node],
-            )
-        } else {
-            (
-                &scratch.reciprocal_broadcast[..live_precision * row_bytes],
-                &scratch.modulus_broadcast[..modulus_len * row_bytes],
-            )
-        };
+        // 2. Quotient head via broadcast convolution against the single-lane
+        //    prepared reciprocal (no broadcast materialization).
         let head = &mut scratch.head[..live_precision * row_bytes];
-        multiply_rows_into::<F>(
+        multiply_rows_broadcast_into::<F>(
             head,
             reversed,
-            length,
-            reciprocal_rows,
+            live_precision,
+            &self.reciprocals[node][..live_precision * F::BYTES],
             live_precision,
             batch,
             live_precision,
@@ -562,28 +523,42 @@ impl<F: PolynomialField> RemainderTree<F> {
                 head.swap(low + offset, high + offset);
             }
         }
-        // 4. q·g, truncated to the modulus degree: the remainder reads only
-        //    these low rows.
-        let product = &mut scratch.product[..child_bytes];
-        multiply_rows_into::<F>(
-            product,
-            head,
-            live_precision,
-            modulus_image,
-            modulus_len,
-            batch,
-            modulus_degree,
-            &mut scratch.convolution,
-        )
-        .expect("prepared quotient product geometry");
-        // 5. remainder = dividend − q·g, over the low modulus-degree rows
-        //    only and into the child slot: the dividend buffer must survive
-        //    intact for the sibling subtree.
-        scratch.slots[child_slot][..child_bytes].copy_from_slice(&dividend[..child_bytes]);
-        ops::sub_assign::<F>(
-            &mut scratch.slots[child_slot][..child_bytes],
-            &product[..child_bytes],
-        );
+        // 4. Remainder = dividend − q·g. On NTT/Embedded routes with
+        //    length <= 2 * deg(g), fuse wrap-around subtraction at half the
+        //    transform size; otherwise run broadcast truncated convolution.
+        let modulus_bytes = &self.modulus_rows[node];
+        let used_cyclic = length <= 2 * modulus_degree
+            && try_cyclic_ntt_remainder_into::<F>(
+                &mut scratch.slots[child_slot][..child_bytes],
+                dividend,
+                length,
+                head,
+                live_precision,
+                modulus_bytes,
+                modulus_degree,
+                batch,
+                &mut scratch.convolution,
+            );
+        if !used_cyclic {
+            let product = &mut scratch.product[..child_bytes];
+            multiply_rows_broadcast_into::<F>(
+                product,
+                head,
+                live_precision,
+                modulus_bytes,
+                modulus_len,
+                batch,
+                modulus_degree,
+                &mut scratch.convolution,
+            )
+            .expect("prepared quotient product geometry");
+            // The dividend buffer must survive intact for the sibling subtree.
+            scratch.slots[child_slot][..child_bytes].copy_from_slice(&dividend[..child_bytes]);
+            ops::sub_assign::<F>(
+                &mut scratch.slots[child_slot][..child_bytes],
+                &product[..child_bytes],
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

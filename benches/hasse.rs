@@ -201,12 +201,80 @@ fn panel<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>(
     group.finish();
 }
 
+fn batched_panel<F: poly_ring::poly::PolynomialField + fgf::HasGenerator>(
+    criterion: &mut Criterion,
+    name: &str,
+) {
+    let mut group = criterion.benchmark_group(format!("hasse_batch/{name}"));
+    for point_count in [64_usize, 256] {
+        if point_count as u128 > F::ORDER {
+            continue;
+        }
+        let point_set = points::<F>(point_count);
+        for multiplicity in [4_usize, 16] {
+            let plan = MultiplicityPlan::<F>::uniform(&point_set, multiplicity, 2 * 1024 * 64)
+                .expect("plan");
+            let weight = plan.total_weight();
+            let count = weight;
+            for batch in [1_usize, 4, 8, 16] {
+                let mut scratch = plan.scratch(batch).expect("scratch");
+                let row_bytes = batch * F::BYTES;
+                let mut input = vec![0_u8; count * row_bytes];
+                let mut state = mix_seed(
+                    HASSE_COEFF_DOMAIN,
+                    (point_count as u64)
+                        ^ (multiplicity as u64).rotate_left(16)
+                        ^ (batch as u64).rotate_left(32),
+                );
+                let mut raw = vec![0_u8; F::BYTES];
+                for degree in 0..count {
+                    for lane in 0..batch {
+                        fill_bytes(&mut state, &mut raw);
+                        let off = (degree * batch + lane) * F::BYTES;
+                        F::encode(&mut input[off..off + F::BYTES], F::decode(&raw));
+                    }
+                }
+                let mut output = vec![0_u8; weight * row_bytes];
+                group.throughput(Throughput::Elements(
+                    (count as u64 + weight as u64) * batch as u64,
+                ));
+                group.bench_with_input(
+                    BenchmarkId::new(
+                        format!("evaluate/points={point_count}/s={multiplicity}"),
+                        format!("batch={batch}"),
+                    ),
+                    &batch,
+                    |bench, _| {
+                        bench.iter(|| {
+                            plan.evaluate_batch_into(
+                                black_box(&input),
+                                black_box(count),
+                                black_box(batch),
+                                black_box(&mut scratch),
+                                black_box(&mut output),
+                            )
+                            .expect("evaluate_batch");
+                        });
+                    },
+                );
+                black_box(&output);
+            }
+        }
+    }
+    group.finish();
+}
+
 fn criterion_config(c: &mut Criterion) {
     panel::<Gf8B>(c, "gf8b");
     panel::<Gf16>(c, "gf16");
     panel::<Mersenne31>(c, "mersenne31");
     panel::<Goldilocks>(c, "goldilocks");
     panel::<QuadMersenne31>(c, "quad-mersenne31");
+    batched_panel::<Gf8B>(c, "gf8b");
+    batched_panel::<Gf16>(c, "gf16");
+    batched_panel::<Mersenne31>(c, "mersenne31");
+    batched_panel::<Goldilocks>(c, "goldilocks");
+    batched_panel::<QuadMersenne31>(c, "quad-mersenne31");
 }
 
 criterion_group!(benches, criterion_config);

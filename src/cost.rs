@@ -404,6 +404,40 @@ pub(crate) const fn karatsuba_base_for(
     }
 }
 
+/// Field-width, characteristic, and backend-width aware truncated short-product
+/// crossover in output coefficients (`n` for `n x n mod X^n`).
+#[must_use]
+pub(crate) const fn short_product_crossover_for(
+    characteristic: u64,
+    elem_bytes: usize,
+    backend: BackendClass,
+) -> usize {
+    if backend.is_scalar() {
+        return 96;
+    }
+    if characteristic == 2 {
+        match elem_bytes {
+            1 | 2 => 3072,
+            _ => 768,
+        }
+    } else if elem_bytes <= 4 {
+        1024
+    } else {
+        128
+    }
+}
+
+/// Field-width, characteristic, and backend-width aware Mulders short-product
+/// recursion base in output coefficients.
+#[must_use]
+pub(crate) const fn short_product_base_for(
+    characteristic: u64,
+    elem_bytes: usize,
+    backend: BackendClass,
+) -> usize {
+    short_product_crossover_for(characteristic, elem_bytes, backend)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,6 +572,25 @@ mod tests {
             }),
             BaseRootBackend::EqualDegree
         );
+    }
+
+    #[test]
+    fn short_product_thresholds_stay_separate_from_full_karatsuba() {
+        let scalar = BackendClass::new(1, true);
+        let avx2 = BackendClass::new(32, false);
+        let avx512 = BackendClass::new(64, false);
+
+        assert_eq!(short_product_crossover_for(2, 1, scalar), 96);
+        assert_eq!(short_product_crossover_for(0x7FFF_FFFF, 4, scalar), 96);
+        assert_eq!(short_product_crossover_for(2, 1, avx2), 3072);
+        assert_eq!(short_product_crossover_for(2, 2, avx512), 3072);
+        assert_eq!(short_product_crossover_for(2, 4, avx2), 768);
+        assert_eq!(short_product_crossover_for(2, 8, avx512), 768);
+        assert_eq!(short_product_crossover_for(0x7FFF_FFFF, 4, avx2), 1024);
+        assert_eq!(short_product_crossover_for(0x7FFF_FFFF, 4, avx512), 1024);
+        assert_eq!(short_product_crossover_for(0x7FFF_FFFF, 8, avx2), 128);
+        assert_eq!(short_product_base_for(2, 1, avx2), 3072);
+        assert_eq!(short_product_base_for(0x7FFF_FFFF, 4, avx2), 1024);
     }
 
     #[test]
